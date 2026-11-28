@@ -15,7 +15,7 @@ ignorada (e anotada no `mvc2.log` como "left out"). Os ajustes internos do port 
 | `RIGHT_STICK` | `ON` | O analógico direito do esquema. `VITA` e `PS2`: cima soco fraco + forte, baixo chute fraco + forte. `GRIP`: cima troca para o parceiro 1, baixo para o parceiro 2. `OFF`: o analógico direito não faz nada. |
 | `SECRET_FACTOR` | (o do jogo) | `UNLOCKED`: todos os personagens, cores e extras secretos liberados. `LOCKED`: liberados jogando, como no Dreamcast. |
 | `CONFIG_MENU` | `ON` | `ON`: o menu de configurações aparece a cada início. `OFF` ("Don't show this again at startup"): só aparece segurando SELECT enquanto o jogo inicia. |
-| `DEBUG_OPTIONS` | `1` | `1` liga as ferramentas de teste: log (`mvc2.log`), menu de debug, overlay, atalhos com SELECT (capturas, dumps, sequências), a imagem do renderizador por software junto de cada captura e as variáveis de teste abaixo. `0` desliga tudo isso: é a configuração de quem só vai jogar. |
+| `DEBUG_OPTIONS` | `0` | `1` liga as ferramentas de teste: log (`mvc2.log`), menu de debug, overlay, atalhos com SELECT (capturas, dumps, sequências), a imagem do renderizador por software junto de cada captura e as variáveis de teste abaixo. `0` desliga tudo isso: é a configuração de quem só vai jogar. |
 
 ## Menu de configurações
 
@@ -32,8 +32,8 @@ telas, com o fundo e as pílulas do menu de opções do Dreamcast (`DM0CTEX.BIN`
 Também funciona pelo toque na tela: tocar num item o seleciona; tocar de novo nele muda o valor (nas setas, para
 aquele lado). NEXT, BACK, START GAME, a caixa de seleção e "Press START to save" agem no primeiro toque.
 
-START, em qualquer tela, grava o `env.txt` e começa o jogo. ASPECT RATIO, BORDERS, PRESET, os controles e SECRET FACTOR valem
-na hora; DEBUG OPTIONS vale a partir do próximo início. Os scripts de teste gravam `CONFIG_MENU=OFF`.
+START, em qualquer tela, grava o `env.txt` e começa o jogo. Todas as opções valem na hora, já no primeiro quadro do jogo
+(DEBUG OPTIONS ligado no menu abre o log a partir dali). Os scripts de teste gravam `CONFIG_MENU=OFF` e `DEBUG_OPTIONS=1`.
 
 ## Toque nos menus do jogo
 

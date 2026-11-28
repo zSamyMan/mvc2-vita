@@ -35,6 +35,12 @@ typedef struct {
 } RD2D_VTX;
 void rd_vgl_2d_draw(unsigned tex, const RD2D_VTX* v, int n);
 
+/* a system dialog (the trophies' setup) up: the swaps update it while on */
+void rd_vgl_dialog(int on);
+
+/* DEBUG_OPTIONS turned on while running: the tools the render thread starts once (its watchdog) */
+void rd_vgl_debug_on(void);
+
 /* the overlay's figures: a thread's CPU share (by its id), the game's frame times from the front end */
 void rd_vgl_watch_thread(const char* name, int id);
 void rd_vgl_game_stats(float game_ms, float sound_ms, float worst_ms);

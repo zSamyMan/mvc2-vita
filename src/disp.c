@@ -1,6 +1,7 @@
 /* The frame's drawing: the stage's models and the works' models in their lists, the sprites by
    draw priority, and the screen fade. */
 #include "player.h"
+#include "trophy_hooks.h"	/* the port's: the PS Vita's trophies */
 #include "char_tbl.h"
 
 extern void ef12_disp( PLAYER_WORK *w ) ;
@@ -455,6 +456,7 @@ void game_disp( void )
 	int mode ;
 
 	host_fight_frame() ;
+	trophy_frame() ;
 
 	if( ( mode = flash_flag_get() ) ){
 		if( mode == 1 ){

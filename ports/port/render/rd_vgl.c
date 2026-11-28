@@ -85,6 +85,8 @@ typedef struct {
 static VFRAME* vf[2];
 static int fill;                /* the game's: vf[fill] is rd_frame */
 static SceUID sem_ready, sem_free, sem_started;
+/* a system dialog up (vita_trophy.c's trophy setup): each swap updates it too, else not (it costs) */
+static volatile int dialog_on;
 static volatile int requests;
 static volatile int started_ok;
 static unsigned presented;
@@ -1706,10 +1708,12 @@ static int watchdog_main(SceSize args, void* argp) {
 }
 
 static void watchdog_start(void) {
+    static int started;
     SceUID th;
-    if (!vita_debug) {
+    if (!vita_debug || started) {
         return;
     }
+    started = 1;
     th = sceKernelCreateThread("vgl_watchdog", watchdog_main, 150, 16 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
     if (th >= 0) {
         sceKernelStartThread(th, 0, NULL);
@@ -3755,7 +3759,7 @@ static void draw_warning(void) {
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     pic_draw(warn_tex, PIC_W, PIC_H, 0, 0, SCREEN_W, SCREEN_H, 0, 0, 1, 1);
-    vglSwapBuffers(GL_FALSE);
+    vglSwapBuffers(dialog_on ? GL_TRUE : GL_FALSE);
 }
 
 static void draw_boot(void) {
@@ -3776,7 +3780,7 @@ static void draw_boot(void) {
     if (x1 > BOOT_BAR_X0) {
         pic_draw(boot_bar_tex, 1, 1, BOOT_BAR_X0, BOOT_BAR_Y0, x1, BOOT_BAR_Y1, 0, 0, 1, 1);
     }
-    vglSwapBuffers(GL_FALSE);
+    vglSwapBuffers(dialog_on ? GL_TRUE : GL_FALSE);
     if (drawn++ == 0) {
         host_log("vgl: the first start's screen drawn");
     }
@@ -3962,6 +3966,15 @@ static void draw_frame(void) {
     perf.gl_us += now_us() - t0;
 }
 
+void rd_vgl_dialog(int on) {
+    dialog_on = on;
+}
+
+/* DEBUG_OPTIONS turned on while running (vita_sys.c): its watchdog too */
+void rd_vgl_debug_on(void) {
+    watchdog_start();
+}
+
 /* ---- the settings menu's drawing (config_menu.c), before the game's first frame ---- */
 
 static void (*volatile menu_draw)(void);
@@ -4066,7 +4079,7 @@ static void menu_frame(void) {
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         draw();
-        vglSwapBuffers(GL_FALSE);
+        vglSwapBuffers(dialog_on ? GL_TRUE : GL_FALSE);
         return;
     }
     if (menu_live && menu_done != NULL) {
@@ -4327,7 +4340,7 @@ static int render_main(SceSize args, void* argp) {
             dump_batches();
         }
         t1 = now_us();
-        vglSwapBuffers(GL_FALSE);
+        vglSwapBuffers(dialog_on ? GL_TRUE : GL_FALSE);
         t2 = now_us();
         perf.swap_us += t2 - t1;
         {

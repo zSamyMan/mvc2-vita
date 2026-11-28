@@ -441,13 +441,13 @@ int vita_map_ram(void) {
 /*
  * env.txt takes only these (the settings menu, config_menu.c, writes them). The player's: ASPECT_RATIO, BORDERS
  * (ARTWORK or NONE: ORIGINAL's sides), PRESET (STOCK, BALANCED or PERFORMANCE: the clocks), CONTROL_SCHEME (VITA, PS2 or GRIP), RIGHT_STICK (ON or OFF: the scheme's right stick), SECRET_FACTOR (UNLOCKED or
- * LOCKED), CONFIG_MENU (OFF: the menu only with SELECT held at the start), DEBUG_OPTIONS (0 or 1, 1 unless set: 0 turns off every
+ * LOCKED), CONFIG_MENU (OFF: the menu only with SELECT held at the start), DEBUG_OPTIONS (0 or 1, 0 unless set: 0 turns off every
  * tool made for testing, for a players' build: the log, the overlay, the pictures, dumps and bursts and their SELECT
  * keys, the debug menu, the TTY and the watchdog). With DEBUG_OPTIONS=1 also the test runs' MVC2_STAGE, MVC2_BOSS and
  * MVC2_TEST. Any other line is noted in the log and left out: the program's own settings keep their defaults, and the
  * tools DEBUG_OPTIONS turns on are on with it (the software renderer's picture beside each capture)
  */
-int vita_debug = 1;
+int vita_debug = 0;     /* the release's: off unless env.txt (or the settings menu) turns it on */
 static const char* const player_vars[] = { "ASPECT_RATIO", "BORDERS", "PRESET", "DEBUG_OPTIONS", "CONTROL_SCHEME",
                                             "RIGHT_STICK", "SECRET_FACTOR", "CONFIG_MENU" };
 static const char* const debug_vars[] = { "MVC2_STAGE", "MVC2_BOSS", "MVC2_TEST" };
@@ -512,6 +512,56 @@ void vita_clocks_apply(void) {
         scePowerGetBusClockFrequency(), scePowerGetGpuClockFrequency(), scePowerGetGpuXbarClockFrequency());
 }
 
+void rd_vgl_debug_on(void) __attribute__((weak));   /* rd_vgl.c */
+
+/* env.txt's lines as read at the start: DEBUG_OPTIONS turned on later (the settings menu) takes the test runs' too */
+static char names[32][64], values[32][128];
+static int env_n;
+
+/* DEBUG_OPTIONS's tools that start once: the log (and stderr's file), the software picture beside each capture */
+static void debug_tools_on(void) {
+    setenv("MVC2_SHOT_SOFT", "1", 1);   /* each capture with the software renderer's picture of its frame */
+    if (log_fd < 0) {
+        log_fd = sceIoOpen(VITA_DATA_DIR "mvc2.log", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+        /* what the front end writes to stderr itself (SDL's errors) */
+        if (freopen(VITA_DATA_DIR "stderr.txt", "w", stderr) != NULL) {
+            setvbuf(stderr, NULL, _IONBF, 0);
+        }
+    }
+    if (log_sema < 0) {
+        log_start();
+    }
+    log_off = 0;
+}
+
+/* DEBUG_OPTIONS changed while running (the settings menu, before the game): the tools on or off from now on */
+void vita_debug_set(int on) {
+    int i;
+    on = on != 0;
+    if (on == vita_debug) {
+        return;
+    }
+    if (on) {
+        vita_debug = 1;
+        debug_tools_on();
+        for (i = 0; i < env_n; i++) {
+            if (listed_in(names[i], debug_vars, (int)(sizeof debug_vars / sizeof debug_vars[0]))) {
+                setenv(names[i], values[i], 1);
+            }
+        }
+        say("Marvel vs. Capcom 2 for the PS Vita, built " __DATE__ " " __TIME__);
+        say("vita: DEBUG_OPTIONS turned on by the settings menu");
+        if (rd_vgl_debug_on) {
+            rd_vgl_debug_on();
+        }
+    } else {
+        say("vita: DEBUG_OPTIONS turned off by the settings menu: no more log");
+        vita_debug = 0;
+        log_off = 1;
+        unsetenv("MVC2_SHOT_SOFT");
+    }
+}
+
 void vita_early_init(void) {
     SceKernelFreeMemorySizeInfo mem = { sizeof mem };
     static char env_lines[32][128];
@@ -524,7 +574,6 @@ void vita_early_init(void) {
     int nleft = 0;
     {
         FILE* f = fopen(VITA_DATA_DIR "env.txt", "r");
-        static char names[32][64], values[32][128];
         char line[512];
         int n = 0;
         while (f != NULL && fgets(line, sizeof line, f) != NULL && n < 32) {
@@ -540,6 +589,7 @@ void vita_early_init(void) {
         if (f != NULL) {
             fclose(f);
         }
+        env_n = n;
         for (i = 0; i < n; i++) {
             if (strcmp(names[i], "DEBUG_OPTIONS") == 0) {
                 vita_debug = atoi(values[i]) != 0;
@@ -561,13 +611,7 @@ void vita_early_init(void) {
     if (!vita_debug) {
         log_off = 1;
     } else {
-        setenv("MVC2_SHOT_SOFT", "1", 1);   /* each capture with the software renderer's picture of its frame */
-        log_fd = sceIoOpen(VITA_DATA_DIR "mvc2.log", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
-        /* what the front end writes to stderr itself (SDL's errors) */
-        if (freopen(VITA_DATA_DIR "stderr.txt", "w", stderr) != NULL) {
-            setvbuf(stderr, NULL, _IONBF, 0);
-        }
-        log_start();
+        debug_tools_on();
     }
     say("Marvel vs. Capcom 2 for the PS Vita, built " __DATE__ " " __TIME__);
     for (i = 0; i < nenv; i++) {

@@ -480,6 +480,7 @@ int start_game(void) {
         if (getenv("SECRET_FACTOR") != NULL) {
             host_unlock = strcasecmp(getenv("SECRET_FACTOR"), "UNLOCKED") == 0;
         }
+        vita_trophy_start(!host_unlock);    /* everything open from the start: no trophies this run */
 #endif
         host_keep_program(&dc_program);
         return dc_init(&dc_program, path[mode]);

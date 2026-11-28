@@ -1,6 +1,7 @@
 /* The continue scene: the count while a side may continue, and where the game goes after it
   . */
 #include "player.h"
+#include "trophy_hooks.h"	/* the port's: the PS Vita's trophies */
 
 extern void disp_stage_front( void ) ;
 extern void cont_ef0_set( void ) ;
@@ -93,6 +94,7 @@ static void cont_count( void )
 
 	light_dummy() ;
 	if( Sys->new_side ){
+		trophy_ev( TR_EV_CONTINUE, 0 ) ;
 		Sys->routine_0 = 3 ;
 		Sys->timer1 = 180 ;
 		fade_out_set( 0, 20 ) ;

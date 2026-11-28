@@ -1,6 +1,7 @@
 /* The game scene: setting up the players, the select, each fight and its end, and the attract
    demo's fight. */
 #include "player.h"
+#include "trophy_hooks.h"	/* the port's: the PS Vita's trophies */
 
 extern void pl_work_clear( void ) ;
 extern void pl_init( void ) ;
@@ -385,6 +386,7 @@ static void play_end( void )
 	Sys->exit_flag = 0 ;
 	Sys->entry_stop = 1 ;
 	if( Sys->ending_flag ){
+		trophy_ev( TR_EV_ENDING, 0 ) ;
 		Sys->scene_no = 4 ;
 		Sys->routine_0 = 0 ;
 	}

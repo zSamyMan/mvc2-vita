@@ -101,6 +101,8 @@ if(WIN32 OR CMAKE_SYSTEM_PROCESSOR MATCHES "x86|i686|AMD64|i386")
     list(TRANSFORM ARC_SOURCES REPLACE "^${GAME}/src/set05_05\.c$" "${PORT}/game/set05_05_host.c")
 endif()
 list(APPEND ARC_SOURCES ${PORT}/game/shl23_00_host.c ${PORT}/game/at02_scene_host.c ${PORT}/game/pl_char_host.c)
+# the trophies' hooks in the game's program (routines only: its data stays laid out as the disc's)
+list(APPEND ARC_SOURCES ${PORT}/game/trophy_glue.c)
 set_source_files_properties(${PORT}/game/shl23_00_host.c ${PORT}/game/at02_scene_host.c ${PORT}/game/pl_char_host.c
                             ${PORT}/game/set05_05_host.c PROPERTIES INCLUDE_DIRECTORIES ${GAME}/src)
 # on ARM, three routines that test a float as a Uint32 too: a negative wraps on the SH4 and stops at 0 on ARM
@@ -126,6 +128,7 @@ set(NAOMI_SOURCES
     ${PORT}/naomi/naomi_zip.c
     ${PORT}/naomi/naomi_m1.c
     ${PORT}/naomi/nl_am.c
+    ${PORT}/naomi/host_trophy.c
     ${PORT}/nl/nl_xmtr.c
     ${PORT}/nl/nl_math.c
     ${PORT}/nl/nl_tex.c
@@ -208,7 +211,7 @@ else()
     if(VITA)
         # the GPU back end on its render thread (MVC2_RENDERER=soft: rd_soft.c through SDL's renderer)
         list(APPEND FRONT_SOURCES ${PORT}/vita/vita_sys.c ${PORT}/render/rd_vgl.c ${PORT}/vita/vita_code.c
-            ${PORT}/vita/vita_debug_menu.c ${PORT}/vita/config_menu.c)
+            ${PORT}/vita/vita_debug_menu.c ${PORT}/vita/config_menu.c ${PORT}/vita/vita_trophy.c)
         # the sound CPU translated to the A9's own ARM code (MVC2_ARMJIT / MVC2_ARMJIT2), code memory from kubridge
         list(APPEND HOST_SOURCES ${PORT}/snd/arm7_jit.c ${PORT}/snd/arm7_jit2.c)
         set_source_files_properties(${PORT}/snd/arm7.c PROPERTIES COMPILE_DEFINITIONS ARM7_JIT)
@@ -253,7 +256,7 @@ elseif(VITA)
     # VitaSDK's static SDL2 and the system libraries it calls (its sdl2.pc)
     set(SDL_INCLUDE ${VITASDK}/arm-vita-eabi/include/SDL2)
     set(SDL_LIBS SDL2 SceGxm_stub SceDisplay_stub SceCtrl_stub SceAppMgr_stub SceAppUtil_stub SceAudio_stub
-        SceAudioIn_stub SceSysmodule_stub SceIofilemgr_stub SceCommonDialog_stub SceTouch_stub SceHid_stub
+        SceAudioIn_stub SceSysmodule_stub SceIofilemgr_stub SceCommonDialog_stub SceTouch_stub SceHid_stub SceNpTrophy_stub
         SceMotion_stub ScePower_stub SceProcessmgr_stub kubridge_stub SceLibKernel_stub SceKernelThreadMgr_stub
         SceKernelDmacMgr_stub pthread)
     target_include_directories(mvc2_port PRIVATE ${SDL_INCLUDE})
@@ -475,7 +478,11 @@ function(mvc2_executable TARGET)
             -Wl,--wrap=__aeabi_idiv,--wrap=__aeabi_uidiv,--wrap=__aeabi_idivmod,--wrap=__aeabi_uidivmod)
         # UNSAFE: kubridge's kernel calls map main RAM
         vita_create_self(${TARGET}.self ${TARGET} UNSAFE)
-        set(VITA_TITLE_ID MVC200002)
+        # the title id and the trophies' NP communication id (cache: a test build may take others)
+        set(MVC2_VITA_TITLE_ID MVC200002 CACHE STRING "the PS Vita title id")
+        set(MVC2_TROPHY_COMMID NPWR97241 CACHE STRING "the trophies' NP communication id (TROPHY.TRP's, without _00)")
+        set(MVC2_TROPHY_PACK ${PORT}/vita/assets/TROPHY.TRP CACHE FILEPATH "the trophy pack")
+        set(VITA_TITLE_ID ${MVC2_VITA_TITLE_ID})
         set(VITA_ASSETS)
         foreach(asset icon0.png pic0.png bg.png startup.png template.xml)
             if(EXISTS ${PORT}/vita/sce_sys/${asset})
@@ -499,6 +506,10 @@ function(mvc2_executable TARGET)
         foreach(pic ctl_ps2 ctl_vita ctl_grip menu_icons)
             list(APPEND VITA_ASSETS FILE ${PORT}/vita/assets/${pic}.rgba assets/${pic}.rgba)
         endforeach()
+        # the trophies (port/vita/vita_trophy.c), by the NP communication id their pack names
+        list(APPEND VITA_ASSETS FILE ${MVC2_TROPHY_PACK} sce_sys/trophy/${MVC2_TROPHY_COMMID}_00/TROPHY.TRP)
+        set_source_files_properties(${PORT}/vita/vita_trophy.c PROPERTIES
+                                    COMPILE_DEFINITIONS TROPHY_COMMID="${MVC2_TROPHY_COMMID}")
         # the libraries' notices and licenses with every copy (vitaGL and vitaShaRK are LGPL-3.0, linked statically)
         list(APPEND VITA_ASSETS FILE ${CMAKE_CURRENT_SOURCE_DIR}/NOTICE.md licenses/NOTICE.md)
         foreach(lic GPL-3.0 LGPL-3.0 LGPL-2.1 math-neon-MIT)

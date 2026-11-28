@@ -1,6 +1,7 @@
 /* The combo counter, and the score: the points for hits, throws and combos, and the bonuses at
    the end of a round, added up in BCD. */
 #include "player.h"
+#include "trophy_hooks.h"	/* the port's: the PS Vita's trophies */
 
 static Uint8 bcd_add( Uint8 a, Uint8 b );
 static Uint32 bcd_conv( Sint32 n );
@@ -45,6 +46,7 @@ void combo_hit( PLAYER_WORK *dm_w, PLAYER_WORK *ew )
 			vs_sys_w->combo_max[at_w->pl_no] = vs_sys_w->combo_total[at_w->pl_no] ;
 		}
 	}
+	trophy_hit( dm_w, ew ) ;
 }
 
 /****************************************************************/
@@ -79,6 +81,7 @@ void combo_hit2( PLAYER_WORK *dm_w, PLAYER_WORK *ew, HIT_DATA *hd )
 			vs_sys_w->combo_max[at_w->pl_no] = vs_sys_w->combo_total[at_w->pl_no] ;
 		}
 	}
+	trophy_hit( dm_w, ew ) ;
 	if( ( kind = hd->atck_kind & ( A_SPECIAL | A_HYPER ) ) ){
 		at_w->combo_kind_old = at_w->combo_kind ;
 		at_w->combo_kind |= kind ;
@@ -183,6 +186,7 @@ void combo_add( PLAYER_WORK *dm_w, PLAYER_WORK *at_w, Sint16 cnt )
 			vs_sys_w->combo_max[at_w->pl_no] = vs_sys_w->combo_total[at_w->pl_no] ;
 		}
 	}
+	trophy_hit( dm_w, at_w ) ;
 }
 
 /****************************************************************/
@@ -206,6 +210,7 @@ void combo_set( PLAYER_WORK *dm_w, PLAYER_WORK *at_w, Sint16 cnt )
 			vs_sys_w->combo_max[at_w->pl_no] = vs_sys_w->combo_total[at_w->pl_no] ;
 		}
 	}
+	trophy_hit( dm_w, at_w ) ;
 }
 
 /****************************************************************/

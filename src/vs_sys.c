@@ -1,6 +1,7 @@
 /* The fight's progress in vs_sys_work: the entrances, the clock, KOs and time over, the winner and
    the scores, and the arcade's display of each side's score and wins. */
 #include "player.h"
+#include "trophy_hooks.h"	/* the port's: the PS Vita's trophies */
 #include "pl_color.h"
 
 #define VS_ROUND_SIZE	0x94	/* the part of vs_sys_work set up again for each fight */
@@ -327,6 +328,7 @@ static void round_end_set( VS_SYS_WORK *vs_w )
 
 	vs_w->ctrl_flag = CTRL_NO_INPUT ;
 	vs_w->vs_st = VS_END_WAIT ;
+	trophy_ev( TR_EV_FIGHT_END, 0 ) ;	/* the KO's attacker and hit, the team hyper's bits, before they are cleared */
 	vs_w->pose_wait_timer = 150 ;
 	vs_w->vs_timer = 360 ;
 #ifdef TARGET_DC

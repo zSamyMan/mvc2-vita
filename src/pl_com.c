@@ -2,6 +2,7 @@
    combos, counters and snapbacks), the taunt, and the readers for motion, charge and button
    commands. */
 #include "player.h"
+#include "trophy_hooks.h"	/* the port's: the PS Vita's trophies */
 #include "pl_act.h"
 
 /* each character's least height for an air dash, in 256ths of 2.142857 */
@@ -317,6 +318,7 @@ Uint8 pl_v_combi_ck( PLAYER_WORK *pl_w )
 	pl_w->v_combi_cnt = n ;
 	pl_w->hyper_team_bit = bit ;
 	pl_w->change_req = 4 ;
+	trophy_ev( TR_EV_VCOMBI, pl_w ) ;
 	return 1 ;
 }
 
@@ -413,6 +415,7 @@ cpu :
 	} else {
 		pl_w->partner_no = idx ;
 		pl_w->delay_change_flag = -1 ;
+		trophy_ev( TR_EV_ASSIST, pl_w ) ;
 	}
 	*cnt = 0 ;
 	return 1 ;
@@ -533,6 +536,7 @@ int pl_snapback_ck( PLAYER_WORK *pl_w )
 	else if( pl_w->snapback_w.sw & 0x0080 ) no = 1 ;
 	else no = 2 ;
 	pl_w->atck_level = no ;
+	trophy_ev( TR_EV_SNAPBACK, pl_w ) ;
 	return 1 ;
 }
 

@@ -1,6 +1,7 @@
 /* Dan (character 23): command checks, normal attacks, dashes, appearance, win and lose poses,
    special moves, taunts and hyper combos, throws and the partner moves. */
 #include "player.h"
+#include "trophy_hooks.h"	/* the port's: the PS Vita's trophies */
 #include "pl_char.h"
 #include "pl_color.h"
 #include "pl23_def.h"
@@ -942,7 +943,10 @@ static void appear_init( PLAYER_WORK *pl_w )
 	pl_w->routine_3 ++ ;
 	pl_w->sub_type = 0 ;
 	if( !pl_w->cpu_flag ){
-		if( sw_work[pl_w->pl_no].now & KEY_LP ) pl_w->sub_type = 1 ;
+		if( sw_work[pl_w->pl_no].now & KEY_LP ){
+			pl_w->sub_type = 1 ;
+			trophy_ev( TR_EV_DAN, pl_w ) ;
+		}
 	}
 }
 

@@ -65,8 +65,8 @@ static const struct {
         "CPU 333 MHz, GPU 222 MHz: the default, a steady 60 frames a second.",
         "CPU 444 MHz, GPU 222 MHz: more heat and battery used." } },
     { "DEBUG OPTIONS", 2, { "OFF", "ON" },
-      { "Every testing tool off. Takes effect the next time the game starts.",
-        "The log, the pictures and the debug menu (L + DOWN + SELECT). Takes effect the next time the game starts." } },
+      { "Every testing tool off: the game as it is meant to be played.",
+        "The log (mvc2.log), the pictures and the debug menu (L + DOWN + SELECT)." } },
 };
 
 static const char* const scheme_help[SCHEMES] = {
@@ -1058,6 +1058,7 @@ void vita_config_menu(const char* disc) {
         run();
         to_env();
         vita_clocks_apply();
+        vita_debug_set(m.value[O_DEBUG]);
         rd_vgl_menu(NULL, NULL);
         pics_free();
     }

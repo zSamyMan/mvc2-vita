@@ -1,6 +1,7 @@
 /* The home game's SECRET FACTOR, the system's task 3 in mode 6: its menu and the shop that sells
    characters, their second colours and the extras for points. */
 #include "player.h"
+#include "trophy_hooks.h"	/* the port's: the PS Vita's trophies */
 #include "shinobi.h"
 #include "dm.h"
 #include "secret.h"
@@ -54,6 +55,7 @@ void secret_factor( void )
 		Palette_Init() ;
 		Texture_Init() ;
 		TexLoad( 18 ) ;
+		trophy_ev( TR_EV_SHOP, 0 ) ;	/* bought before: the trophy at the shop's door */
 		Sys->routine_0 ++ ;
 		Sys->routine_1 = 0 ;
 	case 1 :
@@ -561,6 +563,7 @@ void secret_factor_0( Uint16 sw, Uint16 sw2 )
 					} else if( vms_work.stage_ex_cnt < 7 ) vms_work.stage_ex_cnt ++ ;
 					shop->shop_goods[shop->cpos] = -1 ;
 					shop->empty ++ ;
+					trophy_ev( TR_EV_SHOP, 0 ) ;
 					dm0f_30_goods_off( shop->cpos ) ;
 					shop->msg->sub_no = 4 ;
 					shop_cursor_mv( shop, 0 ) ;
