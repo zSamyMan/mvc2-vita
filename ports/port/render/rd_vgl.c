@@ -3970,6 +3970,12 @@ void rd_vgl_dialog(int on) {
     dialog_on = on;
 }
 
+/* a point of the screen (960 by 544) in the game's 640 by 480, by ASPECT_RATIO's picture (the touch screen's taps) */
+void rd_vgl_screen_to_game(float sx, float sy, int* gx, int* gy) {
+    *gx = (int)((sx - view_x0) * game_w / view_w + game_x0);
+    *gy = (int)(sy * RD_HEIGHT / SCREEN_H);
+}
+
 /* DEBUG_OPTIONS turned on while running (vita_sys.c): its watchdog too */
 void rd_vgl_debug_on(void) {
     watchdog_start();

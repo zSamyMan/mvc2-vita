@@ -1,6 +1,7 @@
 /* The home game's mode menu, the system's task 3: the main menu's ring of modes, OPTION, the
    SECRET FACTOR and its shop, the memory card menu and the records. */
 #include "player.h"
+#include "touch_hooks.h"	/* the port's: the touch screen's taps on the menus */
 #include "shinobi.h"
 #include "dm.h"
 
@@ -135,6 +136,7 @@ void home_menu_select( void )
 		Sys->timer0 = Sys->home_mode ;
 	} else if( Sys->scene_no == 1 ){
 		if( !Sys->timer1 ){
+			touch_home() ;
 			if( menu_trg & KEY_LEFT ){
 				if( Sys->timer0 >= 5 ){
 					Sys->timer0 ++ ;
@@ -390,6 +392,12 @@ void option_main( void )
 			Sys->exit_flag = 0 ;
 			fade_set( 0xff000000, 10, FADE_OUT ) ;
 		} else {
+			int t = touch_list( TM_OPTION, 4, Sys->timer0, 0 ) ;
+
+			if( t >= 0 ){
+				Sys->timer0 = t ;
+				na_req( 1 ) ;
+			}
 			Sys->timer0 = ud_select_loop( menu_sw_get( 3 ), Sys->timer0, 3 ) ;
 		}
 		break ;
@@ -582,6 +590,12 @@ void option_game( OPTION_WORK *ow )
 	} else if( cancel_ck() ){
 		option_return() ;
 	} else {
+		int t = touch_list( TM_OPTION_GAME, 7, Sys->timer0, 5 ) ;
+
+		if( t >= 0 ){
+			Sys->timer0 = t ;
+			na_req( 1 ) ;
+		}
 		sw = menu_sw_get( 3 ) & KEY_LEVER ;
 		if( sw == KEY_UP || sw == KEY_DOWN ){
 			Sys->timer0 = ud_select_loop( menu_sw_get( 3 ), Sys->timer0, 6 ) ;

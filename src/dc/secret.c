@@ -1,6 +1,7 @@
 /* The home game's SECRET FACTOR, the system's task 3 in mode 6: its menu and the shop that sells
    characters, their second colours and the extras for points. */
 #include "player.h"
+#include "touch_hooks.h"	/* the port's: the touch screen's taps on the menus */
 #include "trophy_hooks.h"	/* the port's: the PS Vita's trophies */
 #include "shinobi.h"
 #include "dm.h"
@@ -77,6 +78,14 @@ void secret_factor( void )
 		if( !fade_cnt() ) Sys->routine_0 ++ ;
 		break ;
 	case 3 :
+		{
+			int t = touch_list( TM_SECRET, 5, Sys->routine_1, 0 ) ;
+
+			if( t >= 0 ){
+				Sys->routine_1 = t ;
+				na_req( 1 ) ;
+			}
+		}
 		Sys->routine_1 = ud_select_loop( sw, Sys->routine_1, 4 ) ;
 		if( decide_ck() ){
 			fade_set( 0xff000000, 10, FADE_OUT ) ;
@@ -523,6 +532,25 @@ void secret_factor_0( Uint16 sw, Uint16 sw2 )
 		if( !fade_cnt() ) Sys->routine_2 ++ ;
 		break ;
 	case 2 :
+#ifdef HOST_PORT
+		{	/* the touch screen: a good (by its third of the screen, above 261) or EXIT (below) takes the cursor at once,
+			   as shop_cursor_mv moves it (a sold good left alone); a tap on the cursor's own decides (the goods at
+			   x -7.5, 0, 7.5, y 1.0, z -12.89; EXIT at y -2.75, z -13.05) */
+			int x, y, hit ;
+
+			if( host_touch_tap( &x, &y ) ){
+				hit = y > 261 ? 3 : x < 227 ? 0 : x < 413 ? 1 : 2 ;
+				if( hit == shop->cpos ) host_touch_press( TB_LK ) ;
+				else if( hit == 3 || shop->shop_goods[hit] != -1 ){
+					shop->cursor->fade.trnsl = 0.99f ;
+					shop->cursor->timer1 = -9 ;
+					na_req( 1 ) ;
+					shop->cpos = hit ;
+					shop_msg_mv( shop ) ;
+				}
+			}
+		}
+#endif
 		if( ( sw & KEY_RIGHT ) && shop->cpos != 3 ) shop_cursor_mv( shop, 0 ) ;
 		if( ( sw & KEY_LEFT ) && shop->cpos != 3 ) shop_cursor_mv( shop, 1 ) ;
 		if( ( sw & KEY_DOWN ) && shop->cpos != 3 ) shop_cursor_mv( shop, 2 ) ;
@@ -541,6 +569,13 @@ void secret_factor_0( Uint16 sw, Uint16 sw2 )
 		}
 		break ;
 	case 3 :
+#ifdef HOST_PORT
+		{	/* the touch screen on the window asking whether to buy: a tap decides what it shows */
+			int x, y ;
+
+			if( shop->subwin->routine_0 != 0 && host_touch_tap( &x, &y ) ) host_touch_press( TB_LK ) ;
+		}
+#endif
 		if( shop->subwin->routine_0 == 0 ){
 			if( shop->subwin->routine_1 == 0 ){
 				if( shop->shop_pts[shop->cpos][0] > CS_Secret_Work.d_pts ){

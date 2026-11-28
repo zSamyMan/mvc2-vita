@@ -41,6 +41,9 @@ void rd_vgl_dialog(int on);
 /* DEBUG_OPTIONS turned on while running: the tools the render thread starts once (its watchdog) */
 void rd_vgl_debug_on(void);
 
+/* a point of the screen (960 by 544) in the game's 640 by 480 (the touch screen's taps) */
+void rd_vgl_screen_to_game(float sx, float sy, int* gx, int* gy);
+
 /* the overlay's figures: a thread's CPU share (by its id), the game's frame times from the front end */
 void rd_vgl_watch_thread(const char* name, int id);
 void rd_vgl_game_stats(float game_ms, float sound_ms, float worst_ms);

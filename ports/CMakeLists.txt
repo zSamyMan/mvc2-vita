@@ -101,8 +101,9 @@ if(WIN32 OR CMAKE_SYSTEM_PROCESSOR MATCHES "x86|i686|AMD64|i386")
     list(TRANSFORM ARC_SOURCES REPLACE "^${GAME}/src/set05_05\.c$" "${PORT}/game/set05_05_host.c")
 endif()
 list(APPEND ARC_SOURCES ${PORT}/game/shl23_00_host.c ${PORT}/game/at02_scene_host.c ${PORT}/game/pl_char_host.c)
-# the trophies' hooks in the game's program (routines only: its data stays laid out as the disc's)
-list(APPEND ARC_SOURCES ${PORT}/game/trophy_glue.c)
+# the trophies' and the touch screen's hooks in the game's program (routines only: its data stays laid out as the
+# disc's)
+list(APPEND ARC_SOURCES ${PORT}/game/trophy_glue.c ${PORT}/game/touch_glue.c)
 set_source_files_properties(${PORT}/game/shl23_00_host.c ${PORT}/game/at02_scene_host.c ${PORT}/game/pl_char_host.c
                             ${PORT}/game/set05_05_host.c PROPERTIES INCLUDE_DIRECTORIES ${GAME}/src)
 # on ARM, three routines that test a float as a Uint32 too: a negative wraps on the SH4 and stops at 0 on ARM
@@ -129,6 +130,7 @@ set(NAOMI_SOURCES
     ${PORT}/naomi/naomi_m1.c
     ${PORT}/naomi/nl_am.c
     ${PORT}/naomi/host_trophy.c
+    ${PORT}/naomi/host_touch.c
     ${PORT}/nl/nl_xmtr.c
     ${PORT}/nl/nl_math.c
     ${PORT}/nl/nl_tex.c

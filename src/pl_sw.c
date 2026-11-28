@@ -1,6 +1,7 @@
 /* The players' buttons for the frame. The home game's module also has what its pads bring: the
    pause, the button config and the training mode's menu. */
 #include "player.h"
+#include "touch_hooks.h"	/* the port's: the touch screen's taps on the menus */
 #ifdef TARGET_DC
 #include "shinobi.h"
 #include "adx.h"
@@ -491,6 +492,28 @@ static void pause_out_move( PAUSE_WORK *w )
 /*==============================================================*/
 /*			The pause's menu									*/
 /*==============================================================*/
+#ifdef HOST_PORT
+/* the touch screen on n of the pause's lines from mes, the cursor on line *cursor: a tapped line takes the cursor at
+   once, a tap on the cursor's own decides (port/naomi/host_touch.c). The lines as STrPrint puts them: 4 pixels a
+   unit, a character 12 wide, 16 high */
+static void pause_touch( const PAUSE_MES *mes, int n, Sint8 *cursor )
+{
+	int x, y, i, hit = -1 ;
+
+	if( !host_touch_tap( &x, &y ) ) return ;
+	for( i = 0 ; i < n ; i ++ ){
+		if( x >= mes[i].x * 4 - 16 && x < mes[i].x_end * 4 + 28 && y >= mes[i].y * 4 - 8 && y < mes[i].y * 4 + 24 ) hit = i ;
+	}
+	if( hit < 0 ) return ;
+	if( hit == *cursor ){
+		host_touch_press( TB_LK ) ;
+		return ;
+	}
+	*cursor = hit ;
+	na_req( 1 ) ;
+}
+#endif
+
 static void pause_menu( PAUSE_WORK *w, int side )
 {
 	const PAUSE_MES *mes ;
@@ -502,6 +525,9 @@ static void pause_menu( PAUSE_WORK *w, int side )
 		STrPrint( mes->x, mes->y, mes->col, mes->mes ) ;
 		mes ++ ;
 	}
+#ifdef HOST_PORT
+	if( side == 0 ) pause_touch( &pause_mes[0], 3, &w->cursor ) ;
+#endif
 	old = w->cursor ;
 	if( ( sw_work[side].on | sw_work[side].rep ) & KEY_UP ) w->cursor -- ;
 	if( ( sw_work[side].on | sw_work[side].rep ) & KEY_DOWN ) w->cursor ++ ;
@@ -548,6 +574,9 @@ static void pause_quit( PAUSE_WORK *w, int side )
 		STrPrint( mes->x, mes->y, mes->col, mes->mes ) ;
 		mes ++ ;
 	}
+#ifdef HOST_PORT
+	if( side == 0 ) pause_touch( &pause_mes[4], 2, &w->cursor ) ;
+#endif
 	old = w->cursor ;
 	if( ( sw_work[side].on | sw_work[side].rep ) & KEY_UP ) w->cursor -- ;
 	if( ( sw_work[side].on | sw_work[side].rep ) & KEY_DOWN ) w->cursor ++ ;
@@ -585,6 +614,9 @@ static void pause_menu_training( PAUSE_WORK *w, int side )
 		STrPrint( mes->x, mes->y, mes->col, mes->mes ) ;
 		mes ++ ;
 	}
+#ifdef HOST_PORT
+	if( side == 0 ) pause_touch( &pause_mes[6], 4, &w->cursor ) ;
+#endif
 	old = w->cursor ;
 	if( ( sw_work[side].on | sw_work[side].rep ) & KEY_UP ) w->cursor -- ;
 	if( ( sw_work[side].on | sw_work[side].rep ) & KEY_DOWN ) w->cursor ++ ;
@@ -966,6 +998,16 @@ static void training_menu_0( TRAINING_WORK *tw, int side )
 		if( !fade_cnt() ) tw->step[0] ++ ;
 		break ;
 	case 2 :
+#ifdef HOST_PORT
+		if( side == 0 ){
+			int t = touch_list( TM_TRAIN_MENU, 5, tw->cursor, 0 ) ;
+
+			if( t >= 0 ){
+				tw->cursor = t ;
+				na_req( 1 ) ;
+			}
+		}
+#endif
 		old = tw->cursor ;
 		if( ( sw_work[side].on | sw_work[side].rep ) & KEY_UP ) tw->cursor -- ;
 		if( ( sw_work[side].on | sw_work[side].rep ) & KEY_DOWN ) tw->cursor ++ ;
@@ -1043,6 +1085,16 @@ static void training_menu_1( TRAINING_WORK *tw, int side )
 		if( !fade_cnt() ) tw->step[0] ++ ;
 		break ;
 	case 2 :
+#ifdef HOST_PORT
+		if( side == 0 ){
+			int t = touch_list( TM_TRAIN_SUB, 4, tw->cursor2, 0 ) ;
+
+			if( t >= 0 ){
+				tw->cursor2 = t ;
+				na_req( 1 ) ;
+			}
+		}
+#endif
 		old = tw->cursor2 ;
 		if( ( sw_work[side].on | sw_work[side].rep ) & KEY_UP ) tw->cursor2 -- ;
 		if( ( sw_work[side].on | sw_work[side].rep ) & KEY_DOWN ) tw->cursor2 ++ ;
@@ -1136,6 +1188,16 @@ static void training_menu_2( TRAINING_WORK *tw, int side )
 		if( !fade_cnt() ) tw->step[0] ++ ;
 		break ;
 	case 2 :
+#ifdef HOST_PORT
+		if( side == 0 ){
+			int t = touch_list( TM_TRAIN_CFG, 8, tw->cursor2, 7 ) ;
+
+			if( t >= 0 ){
+				tw->cursor2 = t ;
+				na_req( 1 ) ;
+			}
+		}
+#endif
 		old = tw->cursor2 ;
 		if( ( sw_work[side].on | sw_work[side].rep ) & KEY_UP ) tw->cursor2 -- ;
 		if( ( sw_work[side].on | sw_work[side].rep ) & KEY_DOWN ) tw->cursor2 ++ ;
@@ -1227,6 +1289,16 @@ static void training_menu_3( TRAINING_WORK *tw, int side )
 		if( !fade_cnt() ) tw->step[0] ++ ;
 		break ;
 	case 2 :
+#ifdef HOST_PORT
+		if( side == 0 ){
+			int t = touch_list( TM_TRAIN_YN, 2, tw->cursor2, 0 ) ;
+
+			if( t >= 0 ){
+				tw->cursor2 = t ;
+				na_req( 1 ) ;
+			}
+		}
+#endif
 		old = tw->cursor2 ;
 		if( ( sw_work[side].on | sw_work[side].rep ) & KEY_UP ) tw->cursor2 -- ;
 		if( ( sw_work[side].on | sw_work[side].rep ) & KEY_DOWN ) tw->cursor2 ++ ;
@@ -1278,6 +1350,16 @@ static void training_menu_4( TRAINING_WORK *tw, int side )
 		if( !fade_cnt() ) tw->step[0] ++ ;
 		break ;
 	case 2 :
+#ifdef HOST_PORT
+		if( side == 0 ){
+			int t = touch_list( TM_TRAIN_OPT, 6, tw->cursor3, 5 ) ;
+
+			if( t >= 0 ){
+				tw->cursor3 = t ;
+				na_req( 1 ) ;
+			}
+		}
+#endif
 		old = tw->cursor3 ;
 		if( ( sw_work[side].on | sw_work[side].rep ) & KEY_UP ) tw->cursor3 -- ;
 		if( ( sw_work[side].on | sw_work[side].rep ) & KEY_DOWN ) tw->cursor3 ++ ;

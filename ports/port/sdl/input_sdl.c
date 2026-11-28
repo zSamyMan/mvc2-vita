@@ -11,6 +11,8 @@
 #include <strings.h>
 #include <psp2/touch.h>
 #include "vita_debug_menu.h"
+#include "touch_hooks.h"
+#include "rd_vgl.h"
 #endif
 
 #include "naomi_host.h"
@@ -302,18 +304,18 @@ static void put(int pl, int a, BINDING b) {
 }
 
 /*
- * The front touch screen on the game's menus (not in a fight, unless it is paused): a drag past 40 pixels from where
- * the finger came down is the D-pad that way (again after 20 frames held, then every 8); a tap is X (light kick, the
- * menus' decide), a long press (40 frames) START, a two-finger tap O (heavy kick, back)
+ * The front touch screen on the game's menus, by direct taps (touch_hooks.h): a tap (down and up within 40 frames,
+ * moved less than 24 pixels) given to the game's menus in its 640 by 480; the buttons they ask for pressed. Not in a
+ * fight, unless it is paused
  */
 static uint32_t touch_menu_bits(void) {
-    enum { DRAG = 40, PULSE = 3, LONG = 40 };
-    static int ready, down, sx, sy, moved, dir, rep, held, two, long_sent, pulse_left;
-    static uint32_t pulse_bit;
+    static const int map[8][2] = { { TB_UP, 0 }, { TB_DOWN, 1 }, { TB_LEFT, 2 }, { TB_RIGHT, 3 },
+                                   { TB_LP, 4 }, { TB_LK, 7 }, { TB_HK, 8 }, { TB_START, 10 } };
+    static int ready, down, sx, sy, held, far;
     static unsigned fight_seen, pause_seen, fight_quiet = 999, pause_quiet = 999;
     SceTouchData d;
     uint32_t out = 0;
-    int n;
+    int n, i, in_fight, buttons;
     if (!ready) {
         sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
         ready = 1;
@@ -322,44 +324,28 @@ static uint32_t touch_menu_bits(void) {
     fight_quiet = host_fight_frames != fight_seen ? 0 : fight_quiet + 1;
     pause_quiet = host_pause_frames != pause_seen ? 0 : pause_quiet + 1;
     fight_seen = host_fight_frames, pause_seen = host_pause_frames;
-    if (fight_quiet < 10 && pause_quiet >= 10) {
-        down = 0, pulse_left = 0;
-        return 0;
-    }
+    in_fight = fight_quiet < 10 && pause_quiet >= 10;
     n = sceTouchPeek(SCE_TOUCH_PORT_FRONT, &d, 1) > 0 ? (int)d.reportNum : 0;
     if (n > 0) {
-        int x = d.report[0].x / 2, y = d.report[0].y / 2, dx, dy, ax, ay, way;
+        int x = d.report[0].x / 2, y = d.report[0].y / 2;
         if (!down) {
-            down = 1, sx = x, sy = y, moved = 0, dir = -1, rep = 0, held = 0, two = 0, long_sent = 0;
+            down = 1, sx = x, sy = y, held = 0, far = 0;
         }
-        two |= n >= 2;
         held++;
-        dx = x - sx, dy = y - sy, ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
-        if ((ax > ay ? ax : ay) > DRAG) {
-            way = ax > ay ? (dx > 0 ? 3 : 2) : (dy > 0 ? 1 : 0);    /* the actions: up, down, left, right */
-            moved = 1;
-            if (way != dir) {
-                dir = way, rep = 0;
-            }
-            if (rep < PULSE || (rep >= 20 && (rep - 20) % 8 < PULSE)) {
-                out |= input_actions[dir].bit;
-            }
-            rep++;
-        } else {
-            dir = -1;
-        }
-        if (!moved && !two && !long_sent && held >= LONG) {
-            long_sent = 1, pulse_bit = input_actions[10].bit, pulse_left = PULSE + 1;     /* START */
-        }
+        far |= (x - sx) * (x - sx) + (y - sy) * (y - sy) > 24 * 24;
     } else if (down) {
         down = 0;
-        if (!moved && !long_sent && held < LONG) {
-            pulse_bit = input_actions[two ? 8 : 7].bit, pulse_left = PULSE + 1;          /* O or X */
+        if (!far && held <= 40 && !in_fight) {
+            int gx, gy;
+            rd_vgl_screen_to_game((float)sx, (float)sy, &gx, &gy);
+            host_touch_put(gx, gy);
         }
     }
-    if (pulse_left > 0) {
-        out |= pulse_bit;
-        pulse_left--;
+    buttons = host_touch_buttons(in_fight);
+    for (i = 0; i < 8; i++) {
+        if (buttons & map[i][0]) {
+            out |= input_actions[map[i][1]].bit;
+        }
     }
     return out;
 }

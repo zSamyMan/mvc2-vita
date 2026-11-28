@@ -37,9 +37,13 @@ START, em qualquer tela, grava o `env.txt` e começa o jogo. Todas as opções v
 
 ## Toque nos menus do jogo
 
-Fora da luta (e com o jogo pausado), a tela de toque navega os menus do próprio jogo: arrastar o dedo mais de 40
-pixels é o direcional para aquele lado (segurando, repete); um toque é X (confirma); dois dedos são O (volta);
-segurar parado por cerca de 2/3 de segundo é START. Durante a luta o toque não faz nada.
+Por toque direto, sem gestos: tocar num item coloca o cursor nele na hora (com o som de cursor do menu) e
+tocar no item já selecionado o escolhe; numa linha de ajuste (as opções da página GAME do OPTION, os ajustes do
+Training) tocar de novo passa para o próximo valor. Vale no menu principal, no OPTION (o menu e a página GAME), no
+SECRET FACTOR (o menu e a loja: tocar no produto ou no EXIT; na janela de compra, um toque confirma), na pausa, no
+"QUIT GAME?", na pausa do Training e nos submenus do Training. Nas outras telas (título, continue, BUTTON CONFIG,
+SCREEN ADJUST, ...) um toque é START. A seleção de personagens fica só nos botões. Durante a luta o toque não faz
+nada. As posições dos itens vêm do próprio código do jogo (port/game/touch_glue.c e os módulos dos menus).
 
 ## Variáveis de teste (só com `DEBUG_OPTIONS=1`)
 
