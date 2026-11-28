@@ -213,7 +213,8 @@ else()
     if(VITA)
         # the GPU back end on its render thread (MVC2_RENDERER=soft: rd_soft.c through SDL's renderer)
         list(APPEND FRONT_SOURCES ${PORT}/vita/vita_sys.c ${PORT}/render/rd_vgl.c ${PORT}/vita/vita_code.c
-            ${PORT}/vita/vita_debug_menu.c ${PORT}/vita/config_menu.c ${PORT}/vita/vita_trophy.c)
+            ${PORT}/vita/vita_debug_menu.c ${PORT}/vita/config_menu.c ${PORT}/vita/vita_trophy.c
+            ${PORT}/vita/net_adhoc.c ${PORT}/vita/net_echo.c)
         # the sound CPU translated to the A9's own ARM code (MVC2_ARMJIT / MVC2_ARMJIT2), code memory from kubridge
         list(APPEND HOST_SOURCES ${PORT}/snd/arm7_jit.c ${PORT}/snd/arm7_jit2.c)
         set_source_files_properties(${PORT}/snd/arm7.c PROPERTIES COMPILE_DEFINITIONS ARM7_JIT)
@@ -259,6 +260,7 @@ elseif(VITA)
     set(SDL_INCLUDE ${VITASDK}/arm-vita-eabi/include/SDL2)
     set(SDL_LIBS SDL2 SceGxm_stub SceDisplay_stub SceCtrl_stub SceAppMgr_stub SceAppUtil_stub SceAudio_stub
         SceAudioIn_stub SceSysmodule_stub SceIofilemgr_stub SceCommonDialog_stub SceTouch_stub SceHid_stub SceNpTrophy_stub
+        ScePspnetAdhoc_stub SceNet_stub SceNetCtl_stub
         SceMotion_stub ScePower_stub SceProcessmgr_stub kubridge_stub SceLibKernel_stub SceKernelThreadMgr_stub
         SceKernelDmacMgr_stub pthread)
     target_include_directories(mvc2_port PRIVATE ${SDL_INCLUDE})

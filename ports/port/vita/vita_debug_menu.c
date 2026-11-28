@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <psp2/ctrl.h>
 #include "vita_debug_menu.h"
+#include "net_echo.h"
 
 extern int vita_debug;
 extern int host_test_flags(void);
@@ -70,7 +71,7 @@ static void where(char* buf, int n) {
 extern void rd_vgl_overlay_toggle(void);
 extern int rd_vgl_overlay_shown(void);
 
-enum { IT_LIFE, IT_CPU1, IT_GAUGE, IT_STAGE, IT_BOSS, IT_STAFF, IT_LOGO, IT_ATTRACT, IT_OVERLAY, IT_CLOSE, ITEMS };
+enum { IT_LIFE, IT_CPU1, IT_GAUGE, IT_STAGE, IT_BOSS, IT_STAFF, IT_LOGO, IT_ATTRACT, IT_OVERLAY, IT_HOST, IT_GUEST, IT_CLOSE, ITEMS };
 
 static int open, sel;
 static unsigned prev;
@@ -116,6 +117,12 @@ static void line_of(int i, char* buf, int n) {
     case IT_OVERLAY:
         snprintf(buf, n, "PERFORMANCE OVERLAY     %s", on_off(rd_vgl_overlay_shown()));
         break;
+    case IT_HOST:
+        snprintf(buf, n, net_echo_running() ? "ADHOC: STOP" : "ADHOC: CREATE ROOM (HOST)");
+        break;
+    case IT_GUEST:
+        snprintf(buf, n, net_echo_running() ? "ADHOC: STOP" : "ADHOC: JOIN ROOM (GUEST)");
+        break;
     case IT_CLOSE:
         snprintf(buf, n, "CLOSE");
         break;
@@ -150,15 +157,21 @@ int dbg_menu_open(void) {
 /* the panel's lines (at most max, DBG_LINE_MAX bytes each), the picked one in *pick; the lines' version */
 unsigned dbg_menu_text(char (*lines)[DBG_LINE_MAX], int max, int* n, int* pick) {
     int k = 0, i;
+    unsigned net_version;
+    const char* net = net_echo_status(&net_version);
+    size_t cut = strlen(net) > DBG_LINE_MAX - 1 ? DBG_LINE_MAX - 1 : strlen(net);
     if (k < max) snprintf(lines[k++], DBG_LINE_MAX, "DEBUG MENU      L+DOWN+SELECT");
     if (k < max) where(lines[k++], DBG_LINE_MAX);
-    if (k < max) snprintf(lines[k++], DBG_LINE_MAX, "%s", note);
+    /* the last action's word; the AdHoc test's status over it (its end, when long, below the lines) */
+    if (k < max) snprintf(lines[k++], DBG_LINE_MAX, "%.*s", net[0] != 0 ? (int)cut : DBG_LINE_MAX - 1,
+                          net[0] != 0 ? net : note);
     for (i = 0; i < ITEMS && k < max; i++) {
         line_of(i, lines[k++], DBG_LINE_MAX);
     }
+    if (net[cut] != 0 && k < max) snprintf(lines[k++], DBG_LINE_MAX, "%s", net + cut);
     *n = k;
     *pick = 3 + sel;
-    return version;
+    return version + net_version * 0x10000u;
 }
 
 static void act(int i, int dir) {
@@ -202,6 +215,16 @@ static void act(int i, int dir) {
         break;
     case IT_OVERLAY:
         rd_vgl_overlay_toggle();
+        break;
+    case IT_HOST:
+    case IT_GUEST:
+        /* the system's AdHoc dialog takes the buttons next: the menu closes */
+        if (net_echo_running()) {
+            net_echo_stop();
+        } else {
+            net_echo_start(i == IT_HOST ? NET_HOST : NET_GUEST);
+            open = 0;
+        }
         break;
     case IT_CLOSE:
         open = 0;
