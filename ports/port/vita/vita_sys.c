@@ -450,7 +450,7 @@ int vita_map_ram(void) {
 int vita_debug = 0;     /* the release's: off unless env.txt (or the settings menu) turns it on */
 static const char* const player_vars[] = { "ASPECT_RATIO", "BORDERS", "PRESET", "DEBUG_OPTIONS", "CONTROL_SCHEME",
                                             "RIGHT_STICK", "SECRET_FACTOR", "CONFIG_MENU" };
-static const char* const debug_vars[] = { "MVC2_STAGE", "MVC2_BOSS", "MVC2_TEST" };
+static const char* const debug_vars[] = { "MVC2_STAGE", "MVC2_BOSS", "MVC2_TEST", "MVC2_PSTV" };
 
 static int listed_in(const char* name, const char* const* list, int n) {
     int i;
@@ -477,6 +477,17 @@ void host_test_flags_set(int f) {
     test_flags = f;
 }
 
+/* a PlayStation TV (its model), or MVC2_PSTV=1 (testing only: its menus and schemes on a handheld) */
+int vita_pstv(void) {
+    static int pstv = -1;
+    if (pstv < 0) {
+        const char* v = getenv("MVC2_PSTV");
+        pstv = v != NULL ? atoi(v) != 0 : sceKernelGetModelForCDialog() == 0x20000;    /* SCE_KERNEL_MODEL_VITATV */
+        say("vita: model %08X: %s", (unsigned)sceKernelGetModelForCDialog(), pstv ? "a PlayStation TV" : "a PS Vita");
+    }
+    return pstv;
+}
+
 /* MVC2_BOSS=n (testing only): a side joining the arcade starts at its fight n (7: the last, Abyss) */
 int host_first_stage(void) {
     const char* v = getenv("MVC2_BOSS");
@@ -484,11 +495,12 @@ int host_first_stage(void) {
     return n < 0 ? 0 : n > 7 ? 7 : n;
 }
 
-/* PRESET (env.txt): STOCK (the Vita's own: ARM 333, bus 166, GPU 166, crossbar 111 MHz), BALANCED (the default: the
-   GPU at 222) or PERFORMANCE (ARM 444, bus 222, GPU 222, crossbar 166: more heat and battery). At the start, and again
+/* PRESET (env.txt): STOCK (the Vita's own: ARM 333, bus 166, GPU 166, crossbar 111 MHz), BALANCED (a handheld's
+   default: the GPU at 222) or PERFORMANCE (ARM 444, bus 222, GPU 222, crossbar 166: more heat and battery). At the start, and again
    when the settings menu closes */
 void vita_clocks_apply(void) {
-    const char* p = getenv("PRESET");
+    /* unset: PERFORMANCE on a PS TV (no battery to spare), else BALANCED */
+    const char* p = getenv("PRESET") != NULL ? getenv("PRESET") : vita_pstv() ? "PERFORMANCE" : NULL;
     if (p != NULL && strcasecmp(p, "STOCK") == 0) {
         scePowerSetArmClockFrequency(333);
         scePowerSetBusClockFrequency(166);

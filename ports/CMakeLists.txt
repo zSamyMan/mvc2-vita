@@ -503,7 +503,7 @@ function(mvc2_executable TARGET)
             list(APPEND VITA_ASSETS FILE ${PORT}/vita/assets/${pic}.565 assets/${pic}.565)
         endforeach()
         # the settings menu's: its control schemes' pictures and its icons (RGBA 8888)
-        foreach(pic ctl_ps2 ctl_vita ctl_grip menu_icons)
+        foreach(pic ctl_ps2 ctl_vita ctl_grip ctl_pstv ctl_ps2tv menu_icons)
             list(APPEND VITA_ASSETS FILE ${PORT}/vita/assets/${pic}.rgba assets/${pic}.rgba)
         endforeach()
         # the trophies (port/vita/vita_trophy.c), by the NP communication id their pack names

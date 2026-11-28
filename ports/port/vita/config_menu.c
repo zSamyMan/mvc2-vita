@@ -1,7 +1,8 @@
 /*
  * config_menu.c  The PS Vita's settings menu, before the game: env.txt's settings chosen on two screens drawn like
  * the later ports' option screens. GAME SETUP: ASPECT RATIO (and ORIGINAL's BORDERS beside it), SECRET FACTOR, RIGHT
- * ANALOG STICK, PRESET (the clocks), DEBUG OPTIONS. CONTROL TYPE: CONTROL_SCHEME's VITA, PS2 or GRIP over its picture, and "don't show this again".
+ * ANALOG STICK, PRESET (the clocks), DEBUG OPTIONS. CONTROL TYPE: CONTROL_SCHEME's VITA, PS2 or GRIP over its picture (on a
+ * PlayStation TV: PSTV or PS2, over the DualShock's), and "don't show this again".
  *
  * Shown at the start unless env.txt has CONFIG_MENU=OFF; with it, only while SELECT is held as the game starts. Its
  * pieces: the Dreamcast disc's option screen textures (DM0CTEX.BIN, by DM0CPOL.BIN's headers: the marble behind, the
@@ -32,10 +33,10 @@ void input_scheme(const char* scheme, int right_stick);     /* input_sdl.c */
 /* ---- the settings ---- */
 
 enum { O_ASPECT, O_SECRET, O_STICK, O_PRESET, O_DEBUG, OPTIONS };
-enum { SCHEME_VITA, SCHEME_PS2, SCHEME_GRIP, SCHEMES };
+enum { SCHEME_VITA, SCHEME_PS2, SCHEME_GRIP, SCHEME_PSTV, SCHEMES };
 
 static const char* const aspect_names[] = { "WIDE", "ORIGINAL", "STRETCHED" };
-static const char* const scheme_names[] = { "VITA", "PS2", "GRIP" };
+static const char* const scheme_names[] = { "VITA", "PS2", "GRIP", "PSTV" };
 static const char* const preset_names[] = { "STOCK", "BALANCED", "PERFORMANCE" };
 static const char* const border_names[] = { "NO BORDERS", "ARTWORK 1", "ARTWORK 2" };
 static const char* const border_env[] = { "NONE", "ARTWORK1", "ARTWORK2" };
@@ -62,8 +63,8 @@ static const struct {
     { "PRESET", 3, { "STOCK", "BALANCED", "PERFORMANCE" },
       { "CPU 333 MHz, GPU 166 MHz: the PS Vita's own clocks, the least heat and battery. The heaviest hyper combos "
         "may slow down.",
-        "CPU 333 MHz, GPU 222 MHz: the default, a steady 60 frames a second.",
-        "CPU 444 MHz, GPU 222 MHz: more heat and battery used." } },
+        "CPU 333 MHz, GPU 222 MHz: a steady 60 frames a second (a PS Vita's default).",
+        "CPU 444 MHz, GPU 222 MHz: more heat and battery used (a PS TV's default)." } },
     { "DEBUG OPTIONS", 2, { "OFF", "ON" },
       { "Every testing tool off: the game as it is meant to be played.",
         "The log (mvc2.log), the pictures and the debug menu (L + DOWN + SELECT)." } },
@@ -73,7 +74,21 @@ static const char* const scheme_help[SCHEMES] = {
     "The PS Vita's own buttons: four attacks on the face buttons, the assists on L and R.",
     "As on the PlayStation 2: R and the rear panel's right tag your partners in, its left calls assist 2.",
     "For grips with rear buttons: the rear panel does the punch and kick pairs, the right stick tags partners in.",
+    "For the DualShock: L1 and R1 call the assists, R2 does both punches, L2 both kicks.",
 };
+/* PS2's on a PlayStation TV (the DualShock's L2 and R2 for the rear panel) */
+static const char* const scheme_help_ps2_tv =
+    "As on the PlayStation 2: L1 and L2 call the assists, R1 and R2 tag your partners in.";
+
+/* the schemes the console offers, in turn: a handheld's three, a PlayStation TV's two */
+static int schemes(int* list) {
+    if (vita_pstv()) {
+        list[0] = SCHEME_PSTV, list[1] = SCHEME_PS2;
+        return 2;
+    }
+    list[0] = SCHEME_VITA, list[1] = SCHEME_PS2, list[2] = SCHEME_GRIP;
+    return 3;
+}
 
 /* the menu's state: changed on the game's thread, read by the render thread's drawing */
 static volatile struct {
@@ -102,8 +117,8 @@ static void from_env(void) {
     v = getenv("SECRET_FACTOR");
     m.value[O_SECRET] = v != NULL ? strcasecmp(v, "UNLOCKED") == 0 : host_unlock;
     v = getenv("RIGHT_STICK");
-    m.value[O_STICK] = v == NULL || strcasecmp(v, "OFF") != 0;
-    m.value[O_PRESET] = 1;
+    m.value[O_STICK] = v == NULL || strcasecmp(v, "OFF") != 0 || vita_pstv();   /* a PS TV's always on */
+    m.value[O_PRESET] = vita_pstv() ? 2 : 1;    /* PERFORMANCE on a PS TV (no battery), else BALANCED */
     if ((v = getenv("PRESET")) != NULL) {
         for (i = 0; i < 3; i++) {
             if (strcasecmp(v, preset_names[i]) == 0) {
@@ -124,6 +139,12 @@ static void from_env(void) {
                 m.scheme = i;
             }
         }
+    }
+    /* a scheme the console lacks: its own first (a PS TV has no rear panel or grip; a handheld no DualShock) */
+    if (vita_pstv() && (m.scheme == SCHEME_VITA || m.scheme == SCHEME_GRIP)) {
+        m.scheme = SCHEME_PSTV;
+    } else if (!vita_pstv() && m.scheme == SCHEME_PSTV) {
+        m.scheme = SCHEME_VITA;
     }
     v = getenv("CONFIG_MENU");
     m.hide = v != NULL && strcasecmp(v, "OFF") == 0;
@@ -191,7 +212,9 @@ typedef struct {
     unsigned tex;
 } PIC;
 
-enum { T_MARBLE, T_PILLS, T_FONT, T_ICONS, T_CTL0, T_CTL1, T_CTL2, PICS };
+/* T_CTL0 + a scheme's picture: VITA, PS2, GRIP, PSTV, and PS2's on a PS TV (CTL_PS2_TV) */
+enum { T_MARBLE, T_PILLS, T_FONT, T_ICONS, T_CTL0, T_CTL1, T_CTL2, T_CTL3, T_CTL4, PICS };
+enum { CTL_PS2_TV = 4 };
 static PIC pics[PICS];
 
 static uint8_t* read_whole(const char* path, size_t* n) {
@@ -379,9 +402,14 @@ static void pics_load(const char* disc) {
     }
     free(font);
     asset_rgba("menu_icons", 64, 32, &pics[T_ICONS]);
-    asset_rgba("ctl_vita", 960, 544, &pics[T_CTL0 + SCHEME_VITA]);
-    asset_rgba("ctl_ps2", 960, 544, &pics[T_CTL0 + SCHEME_PS2]);
-    asset_rgba("ctl_grip", 960, 544, &pics[T_CTL0 + SCHEME_GRIP]);
+    if (vita_pstv()) {
+        asset_rgba("ctl_pstv", 960, 544, &pics[T_CTL0 + SCHEME_PSTV]);
+        asset_rgba("ctl_ps2tv", 960, 544, &pics[T_CTL0 + CTL_PS2_TV]);
+    } else {
+        asset_rgba("ctl_vita", 960, 544, &pics[T_CTL0 + SCHEME_VITA]);
+        asset_rgba("ctl_ps2", 960, 544, &pics[T_CTL0 + SCHEME_PS2]);
+        asset_rgba("ctl_grip", 960, 544, &pics[T_CTL0 + SCHEME_GRIP]);
+    }
 }
 
 static void pics_free(void) {
@@ -713,6 +741,11 @@ static void row_place(int i, ROW* g) {
     }
 }
 
+/* a row the console does not offer: a PS TV's RIGHT ANALOG STICK (always on), shown dimmed and passed over */
+static int row_off(int i) {
+    return i == O_STICK && vita_pstv();
+}
+
 static void page_setup(void) {
     int i;
     const char* help;
@@ -728,6 +761,15 @@ static void page_setup(void) {
         float cy;
         row_place(i, &g);
         cy = (g.y0 + g.y1) * 0.5f;
+        if (row_off(i)) {
+            const unsigned dim = RGBA(150, 155, 170, 255), dim_edge = RGBA(20, 20, 45, 160);
+            pill(&PILL_SLATE, g.x0, g.y0, g.x1, g.y1, RGBA(120, 125, 140, 150));
+            text(label, g.label_x, cy - GLYPH * g.label_scale * 0.5f - 1.0f, g.label_scale, LEFT, dim, dim, dim_edge,
+                 2.0f, 1);
+            text(options[i].values[m.value[i]], g.value_x, cy - GLYPH * g.value_scale * 0.5f - 1.0f, g.value_scale,
+                 RIGHT, dim, dim, dim_edge, 2.0f, 1);
+            continue;
+        }
         pill(chosen ? &PILL_LIME : &PILL_SLATE, g.x0, g.y0, g.x1, g.y1, white);
         text(label, g.label_x, cy - GLYPH * g.label_scale * 0.5f - 1.0f, g.label_scale, i < OPTIONS ? LEFT : CENTRE,
              chosen ? RGBA(255, 245, 90, 255) : label_top[i], chosen ? RGBA(255, 150, 0, 255) : label_bottom[i],
@@ -761,59 +803,86 @@ static void page_setup(void) {
     text_wrapped(help, 42, 466, 876, 0.85f, 26, white, 0, 0);
 }
 
-/* the scheme's picture's right stick labels, dimmed when RIGHT ANALOG STICK is off */
+/* the CONTROL TYPE screen's places, for its drawing and the touch screen. A handheld's: the scheme's picture whole,
+   the type in the pictured Vita's screen. A PlayStation TV's: the DualShock's picture at 85%, higher, the type at the
+   top left and the rest in a band below it */
+typedef struct {
+    float pic_x, pic_y, pic_scale;
+    float title_x, title_y;             /* CONTROL TYPE, centred */
+    float type_x0, type_y0, type_x1, type_y1;
+    float help_x, help_y, help_w, help_scale, help_step;
+    float hide_x, hide_y;               /* the check box */
+    float hint_x, hint_y;
+    float back_x0, start_x0, buttons_y0;
+    int tv;
+} P1_PLACES;
+
+static const P1_PLACES p1_vita = { 0, 0, 1.0f, 472, 44, 334, 76, 612, 112, 330, 124, 284, 0.72f, 20,
+                                   10, 418, 744, 400, 16, 714, 476, 0 };
+static const P1_PLACES p1_tv = { 72, 14, 0.85f, 150, 8, 16, 38, 284, 74, 16, 84, 268, 0.62f, 17,
+                                 236, 488, 470, 486, 16, 714, 482, 1 };
+
+static const P1_PLACES* p1_places(void) {
+    return vita_pstv() ? &p1_tv : &p1_vita;
+}
+
+/* the scheme's picture (and, on a handheld's, its right stick labels dimmed when RIGHT ANALOG STICK is off) */
 static void page_controls(void) {
-    const unsigned white = RGBA(255, 255, 255, 255);
-    int s = m.scheme;
-    if (pics[T_CTL0 + s].tex != 0) {
-        quad(T_CTL0 + s, 0, 0, 960, 544, 0, 0, 960, 544, white, white);
+    const unsigned white = RGBA(255, 255, 255, 255), edge = RGBA(10, 10, 30, 255);
+    const P1_PLACES* p = p1_places();
+    int s = m.scheme, pic = T_CTL0 + (p->tv && s == SCHEME_PS2 ? CTL_PS2_TV : s);
+    float cy = (p->type_y0 + p->type_y1) * 0.5f, mid = (p->type_x0 + p->type_x1) * 0.5f;
+    if (pics[pic].tex != 0) {
+        quad(pic, p->pic_x, p->pic_y, p->pic_x + 960 * p->pic_scale, p->pic_y + 544 * p->pic_scale, 0, 0, 960, 544,
+             white, white);
     }
-    if (!m.value[O_STICK]) {
+    if (!m.value[O_STICK] && !p->tv) {
         fill(744, 130, 954, 188, RGBA(15, 22, 90, 215), RGBA(15, 22, 90, 215));
         text("RIGHT STICK OFF", 849, 149, 0.72f, CENTRE, RGBA(200, 205, 230, 255), RGBA(160, 165, 200, 255),
              RGBA(10, 10, 30, 255), 1.5f, 0);
     }
-    /* in the picture's screen: the type, its choice and what it does */
-    text("CONTROL TYPE", 472, 44, 1.1f, CENTRE, RGBA(255, 250, 100, 255), RGBA(255, 180, 0, 255), RGBA(20, 15, 45, 255),
-         2.0f, 1);
-    pill(m.row == P1_TYPE ? &PILL_LIME : &PILL_SLATE, 334, 76, 612, 112, white);
-    {
-        const unsigned yellow = RGBA(255, 220, 40, 255), dark = RGBA(30, 25, 60, 255);
-        float cy = 94;
-        text(scheme_names[s], 473, cy - 13, 1.1f, CENTRE, white, RGBA(200, 205, 225, 255), RGBA(20, 22, 50, 255), 2.0f,
-             1);
-        if (m.row == P1_TYPE) {
-            tri(372, cy - 11, 353, cy, 372, cy + 11, dark);
-            tri(370, cy - 8, 356, cy, 370, cy + 8, yellow);
-            tri(574, cy - 11, 593, cy, 574, cy + 11, dark);
-            tri(576, cy - 8, 590, cy, 576, cy + 8, yellow);
-        }
+    /* the type, its choice and what it does */
+    text("CONTROL TYPE", p->title_x, p->title_y, p->tv ? 1.0f : 1.1f, CENTRE, RGBA(255, 250, 100, 255),
+         RGBA(255, 180, 0, 255), RGBA(20, 15, 45, 255), 2.0f, 1);
+    pill(m.row == P1_TYPE ? &PILL_LIME : &PILL_SLATE, p->type_x0, p->type_y0, p->type_x1, p->type_y1, white);
+    text(scheme_names[s], mid, cy - 13, 1.1f, CENTRE, white, RGBA(200, 205, 225, 255), RGBA(20, 22, 50, 255), 2.0f, 1);
+    if (m.row == P1_TYPE) {
+        arrows(p->type_x0 + 19, p->type_x1 - 19, cy);
     }
-    text_wrapped(scheme_help[s], 330, 124, 284, 0.72f, 20, white, RGBA(10, 10, 20, 255), 1.0f);
+    text_wrapped(p->tv && s == SCHEME_PS2 ? scheme_help_ps2_tv : scheme_help[s], p->help_x, p->help_y, p->help_w,
+                 p->help_scale, p->help_step, white, edge, 1.0f);
     /* don't show this again */
     if (m.row == P1_HIDE) {
-        pill(&GLOW_GREEN, 0, 404, 210, 462, white);
+        pill(&GLOW_GREEN, p->hide_x - 10, p->hide_y - 14, p->hide_x + 200, p->hide_y + 44, white);
     }
-    icon(&ICON_BOX, 10, 418, 1.0f, white);
+    icon(&ICON_BOX, p->hide_x, p->hide_y, 1.0f, white);
     if (m.hide) {
-        icon(&ICON_TICK, 13, 418, 1.1f, white);
+        icon(&ICON_TICK, p->hide_x + 3, p->hide_y, 1.1f, white);
     }
-    text("Don't show this", 46, 414, 0.7f, LEFT, white, white, RGBA(10, 10, 30, 255), 1.5f, 0);
-    text("again at startup", 46, 432, 0.7f, LEFT, white, white, RGBA(10, 10, 30, 255), 1.5f, 0);
+    text("Don't show this", p->hide_x + 36, p->hide_y - 4, 0.7f, LEFT, white, white, edge, 1.5f, 0);
+    text("again at startup", p->hide_x + 36, p->hide_y + 14, 0.7f, LEFT, white, white, edge, 1.5f, 0);
     /* the way back to it */
-    {
+    if (p->tv) {
+        static const char* const l1[] = { "Hold", "[SELECT]", "at boot" }, * const l2[] = { "to show this menu again" };
+        hint(l1, 3, p->hint_x, p->hint_y);
+        hint(l2, 1, p->hint_x, p->hint_y + 22);
+    } else {
         static const char* const l1[] = { "Hold", "[SELECT]", "at boot" }, * const l2[] = { "to show this" },
                                  * const l3[] = { "menu again" };
-        hint(l1, 3, 744, 400);
-        hint(l2, 1, 744, 422);
-        hint(l3, 1, 744, 444);
+        hint(l1, 3, p->hint_x, p->hint_y);
+        hint(l2, 1, p->hint_x, p->hint_y + 22);
+        hint(l3, 1, p->hint_x, p->hint_y + 44);
     }
     /* BACK and START GAME */
-    pill(m.row == P1_BACK ? &PILL_LIME : &PILL_SLATE, 16, 476, 206, 524, white);
-    text("BACK", 111, 487, 1.15f, CENTRE, m.row == P1_BACK ? RGBA(255, 245, 90, 255) : RGBA(170, 190, 255, 255),
+    pill(m.row == P1_BACK ? &PILL_LIME : &PILL_SLATE, p->back_x0, p->buttons_y0, p->back_x0 + 190, p->buttons_y0 + 48,
+         white);
+    text("BACK", p->back_x0 + 95, p->buttons_y0 + 11, 1.15f, CENTRE,
+         m.row == P1_BACK ? RGBA(255, 245, 90, 255) : RGBA(170, 190, 255, 255),
          m.row == P1_BACK ? RGBA(255, 150, 0, 255) : RGBA(80, 90, 230, 255), RGBA(20, 20, 45, 255), 2.0f, 1);
-    pill(m.row == P1_START ? &PILL_LIME : &PILL_SLATE, 714, 476, 948, 524, white);
-    text("START GAME", 831, 489, 1.0f, CENTRE, m.row == P1_START ? RGBA(255, 245, 90, 255) : RGBA(255, 120, 100, 255),
+    pill(m.row == P1_START ? &PILL_LIME : &PILL_SLATE, p->start_x0, p->buttons_y0, p->start_x0 + 234,
+         p->buttons_y0 + 48, white);
+    text("START GAME", p->start_x0 + 117, p->buttons_y0 + 13, 1.0f, CENTRE,
+         m.row == P1_START ? RGBA(255, 245, 90, 255) : RGBA(255, 120, 100, 255),
          m.row == P1_START ? RGBA(255, 150, 0, 255) : RGBA(225, 20, 30, 255), RGBA(20, 20, 45, 255), 2.0f, 1);
 }
 
@@ -864,7 +933,10 @@ static void step(int dir) {
             m.value[m.row] = (m.value[m.row] + dir + n) % n;
         }
     } else if (m.row == P1_TYPE) {
-        m.scheme = (m.scheme + dir + SCHEMES) % SCHEMES;
+        int list[SCHEMES], n = schemes(list), i;
+        for (i = 0; i < n && list[i] != m.scheme; i++) {
+        }
+        m.scheme = list[((i < n ? i : 0) + dir + n) % n];
     } else if (m.row == P1_BACK || m.row == P1_START) {
         m.row = m.row == P1_BACK ? P1_START : P1_BACK;
     }
@@ -924,6 +996,9 @@ static int touch(float x, float y) {
             if (!inside(x, y, g.x0, g.y0 - 6, g.x1, g.y1 + 6)) {
                 continue;
             }
+            if (row_off(i)) {
+                return 0;
+            }
             if (i == OPTIONS) {
                 m.page = 1, m.row = P1_TYPE, m.side = 0;
             } else if (m.row == i && !m.side) {
@@ -935,17 +1010,20 @@ static int touch(float x, float y) {
         }
         return 0;
     }
-    if (inside(x, y, 334, 70, 612, 118)) {
-        if (m.row == P1_TYPE) {
-            step(x < 473 ? -1 : 1);
+    {
+        const P1_PLACES* p = p1_places();
+        if (inside(x, y, p->type_x0, p->type_y0 - 6, p->type_x1, p->type_y1 + 6)) {
+            if (m.row == P1_TYPE) {
+                step(x < (p->type_x0 + p->type_x1) * 0.5f ? -1 : 1);
+            }
+            m.row = P1_TYPE;
+        } else if (inside(x, y, p->hide_x - 10, p->hide_y - 18, p->hide_x + 204, p->hide_y + 48)) {
+            m.row = P1_HIDE, m.hide = !m.hide;
+        } else if (inside(x, y, p->back_x0, p->buttons_y0 - 6, p->back_x0 + 190, p->buttons_y0 + 54)) {
+            m.page = 0, m.row = OPTIONS, m.side = 0;
+        } else if (inside(x, y, p->start_x0, p->buttons_y0 - 6, p->start_x0 + 234, p->buttons_y0 + 54)) {
+            return 1;
         }
-        m.row = P1_TYPE;
-    } else if (inside(x, y, 0, 400, 214, 466)) {
-        m.row = P1_HIDE, m.hide = !m.hide;
-    } else if (inside(x, y, 16, 470, 206, 530)) {
-        m.page = 0, m.row = OPTIONS, m.side = 0;
-    } else if (inside(x, y, 714, 470, 948, 530)) {
-        return 1;
     }
     return 0;
 }
@@ -990,6 +1068,9 @@ static void run(void) {
                     m.side = 0;
                 } else {
                     m.row = (m.row + OPTIONS) % (OPTIONS + 1);
+                    if (row_off(m.row)) {
+                        m.row = (m.row + OPTIONS) % (OPTIONS + 1);
+                    }
                     m.side = m.row == O_ASPECT && original;
                 }
             } else if (press & SCE_CTRL_DOWN) {
@@ -997,6 +1078,9 @@ static void run(void) {
                     m.side = 1;
                 } else {
                     m.row = (m.row + 1) % (OPTIONS + 1);
+                    if (row_off(m.row)) {
+                        m.row = (m.row + 1) % (OPTIONS + 1);
+                    }
                     m.side = 0;
                 }
             } else if (press & SCE_CTRL_LEFT) {

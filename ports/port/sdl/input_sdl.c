@@ -367,22 +367,27 @@ static uint32_t touch_menu_bits(void) {
 #define TOUCH(z) { BIND_TOUCH, z, 0 }
 
 /*
- * The schemes (the settings menu's pictures: ports/port/vita/assets' PS2, Vita and Grip_Controls.png). The face buttons the same in
+ * The schemes (the settings menu's pictures: ports/port/vita/assets' PS2, Vita, Grip_Controls.png, and on a PS TV
+ * PSTV_Scheme.png and PS2_TVControls.png). The face buttons the same in
  * all: square light punch, triangle heavy punch, cross light kick, circle heavy kick. A tag is light punch and light
  * kick together (partner 1), heavy punch and heavy kick (partner 2): src/pl_com.c's pl_change_ck.
  *   VITA  L assist 1, R assist 2; the right stick up light and heavy punch, down light and heavy kick
  *   PS2   L assist 1, the rear's left assist 2, R tags partner 1, the rear's right partner 2; the right stick as VITA's
  *   GRIP  L assist 1, R assist 2; the rear's right light and heavy punch, its left light and heavy kick; the right
  *         stick up tags partner 1, down partner 2
+ *   PSTV  (a DualShock) L1 assist 1, R1 assist 2, R2 light and heavy punch, L2 light and heavy kick; the right stick as
+ *         VITA's (always on: the menu does not offer it off on a PS TV)
+ * A DualShock's L2 and R2 (a PS TV's) stand for the rear's left and right in PS2 too; a handheld has neither.
  */
 void input_scheme(const char* scheme, int right_stick) {
     enum { LP = 4, HP, A1, LK, HK, A2 };
     static const BINDING face[6] = { BUTTON(WEST), BUTTON(NORTH), { BIND_NONE }, BUTTON(SOUTH), BUTTON(EAST),
                                      { BIND_NONE } };
     const BINDING l = BUTTON(LEFT_SHOULDER), r = BUTTON(RIGHT_SHOULDER), up = AXIS(RIGHTY, -1), down = AXIS(RIGHTY, 1);
-    const BINDING rear_l = TOUCH(0), rear_r = TOUCH(1);
+    const BINDING rear_l = TOUCH(0), rear_r = TOUCH(1), l2 = AXIS(LEFT_TRIGGER, 1), r2 = AXIS(RIGHT_TRIGGER, 1);
     int ps2 = scheme != NULL && strcasecmp(scheme, "PS2") == 0;
     int grip = scheme != NULL && strcasecmp(scheme, "GRIP") == 0;
+    int pstv = scheme != NULL && strcasecmp(scheme, "PSTV") == 0;
     int pl, a;
     rear_used = ps2 || grip;
     for (pl = 0; pl < 2; pl++) {
@@ -410,9 +415,14 @@ void input_scheme(const char* scheme, int right_stick) {
             continue;
         }
         if (ps2) {
-            put(pl, A2, rear_l);
+            put(pl, A2, rear_l), put(pl, A2, l2);
             put(pl, LP, r), put(pl, LK, r);
             put(pl, HP, rear_r), put(pl, HK, rear_r);
+            put(pl, HP, r2), put(pl, HK, r2);
+        } else if (pstv) {
+            put(pl, A2, r);
+            put(pl, LP, r2), put(pl, HP, r2);
+            put(pl, LK, l2), put(pl, HK, l2);
         } else {
             put(pl, A2, r);
         }
@@ -421,7 +431,8 @@ void input_scheme(const char* scheme, int right_stick) {
             put(pl, LK, down), put(pl, HK, down);
         }
     }
-    host_log("input: control scheme %s, right stick %s", grip ? "GRIP" : ps2 ? "PS2" : "VITA", right_stick ? "on" : "off");
+    host_log("input: control scheme %s, right stick %s", grip ? "GRIP" : ps2 ? "PS2" : pstv ? "PSTV" : "VITA",
+             right_stick ? "on" : "off");
 }
 #endif
 

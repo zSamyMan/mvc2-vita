@@ -19,5 +19,6 @@ void vita_clocks_apply(void);    /* PRESET (env.txt) set: at the start, and when
 void vita_config_menu(const char* disc);
 /* the trophies (vita_trophy.c), once after the settings menu; on 0 (SECRET_FACTOR=UNLOCKED) off for the run */
 void vita_trophy_start(int on);
+int vita_pstv(void);             /* a PlayStation TV (MVC2_PSTV=1 says so on a handheld, for testing) */
 
 #endif
