@@ -523,7 +523,7 @@ function(mvc2_executable TARGET)
         endforeach()
         # ATTRIBUTE2=12: the extended memory mode, for main RAM, the heap and the renderer's lists
         set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")
-        vita_create_vpk(${TARGET}.vpk ${VITA_TITLE_ID} ${TARGET}.self VERSION 01.00
+        vita_create_vpk(${TARGET}.vpk ${VITA_TITLE_ID} ${TARGET}.self VERSION 01.01
                         NAME "Marvel vs. Capcom 2" ${VITA_ASSETS})
     else()
         target_link_libraries(${TARGET} PRIVATE ${SDL_LIBS} m)
