@@ -29,9 +29,9 @@ static int arcade( void )
 static void fight_end( void )
 {
 	VS_SYS_WORK *vs = &vs_sys_work ;
-	PLAYER_WORK *at ;
+	PLAYER_WORK *at, *w ;
 	HIT_DATA *hd ;
-	int side, i, t, ryu, sakura ;
+	int side, i, t, ryu, sakura, bits ;
 
 	side = vs->winner_id ;
 	if( side < 0 || side > 1 || !human( vs->team_w[side][0] ) ) return ;
@@ -43,15 +43,16 @@ static void fight_end( void )
 	if( hd == 0 || at == 0 || !( hd->atck_kind & A_HYPER ) || !human( owner( at ) ) ) return ;
 	host_trophy_unlock( TR_HYPER_FINISH ) ;
 	if( !( vs->team_hyper_flag & ( 1 << side ) ) ) return ;
-	ryu = sakura = 0 ;
+	/* the team hyper's Ryu and Sakura: both their Shinkuus hit (the host's count), the last KO one of them */
+	ryu = sakura = bits = 0 ;
 	for( i = 0 ; i < 3 ; i ++ ){
-		if( !( vs->team_hyper_bit[side] & ( 1 << i ) ) ) continue ;
-		t = vs->team_w[side][i]->pl_type ;
-		ryu |= t == PL_RYU ;
-		sakura |= t == PL_SAKURA ;
+		w = &pl_work[side + i * 2] ;
+		if( !( vs->team_hyper_bit[side] & ( 1 << w->team_no ) ) ) continue ;
+		if( w->pl_type == PL_RYU ) ryu = 1, bits |= 1 << w->team_no ;
+		if( w->pl_type == PL_SAKURA ) sakura = 1, bits |= 1 << w->team_no ;
 	}
 	t = owner( at )->pl_type ;
-	if( ryu && sakura && ( t == PL_RYU || t == PL_SAKURA ) ) host_trophy_unlock( TR_DOUBLE_SHINKU ) ;
+	if( ryu && sakura && ( t == PL_RYU || t == PL_SAKURA ) ) host_trophy_double_shinku( side, bits ) ;
 }
 
 /* the arcade's ending: complete, and the team's three characters toward the roster */
@@ -88,15 +89,22 @@ void trophy_ev( int ev, struct PLAYER_WORK *w )
 {
 	switch( ev ){
 	case TR_EV_SNAPBACK :
-		/* every character's check takes a gauge level next (s_pl*.c): one it would turn down is left out */
-		if( human( w ) && *w->gauge_level ) host_trophy_unlock( TR_SNAPBACK ) ;
+		/* every character's check takes a gauge level next (s_pl*.c): one it would turn down is left out. The
+		   trophy once it hits and the other side's point is put out (the host's) */
+		if( human( w ) && *w->gauge_level ) host_trophy_snapback( w->pl_no & 1, w->pl_index ) ;
 		break ;
 	case TR_EV_ASSIST :
-		if( human( w ) ) host_trophy_unlock( TR_ASSIST ) ;
+		if( human( w ) ){
+			host_trophy_unlock( TR_ASSIST ) ;
+			host_trophy_assist_used( w->pl_no & 1 ) ;
+		}
 		break ;
 	case TR_EV_VCOMBI :
-		if( human( w ) && w->v_combi_cnt == 2 ) host_trophy_unlock( TR_DUO_HYPER ) ;
-		if( human( w ) && w->v_combi_cnt == 3 ) host_trophy_unlock( TR_TEAM_HYPER ) ;
+		/* the duo's and the team's trophies once each of its hyper combos has hit (the host's) */
+		if( human( w ) ){
+			host_trophy_team_hyper( w->pl_no & 1, w->v_combi_cnt ) ;
+			host_trophy_assist_used( w->pl_no & 1 ) ;
+		}
 		break ;
 	case TR_EV_DAN :
 		if( human( w ) ) host_trophy_unlock( TR_DAN_ENTRANCE ) ;
@@ -116,25 +124,25 @@ void trophy_ev( int ev, struct PLAYER_WORK *w )
 	}
 }
 
-/* a hit counted in a combo, by ew (or its owner) on dm_w: the 50 hits, the air rave, the assist's launch and the
-   point and a partner both hit */
+/* a hit counted in a combo, by ew (or its owner) on dm_w: its kind to the host, which follows the combos */
 void trophy_hit( struct PLAYER_WORK *dm_w, struct PLAYER_WORK *ew )
 {
 	PLAYER_WORK *at = owner( ew ) ;
-	int side, total ;
+	int side, flags = 0 ;
 
 	if( !human( at ) ) return ;
 	side = at->pl_no & 1 ;
-	total = vs_sys_work.combo_total[side] ;
-	if( total >= 50 ) host_trophy_unlock( TR_COMBO_50 ) ;
-	if( at->sjump_flag && at->pl_stance == STANCE_AIR && dm_w->pl_stance == STANCE_AIR && at->combo_cnt >= 3 ){
-		host_trophy_unlock( TR_AIR_RAVE ) ;
-	}
-	host_trophy_combo( side, total, at->team_no, dm_w->pl_stance == STANCE_AIR ) ;
-	host_trophy_damage( side, dm_w->team_no ) ;
+	if( at->pl_stance == STANCE_AIR ) flags |= TH_AT_AIR ;
+	if( at->sjump_flag && at->pl_stance == STANCE_AIR ) flags |= TH_AT_SJUMP ;
+	if( dm_w->pl_stance == STANCE_AIR ) flags |= TH_DM_AIR ;
+	if( dm_w->dm_guard_type & A_HYPER ) flags |= TH_HYPER ;
+	if( vs_sys_work.team_hyper_flag & ( 1 << side ) ) flags |= TH_TEAM_HYPER ;
+	host_trophy_hit( side, vs_sys_work.combo_total[side], at->pl_index, at->team_no, dm_w->pl_index, dm_w->team_no,
+	                 flags ) ;
 }
 
-/* each frame of a fight (game_disp): the first point watched, and Shuma-Gorath in his light kick colour */
+/* each frame of a fight (game_disp): the first point watched, each side's point for the snapback, and
+   Shuma-Gorath in his light kick colour once the fight is on */
 void trophy_frame( void )
 {
 	VS_SYS_WORK *vs = &vs_sys_work ;
@@ -142,6 +150,12 @@ void trophy_frame( void )
 	int side, i ;
 
 	for( side = 0 ; side < 2 ; side ++ ){
+		if( vs->vs_st == VS_FIGHT ){
+			for( i = 0 ; i < 3 ; i ++ ){
+				w = &pl_work[side + i * 2] ;
+				if( w->team_no == 0 ) host_trophy_point_is( side, w->pl_index ) ;
+			}
+		}
 		if( !human( vs->team_w[side][0] ) ) continue ;
 		if( vs->vs_st < VS_FIGHT ){
 			host_trophy_point( side, 0 ) ;
@@ -153,7 +167,7 @@ void trophy_frame( void )
 			if( w->team_no_org == 0 && ( w->team_no != 0 || w->ko_flag || w->vital_new <= 0 ) ) host_trophy_point( side, 1 ) ;
 		}
 	}
-	if( vs->vs_st < VS_APPEAR || vs->vs_st >= VS_END_WAIT ) return ;
+	if( vs->vs_st != VS_FIGHT ) return ;
 	for( i = 0 ; i < 6 ; i ++ ){
 		w = &pl_work[i] ;
 		if( w->be_flag && human( w ) && w->pl_type == PL_SHUMA_GORATH && w->pl_color == 1 ) host_trophy_unlock( TR_SHUMA ) ;

@@ -12,7 +12,7 @@
  * The frames: lockstep. Each console's controls for frame F are sent as it reads them at frame F - DELAY, the last
  * NET_INPUTS frames in each packet, so a lost one costs nothing; a frame waits for the other's controls for it (5 s
  * at most: the other gone). The host plays as player 1, the guest as player 2. Until the game reaches VERSUS (on its
- * own: home_menu.c asks), START is pressed for player 1 every 20 frames, through its logos and title.
+ * own: home_menu.c asks), its logos and title passed over (sys_mode.c asks host_net_fast).
  *
  * The check: each frame a 64th of the game's data and bss (its statics: Sys, the players' work, its random numbers)
  * hashed in turn, the hash sent with the controls: when the two differ at a frame, the log says where.
@@ -51,6 +51,7 @@ static int session_unlock, own_unlock = -1;
 static char card[256];
 static volatile int restart_req, restart_session;   /* the program to start again, in a session or not */
 static char end_why[64];
+static int fast;                        /* the program started again: straight to the mode menu (net_hooks.h) */
 
 /* the controls: ours (sent) and the other's (had), by frame */
 static uint16_t mine[RING];
@@ -144,6 +145,7 @@ void vita_net_before_frame(void) {
         net_room_close();
     }
     frame = 0;
+    fast = 1;
     for (i = 0; i < RING; i++) {
         mine[i] = 0;
         theirs_frame[i] = ~0u;
@@ -303,10 +305,6 @@ void vita_net_input(HOST_INPUT* in) {
     }
     p1 = host ? local : other;
     p2 = host ? other : local;
-    /* on the way to VERSUS: START for player 1 every 20 frames, through the logos and the title */
-    if (state == NS_BOOT && f % 20 < 2) {
-        p1 |= JVS_START;
-    }
     in->player[0] = p1;
     in->player[1] = p2;
     in->coin = 0;
@@ -325,6 +323,17 @@ void vita_net_versus_begun(void) {
     if (state == NS_BOOT) {
         state = NS_VERSUS;
         host_log("net: the session's Versus begins at frame %u", (unsigned)frame);
+    }
+}
+
+int vita_net_fast(void) {
+    return fast;
+}
+
+void vita_net_at_menu(void) {
+    if (fast) {
+        fast = 0;
+        host_log("net: the mode menu reached at frame %u", (unsigned)frame);
     }
 }
 

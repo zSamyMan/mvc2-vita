@@ -17,5 +17,9 @@ int host_net_versus(void (*sound)(unsigned char));
 int host_net_session(void);
 void host_net_versus_begun(void);  /* VERSUS decided in a session */
 void host_net_session_over(void);  /* back on the main menu after it */
+/* 1 while the game, started again by a session's start or end, goes straight to the mode menu (its logos and
+   title passed over); host_net_at_menu: there */
+int host_net_fast(void);
+void host_net_at_menu(void);
 
 #endif

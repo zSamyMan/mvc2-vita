@@ -130,6 +130,17 @@ void home_menu_select( void )
 {
 	static Sint8 ud_tbl[10] = { 4, 2, 1, 0, 0, 8, 7, 6, 6, 6 } ;
 
+#ifdef HOST_PORT
+	/* an AdHoc session's start: VERSUS decided at once, the menu never shown (kept black on to the select) */
+	if( host_net_session() == 1 ){
+		host_net_at_menu() ;
+		Sys->timer0 = Sys->home_mode = HOME_VERSUS ;
+		Sys->scene_no = 1 ;
+		home_menu_decide() ;
+		fade_set( 0xff000000, 1, FADE_OUT ) ;
+		return ;
+	}
+#endif
 	if( !Sys->scene_no ){
 		if( fade_cnt() ) return ;
 		Sys->scene_no ++ ;
@@ -189,6 +200,7 @@ void home_menu_select( void )
 			}
 			if( Sys->timer0 == 1 && home_menu_2p_ck() ) Sys->timer0 = 0 ;
 			if( host_net_session() == 1 ) Sys->timer0 = HOME_VERSUS ;	/* an AdHoc session: VERSUS at once */
+			host_net_at_menu() ;
 			Sys->home_mode = Sys->timer0 ;
 			home_menu_decide() ;
 		} else {
@@ -245,6 +257,7 @@ void home_menu_decide( void )
 
 	if( ( sw_work[0].on & KEY_START ) || home_menu_sw_ck( 0 ) ) side = 1 ;
 	if( ( sw_work[1].on & KEY_START ) || home_menu_sw_ck( 1 ) ) side += 2 ;
+	if( host_net_session() == 1 && Sys->home_mode == HOME_VERSUS ) side |= 1 ;	/* an AdHoc session: at once */
 	if( side != 0 && Sys->home_mode == HOME_VERSUS && host_net_wanted() ){
 		/* the port's AdHoc rooms: the screen faded out first (home_menu_select opens them then) */
 		fade_set( 0xff000000, 15, FADE_OUT ) ;

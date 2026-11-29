@@ -2,8 +2,11 @@
    stage; its states run from SelectMainMove_yu. */
 #include "player.h"
 #include "select.h"
+#include "net_hooks.h"	/* the port's: START leaves an AdHoc session's select */
 
 extern void disp_all( void );
+extern void soft_reset( int trans );
+extern void load_stop( void );
 extern void stage_decide( void );
 extern void sel_join_make( void );
 extern PLAYER_WORK *sel_back_set( void );
@@ -189,6 +192,17 @@ void SelectMainMove_yu( void )
 		sel_sw_now[0] = pl_work[0].side_sw.now ;
 		sel_sw_now[1] = pl_work[1].side_sw.now ;
 	}
+#ifdef HOST_PORT
+	/* an AdHoc session's select: START, either side, back to the mode menu, as the pause's QUIT GAME */
+	if( host_net_session() == 2 && Sys->routine_0 == 3 && ( ( sw_work[0].on | sw_work[1].on ) & KEY_START ) ){
+		load_stop() ;
+		na_req( 3 ) ;
+		Sys->quit_flag = 1 ;
+		soft_reset( 0 ) ;
+		Sys->ended_mode = Sys->home_mode ;
+		return ;
+	}
+#endif
 	sel_jmp[Sys->routine_0]() ;
 }
 

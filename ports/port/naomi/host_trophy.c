@@ -9,17 +9,16 @@
 /* the Vita's (port/vita/vita_trophy.c), absent elsewhere */
 void vita_trophy_unlock(int id) __attribute__((weak));
 void vita_trophy_roster(unsigned lo, unsigned hi) __attribute__((weak));
+int vita_net_active(void) __attribute__((weak));        /* an AdHoc session (vita/net_session.c) */
 
 static unsigned asked;          /* the trophies already asked for this run */
-
-const char* vita_net_card(void) __attribute__((weak));  /* an AdHoc guest's session: the host's card */
 
 void host_trophy_unlock(int id) {
     if (id <= TR_PLATINUM || id >= TROPHIES || (asked & 1u << id) != 0) {
         return;
     }
-    if (vita_net_card && vita_net_card() != NULL) {
-        return;     /* a guest plays on the host's card: none of its trophies */
+    if (vita_net_active && vita_net_active()) {
+        return;     /* none in an AdHoc session, the host's nor the guest's */
     }
     asked |= 1u << id;
     if (vita_trophy_unlock) {
@@ -27,47 +26,156 @@ void host_trophy_unlock(int id) {
     }
 }
 
-/* the first point: failed once he is tagged out (a tag, a delayed hyper combo) or knocked out, from the fight's
-   start */
-static unsigned char point_failed[2];
+static int bits_in(unsigned v) {
+    int n = 0;
+    for (; v != 0; v &= v - 1) {
+        n++;
+    }
+    return n;
+}
+
+/* "You Just Sit Back and Relax": the first point never tagged out or knocked out from the fight's start, and no
+   partner called (an assist, a team hyper combo) */
+static unsigned char point_failed[2], assist_used[2];
 
 void host_trophy_point(int side, int failed) {
-    point_failed[side & 1] = failed != 0;
+    side &= 1;
+    point_failed[side] = failed != 0;
+    if (!failed) {
+        assist_used[side] = 0;      /* before the fight: from its start */
+    }
+}
+
+void host_trophy_assist_used(int side) {
+    assist_used[side & 1] = 1;
 }
 
 void host_trophy_point_won(int side) {
-    if (!point_failed[side & 1]) {
+    side &= 1;
+    if (!point_failed[side] && !assist_used[side]) {
         host_trophy_unlock(TR_POINT_ONLY);
     }
 }
 
-/* a combo begun by a partner (an assist's hit, team_no 1 or 2): the point's first hit in it on a player in the
-   air (the assist launched him), then a second hit of the point's */
+/* "Exit, Stage Left": a snapback begun; its hit (by the same character, within 45 frames) on the other side's point;
+   that point put out (the other side's point another character) within 150 frames of it */
 static struct {
-    int last, from_assist, point_hits;
+    unsigned begun, hit;
+    int at, victim;
+} snap[2];
+
+void host_trophy_snapback(int side, int at) {
+    side &= 1;
+    snap[side].begun = host_frame() | 1;
+    snap[side].hit = 0;
+    snap[side].at = at;
+}
+
+void host_trophy_point_is(int side, int index) {
+    int s = (side & 1) ^ 1;     /* the snapback's side: the other one */
+    unsigned now = host_frame();
+    if (snap[s].hit == 0) {
+        if (snap[s].begun != 0 && now - snap[s].begun > 45) {
+            snap[s].begun = 0;  /* it never hit */
+        }
+        return;
+    }
+    if (index != snap[s].victim) {
+        host_trophy_unlock(TR_SNAPBACK);
+        snap[s].begun = snap[s].hit = 0;
+    } else if (now - snap[s].hit > 150) {
+        snap[s].begun = snap[s].hit = 0;
+    }
+}
+
+/* the team hyper combos: their participants' hyper combo hits, by team_no (the duo's and the team's trophies once
+   each has hit; the Shinkuu Hadoukens' with both Ryu's and Sakura's) */
+static struct {
+    int need, bits;
+    unsigned until;
+} team[2];
+
+void host_trophy_team_hyper(int side, int count) {
+    side &= 1;
+    team[side].need = count;
+    team[side].bits = 0;
+    team[side].until = host_frame() + 600;
+}
+
+void host_trophy_double_shinku(int side, int team_bits) {
+    side &= 1;
+    if ((team[side].bits & team_bits) == team_bits && (int)(host_frame() - team[side].until) < 300) {
+        host_trophy_unlock(TR_DOUBLE_SHINKU);
+    }
+}
+
+/* each side's combo as it goes:
+   - "A Whole New World of Pain": begun by the character himself from the ground (his launcher, not an assist), his
+     alone, then 3 of his hits in a super jump on the other in the air;
+   - "Teamwork Makes the Dream Hurt": begun by an assist, then 2 of the point's hits with the other still in the air
+     (a hit of his on the ground: not off the assist's launch), 3 hits at least;
+   - "Push It to the Limit": 50 hits, none of them a team hyper combo's, and not a hyper combo's alone */
+static struct {
+    int last, starter, ground_start, mixed, rave;
+    int from_assist, point_hits;
+    int team_hyper, other_than_hyper;
 } combo[2];
 
-void host_trophy_combo(int side, int total, int at_team_no, int dm_in_air) {
+/* "Give 'Em the Ol' One-Two": the other side's point (team_no 0) and a partner (1 or 2) both hit in one frame */
+static unsigned damage_frame[2], damage_kinds[2];
+
+void host_trophy_hit(int side, int total, int at, int at_team_no, int dm, int dm_team_no, int flags) {
+    unsigned now = host_frame();
     side &= 1;
+    (void)dm;
     if (combo[side].last == 0 || total <= combo[side].last) {
+        combo[side].starter = at;
+        combo[side].ground_start = at_team_no == 0 && !(flags & TH_AT_AIR);
+        combo[side].mixed = 0;
+        combo[side].rave = 0;
         combo[side].from_assist = at_team_no != 0;
         combo[side].point_hits = 0;
-    } else if (combo[side].from_assist && at_team_no == 0) {
-        if (!dm_in_air && combo[side].point_hits == 0) {
-            combo[side].from_assist = 0;    /* the point's first hit on the ground: not off a launch */
+        combo[side].team_hyper = 0;
+        combo[side].other_than_hyper = 0;
+    }
+    combo[side].last = total;
+    if (at != combo[side].starter) {
+        combo[side].mixed = 1;
+    }
+    /* the air rave */
+    if (!combo[side].mixed && combo[side].ground_start && (flags & TH_AT_SJUMP) && (flags & TH_DM_AIR) &&
+        ++combo[side].rave >= 3) {
+        host_trophy_unlock(TR_AIR_RAVE);
+    }
+    /* the assist's launch */
+    if (combo[side].from_assist && at_team_no == 0) {
+        if (!(flags & TH_DM_AIR)) {
+            combo[side].from_assist = 0;
         } else if (++combo[side].point_hits >= 2 && total >= 3) {
             host_trophy_unlock(TR_ASSIST_LAUNCH);
         }
     }
-    combo[side].last = total;
-}
-
-/* the other side's point (team_no 0) and a partner (1 or 2) both hit in the same frame */
-static unsigned damage_frame[2], damage_kinds[2];
-
-void host_trophy_damage(int side, int dm_team_no) {
-    unsigned now = host_frame();
-    side &= 1;
+    /* the 50 hits */
+    combo[side].team_hyper |= (flags & TH_TEAM_HYPER) != 0;
+    combo[side].other_than_hyper |= !(flags & TH_HYPER);
+    if (total >= 50 && !combo[side].team_hyper && combo[side].other_than_hyper) {
+        host_trophy_unlock(TR_COMBO_50);
+    }
+    /* the snapback's hit on the other side's point */
+    if (snap[side].begun != 0 && snap[side].hit == 0 && at == snap[side].at && dm_team_no == 0 &&
+        now - snap[side].begun <= 45) {
+        snap[side].hit = now | 1;
+        snap[side].victim = dm;
+    }
+    /* a team hyper combo's participants' hits */
+    if (team[side].need > 0 && (flags & TH_HYPER) && (int)(now - team[side].until) < 0 && at_team_no >= 0 &&
+        at_team_no < 3) {
+        team[side].bits |= 1 << at_team_no;
+        if (bits_in((unsigned)team[side].bits) >= team[side].need) {
+            host_trophy_unlock(team[side].need >= 3 ? TR_TEAM_HYPER : TR_DUO_HYPER);
+        }
+    }
+    /* the point and a partner both hit */
     if (damage_frame[side] != now) {
         damage_frame[side] = now;
         damage_kinds[side] = 0;

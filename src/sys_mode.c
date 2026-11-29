@@ -3,6 +3,7 @@
    leads to the title, and the title's to the mode menu. */
 #include "player.h"
 #include "naomi.h"
+#include "net_hooks.h"	/* the port's: an AdHoc session's start and end */
 
 static Sint8 coin_blink ;	/* the coin messages blink: 1 shown */
 static Sint8 coin_timer ;	/* and the frames to the next blink */
@@ -120,6 +121,19 @@ void task_attract( void )
 #endif
 
 	Sys->cpu_level_max = 0 ;
+#ifdef HOST_PORT
+	/* an AdHoc session's Versus left (its QUIT GAME, or START on the select): the session over */
+	if( host_net_session() == 2 ){
+		host_net_session_over() ;
+		return ;
+	}
+	/* the game started again by a session (or after one): past the logos and the title, straight to the home
+	   title's start; the memory card's load (step 8) kept */
+	if( host_net_fast() && Sys->task_step >= 1 && Sys->task_step < 7 ){
+		Sys->task_step = 7 ;
+		Sys->scene_no = 0 ;
+	}
+#endif
 	attract_jmp[Sys->task_step]() ;
 	nlRand() ;
 	Rnd() ;
@@ -635,7 +649,7 @@ static void attract_coin_move( void )
 		work_init() ;
 	} else {
 		work_list_move( W_SYS ) ;
-		if( !fade_cnt() ){
+		if( !fade_cnt() || host_net_fast() ){
 			start_ck() ;
 			if( Sys->task_no == 3 ){
 				se_all_off() ;
@@ -690,6 +704,7 @@ static void start_ck( void )
 #ifdef TARGET_DC
 	if( sw_work[0].on & KEY_START ) side = 1 ;
 	if( sw_work[1].on & KEY_START ) side += 2 ;
+	if( host_net_fast() ) side |= 1 ;	/* the port's fast start: on to the mode menu */
 #else
 	if( sw_work[0].on & KEY_START ) side += credit_enough_ck( 0, 0 ) ;
 	if( side && Sys->no_challenge_flag ) goto skip ;

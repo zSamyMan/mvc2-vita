@@ -47,12 +47,28 @@ void trophy_ev(int ev, struct PLAYER_WORK* w);
 void trophy_hit(struct PLAYER_WORK* dm_w, struct PLAYER_WORK* ew);
 void trophy_frame(void);
 
+/* a combo hit's kind (host_trophy_hit's flags) */
+enum {
+    TH_AT_AIR = 1,          /* the attacker in the air */
+    TH_AT_SJUMP = 2,        /* the attacker in a super jump, in the air */
+    TH_DM_AIR = 4,          /* the one hit in the air */
+    TH_HYPER = 8,           /* the hit a hyper combo's */
+    TH_TEAM_HYPER = 16      /* the attacker's side in a team hyper combo */
+};
+
 /* the host's (plain numbers only: the game's program shares no data with it) */
 void host_trophy_unlock(int id);
 void host_trophy_point(int side, int failed);       /* the first point: 0 a fight starts, 1 he left or fell */
 void host_trophy_point_won(int side);               /* the side won the fight by KOs */
-void host_trophy_combo(int side, int total, int at_team_no, int dm_in_air);
-void host_trophy_damage(int side, int dm_team_no);
+void host_trophy_assist_used(int side);             /* an assist called, or the partners in a team hyper combo */
+/* a combo hit: the attacker's side, its combo's hits, the attacker (pl_index, team_no), the one hit (pl_index,
+   team_no), TH_* */
+void host_trophy_hit(int side, int total, int at, int at_team_no, int dm, int dm_team_no, int flags);
+void host_trophy_snapback(int side, int at);        /* a snapback begins */
+void host_trophy_point_is(int side, int index);     /* each fight frame: the side's point (pl_index) */
+void host_trophy_team_hyper(int side, int count);   /* a team hyper combo of count begins */
+void host_trophy_double_shinku(int side, int team_bits);    /* the last KO by Ryu's or Sakura's Shinkuu, the two's
+                                                               team_no bits */
 void host_trophy_roster(unsigned lo, unsigned hi);  /* the characters (a bit each) of a team at the ending */
 
 #endif
