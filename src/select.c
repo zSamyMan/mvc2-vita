@@ -193,6 +193,12 @@ void SelectMainMove_yu( void )
 		sel_sw_now[1] = pl_work[1].side_sw.now ;
 	}
 #ifdef HOST_PORT
+	/* an AdHoc session's select: faded in from the black of its start (or of the fight before) */
+	if( Sys->routine_0 == 0 && host_net_session() == 2 ){
+		sel_jmp[0]() ;
+		fade_set( 0xff000000, 30, FADE_IN ) ;
+		return ;
+	}
 	/* an AdHoc session's select: START, either side, back to the mode menu, as the pause's QUIT GAME */
 	if( host_net_session() == 2 && Sys->routine_0 == 3 && ( ( sw_work[0].on | sw_work[1].on ) & KEY_START ) ){
 		load_stop() ;

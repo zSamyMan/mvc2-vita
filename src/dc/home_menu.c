@@ -133,10 +133,10 @@ void home_menu_select( void )
 #ifdef HOST_PORT
 	/* an AdHoc session's start: VERSUS decided at once, the menu never shown (kept black on to the select) */
 	if( host_net_session() == 1 ){
-		host_net_at_menu() ;
 		Sys->timer0 = Sys->home_mode = HOME_VERSUS ;
 		Sys->scene_no = 1 ;
 		home_menu_decide() ;
+		host_net_at_menu() ;
 		fade_set( 0xff000000, 1, FADE_OUT ) ;
 		return ;
 	}
@@ -336,7 +336,7 @@ void home_menu_decide( void )
 		if( Sys->entry_side & 2 ) pl_work[1].entry_routine_1 = ENTRY_PLAY ;
 		pl_work[0].side_bit = 1 ;
 		pl_work[1].side_bit = 2 ;
-		na_req( 2 ) ;
+		if( !host_net_fast() ) na_req( 2 ) ;	/* not on the port's fast start: the screen black */
 		fade_set( 0xff000000, 10, FADE_OUT ) ;
 	} else if( ( sw_work[0].on & KEY_HK ) || ( sw_work[1].on & KEY_HK ) ){
 		Sys->scene_no = 2 ;

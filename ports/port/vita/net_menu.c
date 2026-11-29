@@ -220,8 +220,9 @@ static void draw(void) {
     mg_hint(keys, 4, bx, 98);
     status_text(s, line, sizeof line);
     if (line[0] != 0) {
-        mg_text(line, 330, n > 0 ? 146 + n * 55.0f : 220, 0.95f, MG_LEFT, WHITE, MG_RGBA(200, 205, 225, 255), EDGE, 2.0f,
-                1);
+        /* under the rows; with none (connecting, no rooms yet), in the screen's middle */
+        mg_text(line, n > 0 ? 330 : 480, n > 0 ? 146 + n * 55.0f : 250, 0.95f, n > 0 ? MG_LEFT : MG_CENTRE, WHITE,
+                MG_RGBA(200, 205, 225, 255), EDGE, 2.0f, 1);
     }
     for (i = 0; i < n; i++) {
         float x0, y0, x1, y1, cy, sc = 1.0f;

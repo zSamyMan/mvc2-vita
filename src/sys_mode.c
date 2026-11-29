@@ -135,6 +135,9 @@ void task_attract( void )
 	}
 #endif
 	attract_jmp[Sys->task_step]() ;
+#ifdef HOST_PORT
+	if( host_net_fast() ) fade_set( 0xff000000, 1, FADE_OUT ) ;	/* the fast start's memory card load kept black */
+#endif
 	nlRand() ;
 	Rnd() ;
 #ifdef TARGET_DC
@@ -637,7 +640,7 @@ static void attract_10( void )
 /* the home title: the start button leads to the mode menu, and half a minute to the logo again */
 static void attract_coin_move( void )
 {
-	if( !fade_cnt() ) coin_disp() ;
+	if( !fade_cnt() && !host_net_fast() ) coin_disp() ;	/* not on the port's fast start: its text is over the black */
 	if( -- Sys->timer0 < 0 ){
 		Sys->task_step = 1 ;
 		Sys->scene_no = 0 ;
@@ -653,7 +656,7 @@ static void attract_coin_move( void )
 			start_ck() ;
 			if( Sys->task_no == 3 ){
 				se_all_off() ;
-				na_req( 2 ) ;
+				if( !host_net_fast() ) na_req( 2 ) ;	/* not on the port's fast start: the screen black */
 			}
 		}
 	}

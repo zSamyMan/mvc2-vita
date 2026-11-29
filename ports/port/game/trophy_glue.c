@@ -124,7 +124,8 @@ void trophy_ev( int ev, struct PLAYER_WORK *w )
 	}
 }
 
-/* a hit counted in a combo, by ew (or its owner) on dm_w: its kind to the host, which follows the combos */
+/* a hit counted in a combo, by ew (or its owner) on dm_w: its kind to the host, which follows the combos. Called as
+   the combo counts it, before the hit's reaction: dm_w's stance is the one it was struck in */
 void trophy_hit( struct PLAYER_WORK *dm_w, struct PLAYER_WORK *ew )
 {
 	PLAYER_WORK *at = owner( ew ) ;
@@ -135,7 +136,8 @@ void trophy_hit( struct PLAYER_WORK *dm_w, struct PLAYER_WORK *ew )
 	if( at->pl_stance == STANCE_AIR ) flags |= TH_AT_AIR ;
 	if( at->sjump_flag && at->pl_stance == STANCE_AIR ) flags |= TH_AT_SJUMP ;
 	if( dm_w->pl_stance == STANCE_AIR ) flags |= TH_DM_AIR ;
-	if( dm_w->dm_guard_type & A_HYPER ) flags |= TH_HYPER ;
+	/* the attack that hit: its hit data, set as it struck (dm_guard_type is set after the combo counts it) */
+	if( dm_w->hit_data_adrs != 0 && ( dm_w->hit_data_adrs->atck_kind & A_HYPER ) ) flags |= TH_HYPER ;
 	if( vs_sys_work.team_hyper_flag & ( 1 << side ) ) flags |= TH_TEAM_HYPER ;
 	host_trophy_hit( side, vs_sys_work.combo_total[side], at->pl_index, at->team_no, dm_w->pl_index, dm_w->team_no,
 	                 flags ) ;
