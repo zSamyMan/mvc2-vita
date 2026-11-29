@@ -1,0 +1,439 @@
+/*
+ * net_room.c  The AdHoc rooms (net_room.h, ports/MULTIPLAYER.md). Over net_adhoc's datagrams:
+ *
+ *   BEACON  the host's room, broadcast 4 times a second while it waits: its name, PRESET, ASPECT_RATIO and build
+ *   JOIN    a guest asks a host, 4 times a second until answered (3 s at most)
+ *   ACCEPT / REFUSE (with the reason)   the host's answer; a room takes one guest
+ *   PING / PONG   10 a second each way once paired, for the round trip; 5 s without a packet, the other is gone
+ *   LEAVE   either leaves (the room closed, the guest gone)
+ *
+ * A room is refused unless both have the same PRESET, ASPECT_RATIO and build (the guest sees why in the list, the
+ * host checks again). The thread answers as packets come, so a round trip never waits for the game's frame; the
+ * receive never blocks (a blocking PDP receive with a timeout hung the thread), 1 ms of sleep when nothing came.
+ */
+
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <psp2/apputil.h>
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
+#include <psp2/system_param.h>
+
+#include "naomi_host.h"
+#include "net_adhoc.h"
+#include "net_room.h"
+
+#define MAGIC 0x4e32564du       /* "MV2N" */
+#define VERSION 2
+#define BUILD __DATE__ " " __TIME__
+
+enum { P_BEACON = 1, P_JOIN, P_ACCEPT, P_REFUSE, P_PING, P_PONG, P_LEAVE };
+enum { C_NONE, C_HOST, C_JOIN, C_LEAVE };
+
+typedef struct {
+    uint32_t magic;
+    uint16_t version;
+    uint8_t type, pad;
+    uint32_t seq;
+} HEAD;
+
+typedef struct {
+    HEAD h;
+    char preset[16], aspect[16], build[24], name[32];
+} HELLO;   /* P_BEACON and P_JOIN */
+
+typedef struct {
+    HEAD h;
+    char reason[48];
+} REFUSAL;
+
+typedef struct {
+    HEAD h;
+    uint64_t sent;          /* the pinger's clock, in microseconds, echoed back */
+} PING;
+
+/* the rooms heard, by their hosts' addresses */
+typedef struct {
+    SceNetEtherAddr mac;
+    uint64_t heard;
+    NR_ROOM room;
+} HEARD;
+
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static NR_VIEW view;                    /* under lock */
+static HEARD heard[NR_ROOMS];           /* under lock */
+static volatile int cmd, cmd_arg, stop_req;
+static SceUID thread = -1;
+static uint32_t seq;
+
+static uint64_t now_us(void) {
+    return sceKernelGetProcessTimeWide();
+}
+
+static void head(HEAD* h, int type) {
+    h->magic = MAGIC, h->version = VERSION, h->type = (uint8_t)type, h->pad = 0, h->seq = ++seq;
+}
+
+static void hello(HELLO* p, int type) {
+    const char* v;
+    memset(p, 0, sizeof *p);
+    head(&p->h, type);
+    v = getenv("PRESET");
+    snprintf(p->preset, sizeof p->preset, "%s", v != NULL ? v : "BALANCED");
+    v = getenv("ASPECT_RATIO");
+    snprintf(p->aspect, sizeof p->aspect, "%s", v != NULL ? v : "WIDE");
+    snprintf(p->build, sizeof p->build, "%s", BUILD);
+    snprintf(p->name, sizeof p->name, "%s", view.self);
+}
+
+/* why the other console's HELLO can't play with this one ("" when it can): criterion 1, and the same build */
+static void mismatch(const HELLO* other, char* why, int n) {
+    HELLO me;
+    hello(&me, P_BEACON);
+    why[0] = 0;
+    if (strncmp(me.build, other->build, sizeof me.build) != 0) {
+        snprintf(why, n, "Another version of the game");
+    } else if (strncmp(me.preset, other->preset, sizeof me.preset) != 0) {
+        snprintf(why, n, "PRESET: %.15s there, %s here", other->preset, me.preset);
+    } else if (strncmp(me.aspect, other->aspect, sizeof me.aspect) != 0) {
+        snprintf(why, n, "ASPECT RATIO: %.15s there, %s here", other->aspect, me.aspect);
+    }
+}
+
+static int valid(const void* buf, int len, int size) {
+    const HEAD* h = buf;
+    return len >= size && h->magic == MAGIC && h->version == VERSION;
+}
+
+static int same(const SceNetEtherAddr* a, const SceNetEtherAddr* b) {
+    return memcmp(a->data, b->data, 6) == 0;
+}
+
+static void log_mac(const char* what, const SceNetEtherAddr* a) {
+    host_log("net: %s %02x:%02x:%02x:%02x:%02x:%02x", what, a->data[0], a->data[1], a->data[2], a->data[3],
+             a->data[4], a->data[5]);
+}
+
+static void set_state(int state, const char* note) {
+    pthread_mutex_lock(&lock);
+    view.state = state;
+    if (note != NULL) {
+        snprintf(view.note, sizeof view.note, "%s", note);
+    }
+    if (state != NR_PAIRED) {
+        view.peer[0] = 0;
+        view.ping_ms = -1;
+    }
+    pthread_mutex_unlock(&lock);
+    host_log("net: state %d%s%s", state, note != NULL && note[0] != 0 ? ": " : "", note != NULL ? note : "");
+}
+
+/* the rooms heard in the last 2 seconds, into the view */
+static void rooms_update(uint64_t t) {
+    int i, n = 0;
+    pthread_mutex_lock(&lock);
+    for (i = 0; i < NR_ROOMS; i++) {
+        if (heard[i].heard != 0 && t - heard[i].heard > 2000000) {
+            heard[i].heard = 0;
+        }
+        if (heard[i].heard != 0) {
+            view.room[n++] = heard[i].room;
+        }
+    }
+    view.rooms = n;
+    pthread_mutex_unlock(&lock);
+}
+
+/* the view's room i's host (the view's order is heard's, with the empty ones left out) */
+static int room_mac(int i, SceNetEtherAddr* mac, char* name, int n) {
+    int k, at = 0, found = 0;
+    pthread_mutex_lock(&lock);
+    for (k = 0; k < NR_ROOMS && !found; k++) {
+        if (heard[k].heard != 0 && at++ == i) {
+            *mac = heard[k].mac;
+            snprintf(name, n, "%s", heard[k].room.name);
+            found = heard[k].room.why[0] == 0;
+        }
+    }
+    pthread_mutex_unlock(&lock);
+    return found;
+}
+
+static void heard_room(const SceNetEtherAddr* from, const HELLO* p, int open, uint64_t t) {
+    int i, slot = -1;
+    pthread_mutex_lock(&lock);
+    for (i = 0; i < NR_ROOMS; i++) {
+        if (heard[i].heard != 0 && same(&heard[i].mac, from)) {
+            slot = i;
+            break;
+        }
+        if (heard[i].heard == 0 && slot < 0) {
+            slot = i;
+        }
+    }
+    if (slot >= 0) {
+        heard[slot].mac = *from;
+        heard[slot].heard = t;
+        snprintf(heard[slot].room.name, sizeof heard[slot].room.name, "%.31s", p->name);
+        mismatch(p, heard[slot].room.why, sizeof heard[slot].room.why);
+        if (heard[slot].room.why[0] == 0 && !open) {
+            snprintf(heard[slot].room.why, sizeof heard[slot].room.why, "The room is full");
+        }
+    }
+    pthread_mutex_unlock(&lock);
+}
+
+static int net_main(SceSize args, void* argp) {
+    static uint8_t buf[512];
+    SceNetEtherAddr peer, from;
+    char why[48], peer_name[32] = "";
+    uint64_t t, last_send = 0, last_peer = 0, asked_at = 0, window = 0, rtt_sum = 0, last_rooms = 0;
+    unsigned rtt_n = 0;
+    int state = NR_DIALOG, len;
+    (void)args, (void)argp;
+    memset(&peer, 0, sizeof peer);
+    set_state(NR_DIALOG, "");
+    if (!net_adhoc_open()) {
+        set_state(NR_FAILED, "Not connected: the AdHoc connection was cancelled or failed.");
+        while (!stop_req) {
+            sceKernelDelayThread(10000);
+        }
+        net_adhoc_close();
+        return 0;
+    }
+    state = NR_IDLE;
+    set_state(NR_IDLE, "");
+    while (!stop_req) {
+        int c = cmd;
+        t = now_us();
+        /* the menu's asks */
+        if (c != C_NONE) {
+            cmd = C_NONE;
+            if (c == C_LEAVE && state != NR_IDLE) {
+                HEAD h;
+                head(&h, P_LEAVE);
+                if (state == NR_PAIRED || state == NR_JOINING) {
+                    net_adhoc_send(&peer, &h, sizeof h);
+                }
+                state = NR_IDLE;
+                set_state(NR_IDLE, "");
+            } else if (c == C_HOST && state == NR_IDLE) {
+                state = NR_HOSTING;
+                last_send = 0;
+                set_state(NR_HOSTING, "");
+            } else if (c == C_JOIN && state == NR_IDLE) {
+                if (room_mac(cmd_arg, &peer, peer_name, sizeof peer_name)) {
+                    state = NR_JOINING;
+                    asked_at = t, last_send = 0;
+                    set_state(NR_JOINING, "");
+                    log_mac("asking the room of", &peer);
+                }
+            }
+        }
+        /* the host's room while it waits; the guest's ask, until answered */
+        if ((state == NR_HOSTING || state == NR_JOINING) && t - last_send > 250000) {
+            HELLO p;
+            hello(&p, state == NR_HOSTING ? P_BEACON : P_JOIN);
+            net_adhoc_send(state == NR_HOSTING ? NULL : &peer, &p, sizeof p);
+            last_send = t;
+        }
+        if (state == NR_JOINING && t - asked_at > 3000000) {
+            state = NR_IDLE;
+            set_state(NR_IDLE, "The room did not answer.");
+        }
+        if (state == NR_PAIRED) {
+            if (t - last_send > 100000) {
+                PING p;
+                head(&p.h, P_PING);
+                p.sent = t;
+                net_adhoc_send(&peer, &p, sizeof p);
+                last_send = t;
+            }
+            if (t - window > 1000000) {
+                if (rtt_n > 0) {
+                    pthread_mutex_lock(&lock);
+                    view.ping_ms = (int)((rtt_sum / rtt_n + 500) / 1000);
+                    pthread_mutex_unlock(&lock);
+                }
+                rtt_sum = 0, rtt_n = 0, window = t;
+            }
+            if (t - last_peer > 5000000) {
+                char note[64];
+                snprintf(note, sizeof note, "The connection with %.20s was lost.", peer_name);
+                state = NR_IDLE;
+                set_state(NR_IDLE, note);
+            }
+        }
+        if (t - last_rooms > 250000) {
+            rooms_update(t);
+            last_rooms = t;
+        }
+        len = net_adhoc_recv(&from, buf, sizeof buf, 0);
+        if (len <= 0) {
+            sceKernelDelayThread(1000);
+            continue;
+        }
+        if (!valid(buf, len, sizeof(HEAD)) || same(&from, net_adhoc_self())) {
+            continue;
+        }
+        switch (((HEAD*)buf)->type) {
+        case P_BEACON:
+            if (valid(buf, len, sizeof(HELLO))) {
+                heard_room(&from, (HELLO*)buf, 1, t);
+            }
+            break;
+        case P_JOIN:
+            if (valid(buf, len, sizeof(HELLO))) {
+                HELLO* p = (HELLO*)buf;
+                p->name[31] = 0;
+                if (state == NR_PAIRED && same(&from, &peer)) {
+                    HEAD a;     /* the ACCEPT lost: again */
+                    head(&a, P_ACCEPT);
+                    net_adhoc_send(&from, &a, sizeof a);
+                    break;
+                }
+                mismatch(p, why, sizeof why);
+                if (why[0] == 0 && state != NR_HOSTING) {
+                    snprintf(why, sizeof why, state == NR_PAIRED ? "The room is full" : "The room was closed");
+                }
+                if (why[0] != 0) {
+                    REFUSAL r;
+                    head(&r.h, P_REFUSE);
+                    snprintf(r.reason, sizeof r.reason, "%s", why);
+                    net_adhoc_send(&from, &r, sizeof r);
+                    host_log("net: %.31s refused: %s", p->name, why);
+                } else {
+                    HEAD a;
+                    head(&a, P_ACCEPT);
+                    net_adhoc_send(&from, &a, sizeof a);
+                    peer = from;
+                    snprintf(peer_name, sizeof peer_name, "%s", p->name);
+                    state = NR_PAIRED;
+                    last_peer = t, last_send = 0, window = t, rtt_sum = 0, rtt_n = 0;
+                    pthread_mutex_lock(&lock);
+                    view.state = NR_PAIRED, view.host = 1, view.ping_ms = -1, view.note[0] = 0;
+                    snprintf(view.peer, sizeof view.peer, "%s", peer_name);
+                    pthread_mutex_unlock(&lock);
+                    log_mac("guest in:", &from);
+                }
+            }
+            break;
+        case P_ACCEPT:
+            if (state == NR_JOINING && same(&from, &peer)) {
+                state = NR_PAIRED;
+                last_peer = t, last_send = 0, window = t, rtt_sum = 0, rtt_n = 0;
+                pthread_mutex_lock(&lock);
+                view.state = NR_PAIRED, view.host = 0, view.ping_ms = -1, view.note[0] = 0;
+                snprintf(view.peer, sizeof view.peer, "%s", peer_name);
+                pthread_mutex_unlock(&lock);
+                log_mac("in the room of", &from);
+            }
+            break;
+        case P_REFUSE:
+            if (state == NR_JOINING && same(&from, &peer) && valid(buf, len, sizeof(REFUSAL))) {
+                char note[64];
+                ((REFUSAL*)buf)->reason[47] = 0;
+                snprintf(note, sizeof note, "Refused: %s.", ((REFUSAL*)buf)->reason);
+                state = NR_IDLE;
+                set_state(NR_IDLE, note);
+            }
+            break;
+        case P_PING:
+            if (state == NR_PAIRED && same(&from, &peer) && valid(buf, len, sizeof(PING))) {
+                ((PING*)buf)->h.type = P_PONG;
+                net_adhoc_send(&from, buf, sizeof(PING));
+                last_peer = t;
+            }
+            break;
+        case P_PONG:
+            if (state == NR_PAIRED && same(&from, &peer) && valid(buf, len, sizeof(PING))) {
+                rtt_sum += now_us() - ((PING*)buf)->sent;
+                rtt_n++;
+                last_peer = t;
+            }
+            break;
+        case P_LEAVE:
+            if ((state == NR_PAIRED || state == NR_JOINING) && same(&from, &peer)) {
+                char note[64];
+                snprintf(note, sizeof note, state == NR_PAIRED && view.host ? "%.20s left the room."
+                                                                             : "%.20s closed the room.", peer_name);
+                state = NR_IDLE;
+                set_state(NR_IDLE, note);
+            }
+            break;
+        }
+    }
+    if (state == NR_PAIRED || state == NR_JOINING) {
+        HEAD h;
+        head(&h, P_LEAVE);
+        net_adhoc_send(&peer, &h, sizeof h);
+    }
+    net_adhoc_close();
+    return 0;
+}
+
+void net_room_open(void) {
+    if (thread >= 0) {
+        return;
+    }
+    memset(&view, 0, sizeof view);
+    memset(heard, 0, sizeof heard);
+    view.ping_ms = -1;
+    {
+        /* the system's settings read through AppUtil, started first (busy when it already is) */
+        SceAppUtilInitParam ai;
+        SceAppUtilBootParam ab;
+        memset(&ai, 0, sizeof ai);
+        memset(&ab, 0, sizeof ab);
+        sceAppUtilInit(&ai, &ab);
+    }
+    if (sceAppUtilSystemParamGetString(SCE_SYSTEM_PARAM_ID_USERNAME, (SceChar8*)view.self, sizeof view.self) < 0) {
+        snprintf(view.self, sizeof view.self, "PS Vita");
+    }
+    view.self[sizeof view.self - 1] = 0;
+    cmd = C_NONE, stop_req = 0;
+    /* above the game's and the log's threads, so a ping is answered as it comes; core 0, away from the renderer's */
+    thread = sceKernelCreateThread("net_room", net_main, 96, 64 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_0, NULL);
+    if (thread < 0 || sceKernelStartThread(thread, 0, NULL) < 0) {
+        host_log("net: no thread (%08X)", (unsigned)thread);
+        if (thread >= 0) {
+            sceKernelDeleteThread(thread);
+        }
+        thread = -1;
+        set_state(NR_FAILED, "The network could not be started.");
+    }
+}
+
+void net_room_close(void) {
+    if (thread < 0) {
+        return;
+    }
+    stop_req = 1;
+    sceKernelWaitThreadEnd(thread, NULL, NULL);
+    sceKernelDeleteThread(thread);
+    thread = -1;
+    view.state = NR_OFF;
+}
+
+void net_room_host(void) {
+    cmd = C_HOST;
+}
+
+void net_room_join(int i) {
+    cmd_arg = i;
+    cmd = C_JOIN;
+}
+
+void net_room_leave(void) {
+    cmd = C_LEAVE;
+}
+
+void net_room_view(NR_VIEW* v) {
+    pthread_mutex_lock(&lock);
+    *v = view;
+    pthread_mutex_unlock(&lock);
+}

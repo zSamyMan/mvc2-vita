@@ -510,6 +510,7 @@ static void cache_boost(const char* name) {
     }
 }     /* the fighters' data: the game's heap, half of it idle (58 of 114 MB at most) */
 static int ncached;
+static volatile int cache_finished;     /* the cache's reads done */
 static uint8_t* cache_mem;
 static uint32_t cache_size;
 
@@ -1091,6 +1092,7 @@ static int cache_main(SceSize args, void* argp) {
         host_log("gd: the first %u KB of %d music files read with them", HEAD_BYTES >> 10, heads_got);
     }
     (void)names, (void)sizes, (void)offs;
+    cache_finished = 1;
     host_log("gd: %d files, %u KB, read into memory in %.1f s (%.1f s of it giving way to the game's reads)", got,
              (unsigned)(done >> 10), (sceKernelGetProcessTimeWide() - t0) / 1e6, bg_waited / 1e6);
     {
@@ -1110,6 +1112,24 @@ static int cache_main(SceSize args, void* argp) {
     }
     late_main();
     return 0;
+}
+
+/* the port's menus' pictures (config_menu.c): a disc file's bytes from memory, once the cache has read it (not one of
+   the late ones, whose memory is reused); NULL otherwise */
+const uint8_t* dc_gd_cached(const char* name, uint32_t* len) {
+    int i, n = ncached;
+    for (i = 0; i < n; i++) {
+        if (cached[i].ready && !cached[i].late && cached[i].mem != NULL && strcmp(cached[i].name, name) == 0) {
+            *len = cached[i].size;
+            return cached[i].mem;
+        }
+    }
+    return NULL;
+}
+
+/* 1 once the cache has read its files (or runs not at all) */
+int dc_gd_cache_done(void) {
+    return cache_thread <= 0 || cache_finished;
 }
 
 static void cache_start(void) {

@@ -22,6 +22,7 @@
 #include <psp2/ctrl.h>
 #include <psp2/display.h>
 #include <psp2/touch.h>
+#include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 
 #include "naomi_host.h"
@@ -99,6 +100,7 @@ static volatile struct {
     int borders;                /* ORIGINAL's sides: 0 black, 1 the artwork */
     int scheme, hide;
     unsigned frame;
+    int fade;                   /* black over the menu, 255 to 0 as it opens and back as it closes */
 } m;
 
 enum { P1_TYPE, P1_HIDE, P1_BACK, P1_START, P1_ROWS };
@@ -382,27 +384,50 @@ static int asset_rgba(const char* name, int w, int h, PIC* p) {
     return 1;
 }
 
-static void pics_load(const char* disc) {
+/* a disc file: from the disc cache's memory when it has it (*own 0), else read from the card (*own 1: freed after) */
+static const uint8_t* disc_file(const char* disc, int buckets, const char* name, size_t* n, int* own) {
     char path[1400];
+    uint32_t len = 0;
+    const uint8_t* d = dc_gd_cached(name, &len);
+    if (d != NULL) {
+        *n = len, *own = 0;
+        return d;
+    }
+    dc_disc_path(path, sizeof path, disc, name, buckets);
+    *own = 1;
+    return read_whole(path, n);
+}
+
+/* the pictures; controls: the schemes' pictures too (6 MB: the settings menu's only). The rest (the marble, the
+   pills, the font, the icons: under 1 MB) read once and kept, for the AdHoc rooms' menu to open at once */
+static volatile int base_ready;
+
+static void pics_load(const char* disc, int controls) {
     size_t pn = 0, tn = 0, fn = 0;
-    int buckets = dc_disc_buckets(disc);
-    uint8_t *pol, *tex, *font;
-    dc_disc_path(path, sizeof path, disc, "DM0CPOL.BIN", buckets);
-    pol = read_whole(path, &pn);
-    dc_disc_path(path, sizeof path, disc, "DM0CTEX.BIN", buckets);
-    tex = read_whole(path, &tn);
+    int buckets = dc_disc_buckets(disc), own_pol, own_tex, own_font;
+    const uint8_t *pol, *tex, *font;
+    uint64_t t0 = sceKernelGetProcessTimeWide();
+    if (base_ready) {
+        goto schemes;
+    }
+    pol = disc_file(disc, buckets, "DM0CPOL.BIN", &pn, &own_pol);
+    tex = disc_file(disc, buckets, "DM0CTEX.BIN", &tn, &own_tex);
     dm_texture(pol, pn, tex, tn, 5, 0, &pics[T_MARBLE]);
     dm_texture(pol, pn, tex, tn, 14, 0, &pics[T_PILLS]);
-    free(pol);
-    free(tex);
-    dc_disc_path(path, sizeof path, disc, "S24RM04.BIN", buckets);
-    font = read_whole(path, &fn);
+    font = disc_file(disc, buckets, "S24RM04.BIN", &fn, &own_font);
     if (!font_make(font, fn)) {
-        host_log("menu: the font (%s) not read", path);
+        host_log("menu: the font not read");
     }
-    free(font);
+    host_log("menu: pictures from %s in %.0f ms", own_tex ? "the card" : "memory",
+             (sceKernelGetProcessTimeWide() - t0) / 1000.0);
+    if (own_pol) free((void*)pol);
+    if (own_tex) free((void*)tex);
+    if (own_font) free((void*)font);
     asset_rgba("menu_icons", 64, 32, &pics[T_ICONS]);
-    if (vita_pstv()) {
+    base_ready = 1;
+schemes:
+    if (!controls) {
+    } else if (vita_pstv()) {
         asset_rgba("ctl_pstv", 960, 544, &pics[T_CTL0 + SCHEME_PSTV]);
         asset_rgba("ctl_ps2tv", 960, 544, &pics[T_CTL0 + CTL_PS2_TV]);
     } else {
@@ -412,11 +437,14 @@ static void pics_load(const char* disc) {
     }
 }
 
+/* the schemes' pictures freed (the rest kept); the textures, freed by the render thread, forgotten */
 static void pics_free(void) {
     int i;
     for (i = 0; i < PICS; i++) {
-        free(pics[i].px);
-        pics[i].px = NULL;
+        if (i >= T_CTL0) {
+            free(pics[i].px);
+            pics[i].px = NULL;
+        }
         pics[i].tex = 0;
     }
 }
@@ -492,6 +520,38 @@ typedef struct {
 } RECT;
 static const RECT PILL_SLATE = { 102, 68, 94, 33 }, PILL_LIME = { 2, 187, 240, 29 }, GLOW_GREEN = { 9, 112, 102, 18 };
 static const RECT ICON_BOX = { 0, 0, 30, 30 }, ICON_TICK = { 32, 0, 25, 22 };
+
+/* the chosen pill's blink, as the game's own menus' cursor (dm0c_option.c's): its green over the slate one fading
+   out and back by a cosine, 9 degrees a frame (40 frames), from whole each time the cursor moves */
+static unsigned draws, moved_at, cursor_key = ~0u;
+
+static void cursor_at(unsigned key) {
+    if (key != cursor_key) {
+        cursor_key = key, moved_at = draws;
+    }
+}
+
+static unsigned blink(void) {
+    float a = 0.5f + 0.5f * __builtin_cosf((float)((draws - moved_at) % 40) * 9.0f * 3.14159265f / 180.0f);
+    return RGBA(255, 255, 255, (unsigned)(a * 255.0f + 0.5f));
+}
+
+/* black over everything, alpha a (0 to 255): the fades */
+static void fade_over(int a) {
+    if (a > 0) {
+        fill(0, 0, 960, 544, RGBA(0, 0, 0, a > 255 ? 255 : a), RGBA(0, 0, 0, a > 255 ? 255 : a));
+    }
+}
+
+static void pill(const RECT* r, float x0, float y0, float x1, float y1, unsigned c);
+
+/* a row's pill: the slate one, with the blinking green over it when chosen */
+static void choice_pill(int chosen, float x0, float y0, float x1, float y1) {
+    pill(&PILL_SLATE, x0, y0, x1, y1, RGBA(255, 255, 255, 255));
+    if (chosen) {
+        pill(&PILL_LIME, x0, y0, x1, y1, blink());
+    }
+}
 
 static void pill(const RECT* r, float x0, float y0, float x1, float y1, unsigned c) {
     float cap = r->h * 0.5f, dcap = (y1 - y0) * 0.5f;
@@ -635,12 +695,35 @@ static float button_glyph(const char* name, float x, float cy) {
     return w;
 }
 
+/* the face buttons' glyphs ("[X]", "[O]"): a dark disc with the cross or the circle; its width */
+static float face_glyph(int circle, float x, float cy) {
+    const float r = 11, cx = x + r;
+    ellipse(cx, cy, r, r, RGBA(60, 60, 75, 255), RGBA(40, 40, 52, 255));
+    if (circle) {
+        ellipse(cx, cy, 6.5f, 6.5f, RGBA(255, 90, 110, 255), RGBA(255, 90, 110, 255));
+        ellipse(cx, cy, 4.2f, 4.2f, RGBA(50, 50, 63, 255), RGBA(50, 50, 63, 255));
+    } else {
+        const unsigned c = RGBA(120, 170, 255, 255);
+        turn(45, cx, cy);
+        fill(cx - 7, cy - 1.3f, cx + 7, cy + 1.3f, c, c);
+        fill(cx - 1.3f, cy - 7, cx + 1.3f, cy + 7, c, c);
+        turn(0, 0, 0);
+    }
+    return 2 * r;
+}
+
+static int face_name(const char* part) {
+    return strcmp(part, "[X]") == 0 ? 1 : strcmp(part, "[O]") == 0 ? 2 : 0;
+}
+
 /* a line of words and button glyphs: "[NAME]" a glyph; its left at x, its middle at cy */
 static void hint(const char* const* parts, int n, float x, float cy) {
     const unsigned white = RGBA(255, 255, 255, 255), edge = RGBA(10, 10, 30, 255);
     int i;
     for (i = 0; i < n; i++) {
-        if (parts[i][0] == '[') {
+        if (face_name(parts[i])) {
+            x += face_glyph(face_name(parts[i]) == 2, x, cy) + 6;
+        } else if (parts[i][0] == '[') {
             char name[16];
             snprintf(name, sizeof name, "%.*s", (int)strlen(parts[i]) - 2, parts[i] + 1);
             x += button_glyph(name, x, cy) + 6;
@@ -655,7 +738,9 @@ static float hint_width(const char* const* parts, int n) {
     float w = 0;
     int i;
     for (i = 0; i < n; i++) {
-        if (parts[i][0] == '[') {
+        if (face_name(parts[i])) {
+            w += 22 + 6;
+        } else if (parts[i][0] == '[') {
             char name[16];
             snprintf(name, sizeof name, "%.*s", (int)strlen(parts[i]) - 2, parts[i] + 1);
             w += text_width(name, 0.5f) + 18 + 6;
@@ -686,10 +771,16 @@ static void title_oval(const char* l1, const char* l2) {
     ellipse(cx, cy, 130, 77, RGBA(150, 158, 200, 255), RGBA(70, 80, 135, 255));
     ellipse(cx, cy, 125, 72, RGBA(190, 196, 225, 255), RGBA(175, 182, 215, 255));
     ellipse(cx, cy, 118, 66, RGBA(255, 255, 255, 255), RGBA(208, 212, 228, 255));
-    text(l1, cx - 8, cy - 40, 1.55f, CENTRE, RGBA(255, 252, 110, 255), RGBA(255, 196, 0, 255), RGBA(25, 18, 60, 255),
-         2.5f, 1);
-    text(l2, cx + 14, cy + 0, 1.55f, CENTRE, RGBA(255, 252, 110, 255), RGBA(255, 196, 0, 255), RGBA(25, 18, 60, 255),
-         2.5f, 1);
+    /* each line in the oval's middle, smaller when wider than it there */
+    {
+        const float room = 200.0f;
+        float s1 = text_width(l1, 1.55f) > room ? room / text_width(l1, 1.0f) : 1.55f;
+        float s2 = text_width(l2, 1.55f) > room ? room / text_width(l2, 1.0f) : 1.55f;
+        text(l1, cx, cy - 2 - GLYPH * s1, s1, CENTRE, RGBA(255, 252, 110, 255), RGBA(255, 196, 0, 255),
+             RGBA(25, 18, 60, 255), 2.5f, 1);
+        text(l2, cx, cy + 2, s2, CENTRE, RGBA(255, 252, 110, 255), RGBA(255, 196, 0, 255), RGBA(25, 18, 60, 255),
+             2.5f, 1);
+    }
     turn(0, 0, 0);
 }
 
@@ -770,7 +861,7 @@ static void page_setup(void) {
                  RIGHT, dim, dim, dim_edge, 2.0f, 1);
             continue;
         }
-        pill(chosen ? &PILL_LIME : &PILL_SLATE, g.x0, g.y0, g.x1, g.y1, white);
+        choice_pill(chosen, g.x0, g.y0, g.x1, g.y1);
         text(label, g.label_x, cy - GLYPH * g.label_scale * 0.5f - 1.0f, g.label_scale, i < OPTIONS ? LEFT : CENTRE,
              chosen ? RGBA(255, 245, 90, 255) : label_top[i], chosen ? RGBA(255, 150, 0, 255) : label_bottom[i],
              RGBA(20, 20, 45, 255), 2.0f, 1);
@@ -787,7 +878,7 @@ static void page_setup(void) {
             const char* v = border_names[m.borders];
             float l = BOX_X0 + 10, r = BOX_X1 - 10, room = (r - 14 - 12) - (l + 14 + 12);
             float sc = text_width(v, 0.8f) > room ? room / text_width(v, 1.0f) : 0.8f;
-            pill(on ? &PILL_LIME : &PILL_SLATE, BOX_X0, g.y0, BOX_X1, g.y1, white);
+            choice_pill(on, BOX_X0, g.y0, BOX_X1, g.y1);
             text(v, (BOX_X0 + BOX_X1) * 0.5f, cy - GLYPH * sc * 0.5f - 1.0f, sc, CENTRE, white, RGBA(200, 205, 225, 255),
                  RGBA(20, 22, 50, 255), 2.0f, 1);
             if (on) {
@@ -844,7 +935,7 @@ static void page_controls(void) {
     /* the type, its choice and what it does */
     text("CONTROL TYPE", p->title_x, p->title_y, p->tv ? 1.0f : 1.1f, CENTRE, RGBA(255, 250, 100, 255),
          RGBA(255, 180, 0, 255), RGBA(20, 15, 45, 255), 2.0f, 1);
-    pill(m.row == P1_TYPE ? &PILL_LIME : &PILL_SLATE, p->type_x0, p->type_y0, p->type_x1, p->type_y1, white);
+    choice_pill(m.row == P1_TYPE, p->type_x0, p->type_y0, p->type_x1, p->type_y1);
     text(scheme_names[s], mid, cy - 13, 1.1f, CENTRE, white, RGBA(200, 205, 225, 255), RGBA(20, 22, 50, 255), 2.0f, 1);
     if (m.row == P1_TYPE) {
         arrows(p->type_x0 + 19, p->type_x1 - 19, cy);
@@ -853,7 +944,7 @@ static void page_controls(void) {
                  p->help_scale, p->help_step, white, edge, 1.0f);
     /* don't show this again */
     if (m.row == P1_HIDE) {
-        pill(&GLOW_GREEN, p->hide_x - 10, p->hide_y - 14, p->hide_x + 200, p->hide_y + 44, white);
+        pill(&GLOW_GREEN, p->hide_x - 10, p->hide_y - 14, p->hide_x + 200, p->hide_y + 44, blink());
     }
     icon(&ICON_BOX, p->hide_x, p->hide_y, 1.0f, white);
     if (m.hide) {
@@ -874,13 +965,11 @@ static void page_controls(void) {
         hint(l3, 1, p->hint_x, p->hint_y + 44);
     }
     /* BACK and START GAME */
-    pill(m.row == P1_BACK ? &PILL_LIME : &PILL_SLATE, p->back_x0, p->buttons_y0, p->back_x0 + 190, p->buttons_y0 + 48,
-         white);
+    choice_pill(m.row == P1_BACK, p->back_x0, p->buttons_y0, p->back_x0 + 190, p->buttons_y0 + 48);
     text("BACK", p->back_x0 + 95, p->buttons_y0 + 11, 1.15f, CENTRE,
          m.row == P1_BACK ? RGBA(255, 245, 90, 255) : RGBA(170, 190, 255, 255),
          m.row == P1_BACK ? RGBA(255, 150, 0, 255) : RGBA(80, 90, 230, 255), RGBA(20, 20, 45, 255), 2.0f, 1);
-    pill(m.row == P1_START ? &PILL_LIME : &PILL_SLATE, p->start_x0, p->buttons_y0, p->start_x0 + 234,
-         p->buttons_y0 + 48, white);
+    choice_pill(m.row == P1_START, p->start_x0, p->buttons_y0, p->start_x0 + 234, p->buttons_y0 + 48);
     text("START GAME", p->start_x0 + 117, p->buttons_y0 + 13, 1.0f, CENTRE,
          m.row == P1_START ? RGBA(255, 245, 90, 255) : RGBA(255, 120, 100, 255),
          m.row == P1_START ? RGBA(255, 150, 0, 255) : RGBA(225, 20, 30, 255), RGBA(20, 20, 45, 255), 2.0f, 1);
@@ -893,12 +982,15 @@ static void menu_draw(void) {
             pics[i].tex = rd_vgl_2d_texture(pics[i].px, pics[i].w, pics[i].h, 1);
         }
     }
+    draws++;
+    cursor_at((unsigned)(m.page * 100 + m.row * 2 + m.side));
     background();
     if (m.page == 0) {
         page_setup();
     } else {
         page_controls();
     }
+    fade_over(m.fade);
 }
 
 static void menu_done(void) {
@@ -1028,12 +1120,23 @@ static int touch(float x, float y) {
     return 0;
 }
 
+#define FADE_STEP 17         /* the fades' 15 frames, as the game's own menus' */
+
+/* the black over the menu up to whole, a frame at a time */
+static void fade_out(void) {
+    while (m.fade < 255) {
+        sceDisplayWaitVblankStart();
+        m.fade = m.fade + FADE_STEP < 255 ? m.fade + FADE_STEP : 255;
+    }
+    sceDisplayWaitVblankStart();
+}
+
 /* the menu until START GAME (or START); its settings then written and set */
 static void run(void) {
     uint32_t held = buttons(), prev = held, repeat_at = 0;
     unsigned frames = 0;
     int done = 0;
-    m.page = 0, m.row = 0, m.side = 0;
+    m.page = 0, m.row = 0, m.side = 0, m.fade = 255;
     rd_vgl_menu(menu_draw, menu_done);
     while (!done) {
         uint32_t now = buttons(), press = now & ~prev;
@@ -1041,6 +1144,7 @@ static void run(void) {
         sceDisplayWaitVblankStart();
         frames++;
         m.frame = frames;
+        m.fade = m.fade > FADE_STEP ? m.fade - FADE_STEP : 0;
         /* a direction held repeats after 24 frames, every 7 */
         if ((now & dirs) != 0 && (now & dirs) == (prev & dirs)) {
             if (frames >= repeat_at) {
@@ -1120,8 +1224,27 @@ static void run(void) {
     }
 }
 
+static char menu_disc[1024];
+static SceUID preload = -1;
+
+static volatile int preload_now;
+
+/* after the disc cache has read its files (90 s at most), or at once when the rooms' menu wants them: from its
+   memory then, no card access beside the game's; the game's priority on the third core, so it never holds the heap's
+   lock long behind the busier threads (a low priority one did, the game waiting on it) */
+static int preload_main(SceSize args, void* argp) {
+    int i;
+    (void)args, (void)argp;
+    for (i = 0; i < 900 && !preload_now && !dc_gd_cache_done(); i++) {
+        sceKernelDelayThread(100000);
+    }
+    pics_load(menu_disc, 0);
+    return 0;
+}
+
 void vita_config_menu(const char* disc) {
     static int ran;
+    snprintf(menu_disc, sizeof menu_disc, "%s", disc);
     const char* soft = getenv("MVC2_RENDERER");
     int show;
     if (ran++) {
@@ -1136,10 +1259,11 @@ void vita_config_menu(const char* disc) {
     host_log("menu: %s (CONFIG_MENU %s, SELECT %s)", show ? "shown" : "not shown", m.hide ? "OFF" : "ON",
              (buttons() & SCE_CTRL_SELECT) != 0 ? "held" : "not held");
     if (show) {
-        pics_load(disc);
+        pics_load(disc, 1);
         /* the settings set before the menu closes: its close reads ASPECT_RATIO and BORDERS again, so the game's
            first frame has them */
         run();
+        fade_out();
         to_env();
         vita_clocks_apply();
         vita_debug_set(m.value[O_DEBUG]);
@@ -1147,4 +1271,123 @@ void vita_config_menu(const char* disc) {
         pics_free();
     }
     input_scheme(scheme_names[m.scheme], m.value[O_STICK]);
+    /* the menu not shown: its pictures read now, beside the game's start, for the rooms' menu */
+    if (!base_ready && !vita_pstv()) {
+        preload = sceKernelCreateThread("menu_pics", preload_main, 160, 64 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
+        if (preload >= 0 && sceKernelStartThread(preload, 0, NULL) < 0) {
+            sceKernelDeleteThread(preload);
+            preload = -1;
+        }
+    }
+}
+
+/* ---- its pieces for the other menus (menu_gfx.h: the AdHoc rooms', net_menu.c) ---- */
+
+void mg_load(void) {
+    if (preload >= 0) {
+        preload_now = 1;
+        sceKernelWaitThreadEnd(preload, NULL, NULL);
+        sceKernelDeleteThread(preload);
+        preload = -1;
+    }
+    pics_load(menu_disc, 0);
+}
+
+void mg_free(void) {
+    pics_free();
+}
+
+void mg_begin(void) {
+    int i;
+    draws++;
+    for (i = 0; i < PICS; i++) {
+        if (pics[i].px != NULL && pics[i].tex == 0) {
+            pics[i].tex = rd_vgl_2d_texture(pics[i].px, pics[i].w, pics[i].h, 1);
+        }
+    }
+}
+
+void mg_done(void) {
+    menu_done();
+}
+
+unsigned mg_blink(void) {
+    return blink();
+}
+
+void mg_fade(int a) {
+    fade_over(a);
+}
+
+void mg_title(const char* l1, const char* l2) {
+    title_oval(l1, l2);
+}
+
+void mg_header(const char* s) {
+    header(s);
+}
+
+void mg_pill(int lime, float x0, float y0, float x1, float y1, unsigned c) {
+    pill(lime ? &PILL_LIME : &PILL_SLATE, x0, y0, x1, y1, c);
+}
+
+void mg_choice_pill(int chosen, float x0, float y0, float x1, float y1) {
+    choice_pill(chosen, x0, y0, x1, y1);
+}
+
+void mg_cursor_at(unsigned key) {
+    cursor_at(key);
+}
+
+/* OPTION's wall paper (dm0c_menu.c's number 1): DM0C's marble in squares of 11.745 units at 15 away (284 pixels high
+   on the screen, wider by WIDE's 4:3 to 16:9), one square's middle at the screen's, an edge across its middle,
+   tinted (0.97, 0.57, 0.67); scrolled a thousandth of a square a frame each way, over 1000 frames */
+void mg_wallpaper(void) {
+    const float th = 11.745f * 320.0f / 15.0f * 544.0f / 480.0f, tw = th * (960.0f / 544.0f) / (640.0f / 480.0f);
+    float sc = (float)(draws % 1000) * 0.001f, w = (float)pics[T_MARBLE].w, h = (float)pics[T_MARBLE].h;
+    const unsigned tint = RGBA(247, 145, 171, 255);
+    if (pics[T_MARBLE].tex == 0) {
+        fill(0, 0, 960, 544, tint, tint);
+        return;
+    }
+    quad(T_MARBLE, 0, 0, 960, 544, (-480.0f / tw + 0.5f + sc) * w, (-272.0f / th + 1.0f - sc) * h,
+         (480.0f / tw + 0.5f + sc) * w, (272.0f / th + 1.0f - sc) * h, tint, tint);
+}
+
+void mg_text(const char* s, float x, float y, float scale, int align, unsigned top, unsigned bottom, unsigned edge,
+             float e, int bold) {
+    text(s, x, y, scale, align, top, bottom, edge, e, bold);
+}
+
+float mg_text_width(const char* s, float scale) {
+    return text_width(s, scale);
+}
+
+int mg_text_wrapped(const char* s, float x, float y, float width, float scale, float step, unsigned c, unsigned edge,
+                    float e) {
+    return text_wrapped(s, x, y, width, scale, step, c, edge, e);
+}
+
+void mg_hint(const char* const* parts, int n, float x, float cy) {
+    hint(parts, n, x, cy);
+}
+
+float mg_hint_width(const char* const* parts, int n) {
+    return hint_width(parts, n);
+}
+
+void mg_fill(float x0, float y0, float x1, float y1, unsigned top, unsigned bottom) {
+    fill(x0, y0, x1, y1, top, bottom);
+}
+
+void mg_frame_rect(float x0, float y0, float x1, float y1, float t, unsigned c) {
+    frame_rect(x0, y0, x1, y1, t, c);
+}
+
+int mg_tapped(float* x, float* y) {
+    return tapped(x, y);
+}
+
+unsigned mg_buttons(void) {
+    return buttons();
 }

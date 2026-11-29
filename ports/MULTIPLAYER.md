@@ -102,7 +102,7 @@ Uma tela no estilo do menu de configurações (a referência: "ONLINE VERSUS", "
 
 - **ADHOC VERSUS**: criar sala (o host espera, mostrando o próprio nome), entrar numa sala (a lista das salas por
   perto, com o nome do host e se o `PRESET`/`ASPECT_RATIO` batem), voltar;
-- a entrada pelo menu principal do jogo: a linha **NETWORK**, hoje pulada, abre o menu de salas;
+- a entrada pelo menu principal do jogo: **VERSUS** abre o menu de salas no PS Vita (o PS TV mantém o Versus local);
 - o diálogo AdHoc do sistema aparece uma vez, ao entrar no menu de salas.
 
 ## Online (estudo)
@@ -130,8 +130,15 @@ estruturas que mudam); fica para depois de o lockstep estar estável.
    `ADHOC: CREATE ROOM (HOST)` / `ADHOC: JOIN ROOM (GUEST)`; o status (sala, recusa por PRESET/ASPECT/build, RTT
    mín/méd/máx e perdas) na terceira linha do menu e no log (`net:`). Produto/NP id AdHoc `MVC200002`, porta PDP
    31902, thread `net_echo` prioridade 96 no núcleo 0.
-2. **Menu de salas**: criar, listar, entrar; a checagem de `PRESET`/`ASPECT_RATIO`; a linha NETWORK do menu
-   principal.
+   Medido em 2026-11-28 (dois PS Vita, ~4 min): RTT mín 2,5 / méd 4,5 / máx 24,3 ms, nenhuma perda (2427 pings
+   respondidos de 2427 a 10/s), 60 FPS sem mudança. Lições: o recebimento bloqueante com timeout do PDP travava a
+   thread (agora sem bloqueio + 1 ms de sono); `sceNetAdhocPdpSend` devolve 0 no sucesso, não os bytes.
+2. **Menu de salas**: criar, listar, entrar; a checagem de `PRESET`/`ASPECT_RATIO`. **Feito (em teste)**: VERSUS no
+   menu principal abre o menu (só no PS Vita; o PS TV mantém o Versus local com dois controles), pelo gancho
+   `host_net_versus()` em `home_menu_decide` (`net_hooks.h`, `naomi/host_net.c` → `vita/net_menu.c`). O jogo espera
+   na sua thread enquanto o menu roda (o som segue por `sdl_audio_frame` a cada vblank); o desenho reaproveita o do
+   menu de configurações (`vita/menu_gfx.h`). A rede: `vita/net_room.c` (BEACON/JOIN/ACCEPT/REFUSE/PING/LEAVE). O
+   teste de eco do menu de debug saiu.
 3. **Snapshot**: a RAM do jogo e o estado do port, comprimidos, enviados em blocos e aplicados.
 4. **Lockstep**: as entradas com atraso e redundância, a espera, os lados; o Versus jogável.
 5. **Hashes e ressincronização**, queda de conexão, volta ao menu.

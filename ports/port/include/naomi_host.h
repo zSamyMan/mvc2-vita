@@ -134,6 +134,8 @@ void dc_image_remove(const char* dir);
 int dc_image_move(const char* from, const char* to);
 long dc_gd_read_file(const char* name, void* buf, long max);  /* a whole file; its size, or -1 */
 const char* dc_gd_path(const char* name);   /* a file's path on the host */
+const uint8_t* dc_gd_cached(const char* name, uint32_t* len);   /* Vita: a disc file in the cache's memory */
+int dc_gd_cache_done(void);                                     /* Vita: 1 once the cache has read its files */
 const uint8_t* dc_gd_head(const char* name, uint32_t* len);  /* Vita: a music file's first bytes, kept in memory */
 
 /* the 3DS's read-ahead of one file (ctr_stream.c) */

@@ -2,6 +2,7 @@
    SECRET FACTOR and its shop, the memory card menu and the records. */
 #include "player.h"
 #include "touch_hooks.h"	/* the port's: the touch screen's taps on the menus */
+#include "net_hooks.h"	/* the port's: VERSUS through the AdHoc rooms */
 #include "shinobi.h"
 #include "dm.h"
 
@@ -135,6 +136,14 @@ void home_menu_select( void )
 		Sys->timer1 = 8 ;
 		Sys->timer0 = Sys->home_mode ;
 	} else if( Sys->scene_no == 1 ){
+		if( Sys->timer2 ){
+			/* VERSUS on the port's AdHoc rooms: their menu once the screen is black, then faded back in */
+			if( fade_cnt() ) return ;
+			host_net_versus( na_req ) ;
+			Sys->timer2 = 0 ;
+			fade_set( 0xff000000, 15, FADE_IN ) ;
+			return ;
+		}
 		if( !Sys->timer1 ){
 			touch_home() ;
 			if( menu_trg & KEY_LEFT ){
@@ -230,6 +239,12 @@ void home_menu_decide( void )
 
 	if( ( sw_work[0].on & KEY_START ) || home_menu_sw_ck( 0 ) ) side = 1 ;
 	if( ( sw_work[1].on & KEY_START ) || home_menu_sw_ck( 1 ) ) side += 2 ;
+	if( side != 0 && Sys->home_mode == HOME_VERSUS && host_net_wanted() ){
+		/* the port's AdHoc rooms: the screen faded out first (home_menu_select opens them then) */
+		fade_set( 0xff000000, 15, FADE_OUT ) ;
+		Sys->timer2 = 1 ;
+		return ;
+	}
 	if( side != 0 ){
 		Sys->task_step ++ ;
 		Sys->scene_no = 0 ;

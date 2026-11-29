@@ -1,0 +1,34 @@
+/*
+ * net_room.h  The AdHoc rooms (net_room.c): a console creates a room, the others nearby see it and one joins.
+ * A thread of its own does the link; the menu (net_menu.c) asks and reads a view of it.
+ */
+
+#ifndef NET_ROOM_H
+#define NET_ROOM_H
+
+enum { NR_OFF, NR_DIALOG, NR_IDLE, NR_HOSTING, NR_JOINING, NR_PAIRED, NR_FAILED };
+enum { NR_ROOMS = 6 };
+
+typedef struct {
+    char name[32];
+    char why[48];       /* why it can't be joined ("" when it can): PRESET, ASPECT_RATIO, the build, full */
+} NR_ROOM;
+
+typedef struct {
+    int state;          /* NR_* */
+    int host;           /* NR_PAIRED: 1 when this console made the room */
+    int rooms;
+    NR_ROOM room[NR_ROOMS];
+    char self[32], peer[32];
+    int ping_ms;        /* NR_PAIRED: the last second's round trip, -1 before one */
+    char note[64];      /* the last thing that went wrong, for the menu to show ("" for none) */
+} NR_VIEW;
+
+void net_room_open(void);       /* the system's AdHoc dialog, then NR_IDLE (or NR_FAILED) */
+void net_room_close(void);      /* the room left, AdHoc closed; returns once the thread is done */
+void net_room_host(void);       /* NR_IDLE: a room made, NR_HOSTING until a guest is in */
+void net_room_join(int i);      /* NR_IDLE: the view's room i asked for, NR_JOINING until answered */
+void net_room_leave(void);      /* back to NR_IDLE, the other told */
+void net_room_view(NR_VIEW* v);
+
+#endif
