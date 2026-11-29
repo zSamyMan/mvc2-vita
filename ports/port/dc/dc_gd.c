@@ -1131,9 +1131,13 @@ const uint8_t* dc_gd_cached(const char* name, uint32_t* len) {
     return NULL;
 }
 
-/* 1 once the cache has read its files (or runs not at all) */
+/* 1 once the cache has read its files (or runs not at all); 0 before it starts, the game's first reads */
 int dc_gd_cache_done(void) {
-    return cache_thread <= 0 || cache_finished;
+    const char* e = getenv("MVC2_GD_CACHE");
+    if (cache_finished || cache_thread < 0) {
+        return 1;   /* read, or no thread for it */
+    }
+    return cache_thread == 0 && e != NULL && atoi(e) == 0;     /* not started yet: done only when it never will */
 }
 
 static void cache_start(void) {
@@ -1150,6 +1154,10 @@ static void cache_start(void) {
         }
     if (cache_thread < 0 || sceKernelStartThread(cache_thread, 0, NULL) < 0) {
         host_log("gd: no thread to read the disc's files into memory (%08X)", cache_thread);
+        if (cache_thread >= 0) {
+            sceKernelDeleteThread(cache_thread);
+        }
+        cache_thread = -1;
     }
 }
 
