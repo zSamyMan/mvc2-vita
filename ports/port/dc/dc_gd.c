@@ -420,6 +420,10 @@ static void gd_account(const char* what, uint64_t t0, size_t bytes, int open) {
    READ until it is done, so that the game keeps its frames going as it would on the console's drive */
 #include <psp2/kernel/threadmgr.h>
 static SceUID vreq;
+int vita_net_active(void) __attribute__((weak));
+#define NET_READ_FRAMES 6           /* an AdHoc session's reads: complete this many frames after they are asked for */
+static GDFS volatile due_gd;
+static unsigned due_frame;
 static GDFS volatile vjob_gd;
 static volatile Sint32 vjob_nsct;
 static void* volatile vjob_buf;
@@ -1237,6 +1241,7 @@ void gdFsFinish(void) {
     int i;
 #ifdef __vita__
     async_wait(vjob_gd);
+    due_gd = NULL;
 #else
     async_wait(async_gd);
 #endif
@@ -1318,6 +1323,11 @@ GDFS gdFsOpen(const char* fname, void* dirrec) {
 
 void gdFsClose(GDFS gd) {
     async_wait(gd);
+#ifdef __vita__
+    if (gd == due_gd) {
+        due_gd = NULL;      /* an AdHoc session's read: complete when its file closes, as before */
+    }
+#endif
     if (gd != NULL && gd->f != NULL) {
         PROF_START(t0);
 #ifdef __3DS__
@@ -1521,12 +1531,29 @@ Sint32 gdFsReqRd32(GDFS gd, Sint32 nsct, void* buf) {
 #endif
 #ifdef __vita__
     if (vreader_start()) {
+        /* in an AdHoc session (vita/net_session.c) the frames the game sees a read take must be the same on both
+           consoles, whatever their memory cards do: a read is complete NET_READ_FRAMES after it is asked for (waited
+           for then if need be), and the drive busy until then */
+        int net = vita_net_active && vita_net_active();
+        if (net && due_gd != NULL) {
+            if ((int)(host_frame() - due_frame) < 0) {
+                return 0;               /* the drive busy: asked again */
+            }
+            async_wait(due_gd);
+            due_gd = NULL;
+        }
         if (vjob_busy) {
-            return 0;                   /* the drive busy: asked again */
+            if (!net) {
+                return 0;               /* the drive busy: asked again */
+            }
+            async_wait(vjob_gd);
         }
         gd->stat = GDD_STAT_READ;
         vjob_gd = gd, vjob_nsct = nsct, vjob_buf = buf;
         vjob_busy = 1;
+        if (net) {
+            due_gd = gd, due_frame = host_frame() + NET_READ_FRAMES;
+        }
         sceKernelSignalSema(vreq, 1);
         return nsct;
     }
@@ -1548,6 +1575,15 @@ Sint32 gdFsSeek(GDFS gd, Sint32 offset, Sint32 origin) {
 }
 
 Sint32 gdFsGetStat(GDFS gd) {
+#ifdef __vita__
+    if (gd != NULL && gd == due_gd) {
+        if ((int)(host_frame() - due_frame) < 0) {
+            return GDD_STAT_READ;       /* an AdHoc session's read: complete at its frame, on both consoles */
+        }
+        async_wait(gd);
+        due_gd = NULL;
+    }
+#endif
 #ifdef __3DS__
     if (gd != NULL && gd == async_gd && (int)(host_frame() - async_due) >= 0) {
         async_end();

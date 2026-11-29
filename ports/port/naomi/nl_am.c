@@ -224,6 +224,8 @@ void nlaGetBackupData(NLA_BACKUP_BANK* bank) {
     bank->userdata = (Uint32*)user_backup;
 }
 
+int vita_net_clock(time_t* t) __attribute__((weak));     /* vita/net_session.c */
+
 /* a test run's MVC2_CLOCK (seconds from 1970, UTC) fixes it; read once */
 void host_clock(struct tm* out) {
     static int looked, fixed;
@@ -237,7 +239,11 @@ void host_clock(struct tm* out) {
         looked = 1;
     }
     t = fixed ? fixed_t : time(NULL);
+    if (!fixed && vita_net_clock && vita_net_clock(&t)) {
+        fixed = 2;      /* an AdHoc session's: the same on both consoles */
+    }
     tm = fixed ? gmtime(&t) : localtime(&t);
+    fixed = fixed == 2 ? 0 : fixed;
     *out = *tm;
 }
 

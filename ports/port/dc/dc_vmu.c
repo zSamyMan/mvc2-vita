@@ -264,6 +264,8 @@ static int card_in(int drive) {
     return drive == 0 && present;
 }
 
+const char* vita_net_card(void) __attribute__((weak));  /* vita/net_session.c */
+
 /* ---- the library's calls ---- */
 
 int buInit(int capacity, int drives, void* work, void (*func)(void)) {
@@ -277,7 +279,9 @@ int buInit(int capacity, int drives, void* work, void (*func)(void)) {
     format();
     if (keep) {
         snprintf(path, sizeof path, "%s",
-                 getenv("MVC2_FRAMES") != NULL ? getenv("MVC2_VMU") : host_save_path("vmu_save_A1.bin"));
+                 getenv("MVC2_FRAMES") != NULL ? getenv("MVC2_VMU")
+                 : vita_net_card && vita_net_card() != NULL ? vita_net_card()     /* an AdHoc guest: the host's */
+                                                            : host_save_path("vmu_save_A1.bin"));
         f = fopen(path, "rb");
         if (f != NULL) {
             if (fread(card, sizeof card, 1, f) != 1) {

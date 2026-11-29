@@ -139,7 +139,15 @@ estruturas que mudam); fica para depois de o lockstep estar estável.
    na sua thread enquanto o menu roda (o som segue por `sdl_audio_frame` a cada vblank); o desenho reaproveita o do
    menu de configurações (`vita/menu_gfx.h`). A rede: `vita/net_room.c` (BEACON/JOIN/ACCEPT/REFUSE/PING/LEAVE). O
    teste de eco do menu de debug saiu.
-3. **Snapshot**: a RAM do jogo e o estado do port, comprimidos, enviados em blocos e aplicados.
-4. **Lockstep**: as entradas com atraso e redundância, a espera, os lados; o Versus jogável.
+3. **Início sincronizado** (em teste; mudou do snapshot): em vez de 32 MB de RAM e das tabelas do port (texturas
+   registradas, arquivos abertos, a pilha do jogo), o host manda ao convidado o cartão de memória (128 KB, em peças
+   de 1 KB com ack), `SECRET_FACTOR` e o relógio; os dois reiniciam só o programa do jogo (`game_restart`: board_stop,
+   RAM zerada, dados do programa de volta, quadros do 0, `nlRand` = 1) e rodam do quadro 0. Na sessão: leituras do
+   disco síncronas, relógio = o do host + quadros/60, toque, debug e troféus do convidado desligados; o cartão do
+   convidado nunca é tocado (`net_vmu_A1.bin`). `vita/net_session.c`, protocolo em `vita/net_proto.h`.
+4. **Lockstep** (em teste): atraso 2, 8 quadros por pacote, espera até 5 s; host = P1, convidado = P2; START
+   injetado para o P1 a cada 20 quadros até o jogo escolher VERSUS sozinho (`home_menu.c`); ao voltar ao menu
+   principal depois do Versus, a sessão acaba e os dois reiniciam com o próprio cartão. Um hash de 1/64 dos dados do
+   programa por quadro vai junto das entradas; diferença → `net: DESYNC` no log com o endereço.
 5. **Hashes e ressincronização**, queda de conexão, volta ao menu.
 6. **Online**: o `net_link` UDP, o lobby, o hole punching e o relay.

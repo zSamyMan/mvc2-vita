@@ -7,9 +7,28 @@
 
 int vita_net_rooms(void (*sound)(unsigned char)) __attribute__((weak));
 int vita_net_wanted(void) __attribute__((weak));
+int vita_net_session(void) __attribute__((weak));
+void vita_net_versus_begun(void) __attribute__((weak));
+void vita_net_session_over(void) __attribute__((weak));
+
+int host_net_session(void) {
+    return vita_net_session ? vita_net_session() : 0;
+}
 
 int host_net_wanted(void) {
-    return vita_net_wanted ? vita_net_wanted() : 0;
+    return vita_net_wanted && !host_net_session() ? vita_net_wanted() : 0;
+}
+
+void host_net_versus_begun(void) {
+    if (vita_net_versus_begun) {
+        vita_net_versus_begun();
+    }
+}
+
+void host_net_session_over(void) {
+    if (vita_net_session_over) {
+        vita_net_session_over();
+    }
 }
 
 int host_net_versus(void (*sound)(unsigned char)) {

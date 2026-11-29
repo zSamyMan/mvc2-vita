@@ -1122,10 +1122,52 @@ static int touch(float x, float y) {
 
 #define FADE_STEP 17         /* the fades' 15 frames, as the game's own menus' */
 
+/* the game's system sounds (sound.c's na_req, bank 0x3D), before the game: its sound driver (AICADRV.BIN) and the
+   common pack (SE_COMN.BIN, port 1) put in the emulated sound chip as the game does at its start, which does it again
+   from the beginning; the sound mixed a frame at a time here */
+void sdl_audio_frame(void);
+int32_t nlsndInit(const void* driver, int32_t mode);
+int32_t nlsndPackLoad(const void* pack, int32_t port);
+int32_t nlsndSeqRequest(uint32_t request);
+int32_t nlsndSystemControl(uint16_t pack, uint32_t command, int32_t param);
+enum { SE_CURSOR = 1, SE_DECIDE = 2, SE_CANCEL = 3, SE_SET = 4 };
+static int se_on;
+
+static void sounds_open(const char* disc) {
+    int buckets = dc_disc_buckets(disc), own_drv = 0, own_pack = 0, rc = -1, rp = -1;
+    size_t dn = 0, pn = 0;
+    const uint8_t* drv = disc_file(disc, buckets, "AICADRV.BIN", &dn, &own_drv);
+    const uint8_t* pack = disc_file(disc, buckets, "SE_COMN.BIN", &pn, &own_pack);
+    if (drv != NULL && pack != NULL && dn > 0xC8 && (rc = nlsndInit(drv, 0)) == 0) {
+        rp = nlsndPackLoad(pack, 1);
+        nlsndSystemControl(0, 0x0800a0, 0);     /* stereo */
+        se_on = rp == 0;
+    }
+    host_log("menu: the game's sounds %s (driver %d, pack %d)", se_on ? "on" : "off", rc, rp);
+    if (own_drv) free((void*)drv);
+    if (own_pack) free((void*)pack);
+}
+
+static void se(int no) {
+    if (se_on) {
+        nlsndSeqRequest((uint32_t)no << 16 | 0x3d << 8 | 0xa9);
+    }
+}
+
+/* the settings' state in one number, to see when one changed */
+static int settings_sum(void) {
+    int i, sum = m.borders * 7 + m.scheme * 131 + m.hide * 1009;
+    for (i = 0; i < OPTIONS; i++) {
+        sum += m.value[i] * (i + 3) * 17;
+    }
+    return sum;
+}
+
 /* the black over the menu up to whole, a frame at a time */
 static void fade_out(void) {
     while (m.fade < 255) {
         sceDisplayWaitVblankStart();
+        sdl_audio_frame();
         m.fade = m.fade + FADE_STEP < 255 ? m.fade + FADE_STEP : 255;
     }
     sceDisplayWaitVblankStart();
@@ -1141,7 +1183,9 @@ static void run(void) {
     while (!done) {
         uint32_t now = buttons(), press = now & ~prev;
         const uint32_t dirs = SCE_CTRL_UP | SCE_CTRL_DOWN | SCE_CTRL_LEFT | SCE_CTRL_RIGHT;
+        int was_page = m.page, was_row = m.row * 2 + m.side, was_set = settings_sum();
         sceDisplayWaitVblankStart();
+        sdl_audio_frame();
         frames++;
         m.frame = frames;
         m.fade = m.fade > FADE_STEP ? m.fade - FADE_STEP : 0;
@@ -1221,6 +1265,16 @@ static void run(void) {
                 }
             }
         }
+        /* the game's sound for what changed: a choice made or the next page, back, a setting, the cursor */
+        if (done || m.page > was_page) {
+            se(SE_DECIDE);
+        } else if (m.page < was_page) {
+            se(SE_CANCEL);
+        } else if (settings_sum() != was_set) {
+            se(SE_SET);
+        } else if (m.row * 2 + m.side != was_row) {
+            se(SE_CURSOR);
+        }
     }
 }
 
@@ -1260,6 +1314,7 @@ void vita_config_menu(const char* disc) {
              (buttons() & SCE_CTRL_SELECT) != 0 ? "held" : "not held");
     if (show) {
         pics_load(disc, 1);
+        sounds_open(disc);
         /* the settings set before the menu closes: its close reads ASPECT_RATIO and BORDERS again, so the game's
            first frame has them */
         run();

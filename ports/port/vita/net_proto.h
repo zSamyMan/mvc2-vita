@@ -1,0 +1,73 @@
+/*
+ * net_proto.h  The multiplayer's packets (ports/MULTIPLAYER.md): the rooms' (net_room.c) and the session's
+ * (net_session.c), each after the same header.
+ */
+
+#ifndef NET_PROTO_H
+#define NET_PROTO_H
+
+#include <stdint.h>
+
+#define NET_MAGIC 0x4e32564du      /* "MV2N" */
+#define NET_VERSION 3
+
+enum {
+    P_BEACON = 1, P_JOIN, P_ACCEPT, P_REFUSE, P_PING, P_PONG, P_LEAVE,
+    P_SESSION,      /* host: a session's settings, its memory card to follow */
+    P_CARD,         /* host: a piece of its memory card */
+    P_CARD_ACK,     /* guest: a piece had */
+    P_READY,        /* guest: the card whole */
+    P_GO,           /* host: both start (again until GO_ACK) */
+    P_GO_ACK,
+    P_INPUT,        /* either: its controls for the frames up to one, and a hash of its game's state */
+};
+
+typedef struct {
+    uint32_t magic;
+    uint16_t version;
+    uint8_t type, pad;
+    uint32_t seq;
+} NET_HEAD;
+
+#define NET_CARD_BYTES (128 * 1024)
+#define NET_CARD_PIECE 1024
+#define NET_CARD_PIECES (NET_CARD_BYTES / NET_CARD_PIECE)
+
+typedef struct {
+    NET_HEAD h;
+    uint32_t session;
+    uint32_t clock;     /* the host's time (seconds from 1970): the game's clock in the session, from it */
+    uint8_t unlock;     /* the host's SECRET_FACTOR=UNLOCKED */
+    uint8_t card;       /* a memory card follows (0: the host has none, a blank one) */
+    uint8_t pad[2];
+} NET_SESSION;
+
+typedef struct {
+    NET_HEAD h;
+    uint32_t session;
+    uint16_t piece, pad;
+    uint8_t data[NET_CARD_PIECE];
+} NET_CARD;
+
+typedef struct {
+    NET_HEAD h;
+    uint32_t session;
+    uint16_t piece, pad;
+} NET_CARD_ACK;
+
+typedef struct {
+    NET_HEAD h;
+    uint32_t session;
+} NET_STEP;     /* P_READY, P_GO, P_GO_ACK */
+
+#define NET_INPUTS 8    /* each input packet's frames */
+
+typedef struct {
+    NET_HEAD h;
+    uint32_t session;
+    uint32_t frame;                 /* in[NET_INPUTS - 1]'s; in[i] is frame - (NET_INPUTS - 1) + i's */
+    uint16_t in[NET_INPUTS];        /* the JVS switches */
+    uint32_t hash_frame, hash;      /* the state's hash at a frame's start (hash_frame ~0: none yet) */
+} NET_INPUT;
+
+#endif

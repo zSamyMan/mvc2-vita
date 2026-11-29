@@ -32,6 +32,9 @@ static int vgl_on;          /* the frame drawn by rd_vgl.c's render thread; SDL 
 
 void sdl_audio_open(void);         /* sdl_audio.c */
 void sdl_audio_frame(void);
+#ifdef __vita__
+#include "../vita/net_session.h"
+#endif
 void sdl_audio_close(void);
 void snd_close(void);
 
@@ -927,7 +930,13 @@ int main(int argc, char** argv) {
             present_menu();
             continue;
         }
+#ifdef __vita__
+        vita_net_before_frame();    /* an AdHoc session's start or end: the program started again */
+#endif
         read_input();
+#ifdef __vita__
+        vita_net_input(&input);     /* in a session: both consoles' controls for the frame, in lockstep */
+#endif
         if (switch_req || restart_req) {
             int other = switch_req;
             switch_req = restart_req = 0;

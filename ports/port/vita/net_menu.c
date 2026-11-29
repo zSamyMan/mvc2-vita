@@ -100,9 +100,10 @@ static int rows_of(const SHOWN* s, ROW* r) {
         r[n++] = back;
         break;
     case PG_ROOM: {
-        ROW start = { "START VERSUS", 1, MG_RGBA(170, 255, 205, 255), MG_RGBA(40, 200, 120, 255) };
-        ROW leave = { v->state == NR_JOINING ? "CANCEL" : v->state == NR_PAIRED && !v->host ? "LEAVE ROOM"
-                                                                                           : "CLOSE ROOM",
+        ROW start = { "START VERSUS", 0, MG_RGBA(170, 255, 205, 255), MG_RGBA(40, 200, 120, 255) };
+        ROW leave = { v->state == NR_JOINING ? "CANCEL" : (v->state == NR_PAIRED || v->state == NR_SYNC) && !v->host
+                                                              ? "LEAVE ROOM"
+                                                              : "CLOSE ROOM",
                       0, MG_RGBA(255, 130, 105, 255), MG_RGBA(230, 20, 30, 255) };
         if (v->state == NR_PAIRED && v->host) {
             r[n++] = start;
@@ -150,10 +151,13 @@ static const char* help_of(const SHOWN* s, const ROW* r, int n) {
         }
         return v->rooms == 0 ? "No rooms nearby yet: ask the other player to create one." : "Back to ADHOC VERSUS.";
     }
-    if (s->row < n && r[s->row].off) {
-        return "The match itself comes in the next stage: the two consoles synchronised for the fight.";
+    if (v->state == NR_PAIRED && v->host && s->row == R_START) {
+        return "Start the Versus: both consoles start the game again with your memory card, then go to the fight.";
     }
     switch (v->state) {
+    case NR_SYNC:
+    case NR_GO:
+        return "Synchronising the two consoles: the host's characters, extras and options to the guest.";
     case NR_HOSTING:
         snprintf(line, sizeof line, "Your room is open as %s. The other PS Vita joins it from JOIN A ROOM.", v->self);
         return line;
@@ -178,6 +182,8 @@ static void status_text(const SHOWN* s, char* big, int n) {
             snprintf(big, n, "%.24s joined your room.", v->peer);
         } else if (v->state == NR_PAIRED) {
             snprintf(big, n, "In %.24s's room. The host starts.", v->peer);
+        } else if (v->state == NR_SYNC || v->state == NR_GO) {
+            snprintf(big, n, "Synchronising... %d%%", v->state == NR_GO ? 100 : v->progress);
         }
     } else if (s->page == PG_LIST && v->rooms == 0) {
         snprintf(big, n, "Searching for rooms...");
@@ -292,9 +298,10 @@ static int take(const ROW* r, int n) {
         sound(SE_CANCEL);
         return 1;
     }
-    sound(cur.page == PG_MAIN && cur.row == M_BACK ? SE_CANCEL : cur.page == PG_LIST && cur.row >= cur.view.rooms
-                                                                   ? SE_CANCEL : cur.page == PG_ROOM ? SE_CANCEL
-                                                                                                     : SE_DECIDE);
+    sound(cur.page == PG_MAIN && cur.row == M_BACK ? SE_CANCEL
+          : cur.page == PG_LIST && cur.row >= cur.view.rooms ? SE_CANCEL
+          : cur.page == PG_ROOM && !(cur.view.state == NR_PAIRED && cur.view.host && cur.row == R_START) ? SE_CANCEL
+                                                                                                          : SE_DECIDE);
     switch (cur.page) {
     case PG_MAIN:
         if (cur.row == M_CREATE) {
@@ -313,7 +320,11 @@ static int take(const ROW* r, int n) {
         }
         break;
     case PG_ROOM:
-        net_room_leave();
+        if (cur.view.state == NR_PAIRED && cur.view.host && cur.row == R_START) {
+            net_room_start();
+        } else {
+            net_room_leave();
+        }
         break;
     }
     return 0;
@@ -381,7 +392,11 @@ int vita_net_rooms(void (*sound_fn)(unsigned char)) {
         prev = now;
         net_room_view(&cur.view);
         /* the room's page while in one; out of it, back where it was asked from */
-        in_room = cur.view.state == NR_HOSTING || cur.view.state == NR_JOINING || cur.view.state == NR_PAIRED;
+        in_room = cur.view.state == NR_HOSTING || cur.view.state == NR_JOINING || cur.view.state == NR_PAIRED ||
+                  cur.view.state == NR_SYNC || cur.view.state == NR_GO;
+        if (cur.view.state == NR_GO) {
+            finished = 2;   /* the session on: the menu closes, the program starts again */
+        }
         if (in_room && cur.page != PG_ROOM) {
             cur.page = PG_ROOM, cur.row = 0;
         } else if (!in_room && cur.page == PG_ROOM) {
@@ -393,7 +408,8 @@ int vita_net_rooms(void (*sound_fn)(unsigned char)) {
         if (cur.row >= n) {
             cur.row = n > 0 ? n - 1 : 0;
         }
-        if (cur.view.state != NR_DIALOG) {
+        if (finished) {
+        } else if (cur.view.state != NR_DIALOG) {
             if (mg_tapped(&tx, &ty)) {
                 int i;
                 for (i = 0; i < n; i++) {
@@ -426,7 +442,9 @@ int vita_net_rooms(void (*sound_fn)(unsigned char)) {
         publish();
     }
     fade_out();
-    net_room_close();
+    if (finished != 2) {
+        net_room_close();   /* a session keeps the room's link for its frames */
+    }
     rd_vgl_menu(NULL, NULL);
     mg_free();
     /* the buttons let go before the game has them again, so its menu doesn't take this one's last press */
@@ -434,6 +452,6 @@ int vita_net_rooms(void (*sound_fn)(unsigned char)) {
         sceDisplayWaitVblankStart();
         sdl_audio_frame();
     }
-    host_log("net: the rooms' menu closed");
-    return 1;
+    host_log("net: the rooms' menu closed%s", finished == 2 ? ": the session begins" : "");
+    return finished == 2 ? 2 : 1;
 }

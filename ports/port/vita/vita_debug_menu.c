@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <psp2/ctrl.h>
 #include "vita_debug_menu.h"
+#include "net_session.h"
 
 extern int vita_debug;
 extern int host_test_flags(void);
@@ -18,8 +19,14 @@ extern void host_test_flags_set(int f);
 static volatile int pending, game_state[4];
 static int port_dbg_stage = -1;
 
+int vita_net_active(void);
+
 int host_dbg_take(void) {
     int a = pending;
+    if (vita_net_active()) {
+        pending = 0;
+        return 0;   /* an AdHoc session: none of the menu's jumps */
+    }
     pending = 0;
     return a;
 }
@@ -34,7 +41,7 @@ int host_dbg_stage(void) {
             port_dbg_stage = atoi(e);
         }
     }
-    return port_dbg_stage;
+    return vita_net_active() ? -1 : port_dbg_stage;
 }
 
 void host_dbg_report(int task, int scene, int stage, int fight) {
@@ -70,7 +77,7 @@ static void where(char* buf, int n) {
 extern void rd_vgl_overlay_toggle(void);
 extern int rd_vgl_overlay_shown(void);
 
-enum { IT_LIFE, IT_CPU1, IT_GAUGE, IT_STAGE, IT_BOSS, IT_STAFF, IT_LOGO, IT_ATTRACT, IT_OVERLAY, IT_CLOSE, ITEMS };
+enum { IT_LIFE, IT_CPU1, IT_GAUGE, IT_STAGE, IT_BOSS, IT_STAFF, IT_LOGO, IT_ATTRACT, IT_OVERLAY, IT_RESTART, IT_CLOSE, ITEMS };
 
 static int open, sel;
 static unsigned prev;
@@ -115,6 +122,9 @@ static void line_of(int i, char* buf, int n) {
         break;
     case IT_OVERLAY:
         snprintf(buf, n, "PERFORMANCE OVERLAY     %s", on_off(rd_vgl_overlay_shown()));
+        break;
+    case IT_RESTART:
+        snprintf(buf, n, "RESTART THE GAME (TEST)");
         break;
     case IT_CLOSE:
         snprintf(buf, n, "CLOSE");
@@ -202,6 +212,10 @@ static void act(int i, int dir) {
         break;
     case IT_OVERLAY:
         rd_vgl_overlay_toggle();
+        break;
+    case IT_RESTART:
+        net_session_test_restart();     /* the AdHoc session's start of the program again, alone */
+        open = 0;
         break;
     case IT_CLOSE:
         open = 0;

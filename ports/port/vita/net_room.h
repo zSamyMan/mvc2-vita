@@ -6,7 +6,8 @@
 #ifndef NET_ROOM_H
 #define NET_ROOM_H
 
-enum { NR_OFF, NR_DIALOG, NR_IDLE, NR_HOSTING, NR_JOINING, NR_PAIRED, NR_FAILED };
+/* NR_SYNC: the session's start under way (the host's card to the guest); NR_GO: the session on */
+enum { NR_OFF, NR_DIALOG, NR_IDLE, NR_HOSTING, NR_JOINING, NR_PAIRED, NR_FAILED, NR_SYNC, NR_GO };
 enum { NR_ROOMS = 6 };
 
 typedef struct {
@@ -22,6 +23,7 @@ typedef struct {
     char self[32], peer[32];
     int ping_ms;        /* NR_PAIRED: the last second's round trip, -1 before one */
     char note[64];      /* the last thing that went wrong, for the menu to show ("" for none) */
+    int progress;       /* NR_SYNC: the card's share had, 0 to 100 */
 } NR_VIEW;
 
 void net_room_open(void);       /* the system's AdHoc dialog, then NR_IDLE (or NR_FAILED) */
@@ -30,5 +32,7 @@ void net_room_host(void);       /* NR_IDLE: a room made, NR_HOSTING until a gues
 void net_room_join(int i);      /* NR_IDLE: the view's room i asked for, NR_JOINING until answered */
 void net_room_leave(void);      /* back to NR_IDLE, the other told */
 void net_room_view(NR_VIEW* v);
+void net_room_start(void);      /* NR_PAIRED, the host: START VERSUS (NR_SYNC, then NR_GO) */
+int net_room_send(const void* data, int len);   /* NR_GO: a packet to the other console, from any thread */
 
 #endif

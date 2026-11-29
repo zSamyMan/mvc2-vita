@@ -308,6 +308,8 @@ static void put(int pl, int a, BINDING b) {
  * moved less than 24 pixels) given to the game's menus in its 640 by 480; the buttons they ask for pressed. Not in a
  * fight, unless it is paused
  */
+int vita_net_active(void);     /* vita/net_session.c */
+
 static uint32_t touch_menu_bits(void) {
     static const int map[8][2] = { { TB_UP, 0 }, { TB_DOWN, 1 }, { TB_LEFT, 2 }, { TB_RIGHT, 3 },
                                    { TB_LP, 4 }, { TB_LK, 7 }, { TB_HK, 8 }, { TB_START, 10 } };
@@ -443,7 +445,9 @@ void input_read(HOST_INPUT* in) {
     int pl, a, i, coin = 0;
 #ifdef __vita__
     rear_touch_read();
-    in->player[0] |= touch_menu_bits();
+    if (!vita_net_active()) {
+        in->player[0] |= touch_menu_bits();     /* not in an AdHoc session: the controls are both consoles' */
+    }
 #endif
     for (pl = 0; pl < 2; pl++) {
         for (a = 0; a < ACTIONS; a++) {

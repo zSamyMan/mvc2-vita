@@ -12,9 +12,14 @@ void vita_trophy_roster(unsigned lo, unsigned hi) __attribute__((weak));
 
 static unsigned asked;          /* the trophies already asked for this run */
 
+const char* vita_net_card(void) __attribute__((weak));  /* an AdHoc guest's session: the host's card */
+
 void host_trophy_unlock(int id) {
     if (id <= TR_PLATINUM || id >= TROPHIES || (asked & 1u << id) != 0) {
         return;
+    }
+    if (vita_net_card && vita_net_card() != NULL) {
+        return;     /* a guest plays on the host's card: none of its trophies */
     }
     asked |= 1u << id;
     if (vita_trophy_unlock) {

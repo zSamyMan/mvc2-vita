@@ -137,11 +137,16 @@ void home_menu_select( void )
 		Sys->timer0 = Sys->home_mode ;
 	} else if( Sys->scene_no == 1 ){
 		if( Sys->timer2 ){
-			/* VERSUS on the port's AdHoc rooms: their menu once the screen is black, then faded back in */
+			/* VERSUS on the port's AdHoc rooms: their menu once the screen is black, then faded back in (kept
+			   black when a session starts: the program starts again) */
 			if( fade_cnt() ) return ;
-			host_net_versus( na_req ) ;
 			Sys->timer2 = 0 ;
-			fade_set( 0xff000000, 15, FADE_IN ) ;
+			if( host_net_versus( na_req ) != 2 ) fade_set( 0xff000000, 15, FADE_IN ) ;
+			return ;
+		}
+		if( host_net_session() == 2 ){
+			/* back here after an AdHoc session's Versus: the session over */
+			host_net_session_over() ;
 			return ;
 		}
 		if( !Sys->timer1 ){
@@ -183,6 +188,7 @@ void home_menu_select( void )
 				Sys->timer1 = 4 ;
 			}
 			if( Sys->timer0 == 1 && home_menu_2p_ck() ) Sys->timer0 = 0 ;
+			if( host_net_session() == 1 ) Sys->timer0 = HOME_VERSUS ;	/* an AdHoc session: VERSUS at once */
 			Sys->home_mode = Sys->timer0 ;
 			home_menu_decide() ;
 		} else {
@@ -246,6 +252,7 @@ void home_menu_decide( void )
 		return ;
 	}
 	if( side != 0 ){
+		if( Sys->home_mode == HOME_VERSUS ) host_net_versus_begun() ;
 		Sys->task_step ++ ;
 		Sys->scene_no = 0 ;
 		Sys->routine_0 = 0 ;

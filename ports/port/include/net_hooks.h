@@ -12,5 +12,10 @@ int host_net_wanted(void);
 /* the rooms' menu, the game waiting on it (its screen faded out to black before, faded in after); sound the game's
    system sound (na_req: 1 the cursor, 2 a choice, 3 back); 1 when it ran */
 int host_net_versus(void (*sound)(unsigned char));
+/* a session between two consoles (the same on both, frame by frame): 0 none, 1 on the way to VERSUS (the main menu
+   takes it at once), 2 the Versus begun (back on the main menu, the session is over) */
+int host_net_session(void);
+void host_net_versus_begun(void);  /* VERSUS decided in a session */
+void host_net_session_over(void);  /* back on the main menu after it */
 
 #endif

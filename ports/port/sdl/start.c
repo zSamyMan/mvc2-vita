@@ -489,6 +489,18 @@ int start_game(void) {
     return 0;
 }
 
+#ifdef MVC2_DC
+/* the Dreamcast's program started again, the board's state as at its first start (the AdHoc sessions,
+   vita/net_session.c): the game stopped, its RAM cleared, its data put back, the frame count from 0, and the disc's
+   program read in again; the port's other layers kept as they are */
+int game_restart(void) {
+    board_stop();
+    host_restart_program(&dc_program);
+    board_frames_reset();
+    return dc_init(&dc_program, path[mode]);
+}
+#endif
+
 int switch_game(void) {
     int other = mode == ARCADE ? DC : ARCADE;
     if (!found[other]) {

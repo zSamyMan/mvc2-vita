@@ -172,6 +172,8 @@ void host_keep_program(const HOST_PROGRAM* program);   /* before it first runs *
 void host_restart(void);            /* with the board stopped */
 extern void (*host_restart_hook)(int after);   /* the front end's settings in the layers taken before it (0), given back after (1) */
 void* host_keep_block(size_t size); /* memory kept through restarts (the sound's RAM), or NULL */
+void host_restart_program(const HOST_PROGRAM* program);    /* only its data put back, its bss cleared */
+void board_frames_reset(void);      /* the frame count from 0 (a program started again) */
 
 /* the front end (main_sdl.c, main_3ds.c) */
 void host_present(void);

@@ -465,7 +465,12 @@ static int listed_in(const char* name, const char* const* list, int n) {
 /* MVC2_TEST=bits (testing only): 1 the computer's players at 1 vital, 2 the human's hyper gauge kept full, 4 a note of
    the computer's vital each second, 8 the human's vital kept full */
 static int test_flags = -1;
+int vita_net_active(void);
+
 int host_test_flags(void) {
+    if (vita_net_active()) {
+        return 0;   /* an AdHoc session: the game as it is, the same on both */
+    }
     if (test_flags < 0) {
         test_flags = getenv("MVC2_TEST") != NULL ? atoi(getenv("MVC2_TEST")) : 0;
     }

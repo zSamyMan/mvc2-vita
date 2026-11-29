@@ -60,6 +60,18 @@ void* host_keep_block(size_t size) {
     return block;
 }
 
+/* one program's data put back and its bss cleared, the host's layers left as they are */
+void host_restart_program(const HOST_PROGRAM* program) {
+    int i;
+    for (i = 0; i < nkept; i++) {
+        const HOST_SPAN* s = kept[i].span;
+        if (s == &program->span) {
+            memcpy(s->data, kept[i].data, (size_t)(s->data_end - s->data));
+            memset(s->bss, 0, (size_t)(s->bss_end - s->bss));
+        }
+    }
+}
+
 void (*host_restart_hook)(int after);
 
 void host_restart(void) {

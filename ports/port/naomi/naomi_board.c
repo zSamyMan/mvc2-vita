@@ -207,6 +207,9 @@ void board_stop(void) {
         stop_fn();
     }
     frame_fn = NULL;
+    /* the game's interrupt handlers let go: a program started again sets its own, and none runs before it has */
+    memset(intr, 0, sizeof intr);
+    render_done = 0;
     if (game_coro != NULL) {
         coro_delete(game_coro);
         game_coro = NULL;
@@ -246,6 +249,10 @@ void naomi_run_frame(void) {
         PROF_STOP(PZ_GAME_IRQ, t1);
     }
     coro_switch(game_coro);
+}
+
+void board_frames_reset(void) {
+    frames = 0;
 }
 
 __attribute__((section(".text.nlhot"))) unsigned host_frame(void) {
