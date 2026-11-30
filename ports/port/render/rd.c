@@ -163,6 +163,12 @@ static int add_tri(int list, int state, const RD_VTX* a, const RD_VTX* b, const 
 #endif
     }
     t = &rd_frame->tris[list][rd_frame->ntris[list]++];
+#ifdef __vita__
+    /* the lines 3 triangles on, made ready to be written (a frame's ~300 KB of triangles, each line new) */
+    __builtin_prefetch((const char*)(t + 3), 1);
+    __builtin_prefetch((const char*)(t + 3) + 32, 1);
+    __builtin_prefetch((const char*)(t + 3) + 64, 1);
+#endif
     t->state = (uint16_t)state;
     t->share = (uint8_t)share;
     t->stays = (uint8_t)stays;

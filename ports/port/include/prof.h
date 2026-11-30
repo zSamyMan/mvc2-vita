@@ -63,6 +63,9 @@ enum {
     PZ_GD_OPEN = PZ_LN_STATES + 18,            /* for the states loop. The DC's disc on the game's thread: the files
                                                   opened and closed, */
     PZ_GD_READ,                                /* and read there, or waited for and taken */
+    PZ_NLG_CULL, PZ_NLG_STATE,                 /* the Vita's, inside PZ_NL_OBJ: a group's bounding sphere's test, and
+                                                  its state (the texture's lookup in it) and colours */
+    PZ_NLG_LIST,                               /* inside PZ_NLG_HERE: its triangles added to the frame's lists */
     PZ_COUNT
 };
 
@@ -109,6 +112,11 @@ void prof_stop(void);
 extern volatile int vita_prof_on;
 uint32_t vita_prof_now(void);
 void vita_prof_add(int zone, uint32_t us);
+/* the models' groups counted (nl_obj.c), in the sampled ones */
+enum { VC_GROUPS, VC_CULLED, VC_GPU, VC_CPU, VC_REJ_TRANS, VC_REJ_LIGHT, VC_REJ_MESH, VC_REJ_EDGE, VC_CPU_TRIS,
+       VC_CPU_VERTS, VC_CPU_CACHED, VC_OBJS, VC_COUNT };
+void vita_prof_count(int what, uint32_t n);
+extern uint32_t vita_prof_read_x100;       /* a tick read's cost, in hundredths of a microsecond */
 #define PROF_NOW() 0u
 #define PROF_START(v) uint32_t v = vita_prof_on ? (vita_prof_now() | 1u) : 0u
 #define PROF_STOP(zone, v) do { if (v) vita_prof_add((zone), vita_prof_now() - (v)); } while (0)

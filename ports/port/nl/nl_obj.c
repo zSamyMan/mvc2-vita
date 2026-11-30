@@ -17,6 +17,9 @@
 #include "naomi_host.h"
 #include "nl_port.h"
 #include "prof.h"
+#ifdef __vita__
+#include <arm_neon.h>
+#endif
 
 typedef struct {
     float x, y, z;
@@ -158,6 +161,7 @@ typedef struct {
     float face[4];      /* ARGB, 0 to 1 */
     int face_one;       /* all of face 1: a vertex's colour is drawn as it is */
     uint32_t face_argb; /* the face as drawn */
+    float fbgr[4];      /* face's blue, green and red, then 0: a lit vertex's three bytes made side by side */
 } XFORM;
 
 typedef struct {
@@ -241,8 +245,19 @@ static inline __attribute__((always_inline)) void transform(const XFORM* g, cons
         float d = flt(r + 12) * g->l.x + flt(r + 16) * g->l.y + flt(r + 20) * g->l.z;
         float i = g->ambient + (d > 0.0f ? d : 0.0f);
         o->i = i;
+#ifdef __vita__
+        {
+            /* nl_float_byte's three, side by side, to the same bytes: f * 255 + 0.5 rounded to nearest as the VFP
+               does, then cut toward 0 with 0 for a NaN or below 0 and 255 at 1 or more (the conversion saturates) */
+            float32x4_t f = vmlaq_f32(vdupq_n_f32(0.5f), vmulq_n_f32(vld1q_f32(g->fbgr), i), vdupq_n_f32(255.0f));
+            uint32x4_t b = vminq_u32(vcvtq_u32_f32(f), vdupq_n_u32(255));
+            uint8x8_t n = vmovn_u16(vcombine_u16(vmovn_u32(b), vdup_n_u16(0)));
+            o->argb = (g->face_argb & 0xFF000000u) | vget_lane_u32(vreinterpret_u32_u8(n), 0);
+        }
+#else
         o->argb = (g->face_argb & 0xFF000000u) | nl_float_byte(g->face[1] * i) << 16 |
                   nl_float_byte(g->face[2] * i) << 8 | nl_float_byte(g->face[3] * i);
+#endif
     } else {
         o->i = 1.0f;
         o->argb = g->face_argb;
@@ -330,6 +345,42 @@ static FVTX lerp(const FVTX* a, const FVTX* b) {
     return o;
 }
 
+/* MVC2_PROF_GROUPS=n in a profiling build: one group in n timed in its parts, a tick read each (taken off), its
+   times taken n times */
+#ifdef MVC2_PROF
+static int prof_groups = -1, group_on, group_seq;
+static void group_add(int zone, uint32_t a, uint32_t b) {
+    uint32_t t = b - a;
+    PROF_ADD(zone, (t > prof_read_ticks ? t - prof_read_ticks : 0) * (uint32_t)prof_groups);
+}
+#define GROUP_NOW() (group_on ? PROF_NOW() : 0u)
+#define GROUP_ADD(zone, a, b) (group_on ? group_add((zone), (a), (b)) : (void)0)
+#elif defined(__vita__)
+/* the Vita's (prof.h, vita_prof.c): while the debug menu's PROFILE THE GAME is on, one group in GROUP_N timed in
+   its parts, a tick read's cost taken off each, the times taken GROUP_N times; its ways counted */
+#define GROUP_N 8
+static int group_on, group_seq;
+static void group_add(int zone, uint32_t a, uint32_t b) {
+    uint32_t t = (b - a) * 100u;
+    vita_prof_add(zone, (t > vita_prof_read_x100 ? t - vita_prof_read_x100 : 0) * GROUP_N / 100u);
+}
+#define GROUP_NOW() (group_on ? vita_prof_now() : 0u)
+#define GROUP_ADD(zone, a, b) (group_on ? group_add((zone), (a), (b)) : (void)0)
+#define GROUP_COUNT(what, n) (group_on ? vita_prof_count((what), (uint32_t)(n) * GROUP_N) : (void)0)
+#else
+#define GROUP_NOW() 0u
+#define GROUP_ADD(zone, a, b) ((void)(a), (void)(b))
+#endif
+#ifndef GROUP_COUNT
+#define GROUP_COUNT(what, n) ((void)0)
+#endif
+/* the Vita's: a sampled group's adds to the frame's lists (rd_strip) timed apart from its vertices' work */
+#ifdef __vita__
+#define LIST_TIMED(call) do { uint32_t l0_ = GROUP_NOW(); call; GROUP_ADD(PZ_NLG_LIST, l0_, GROUP_NOW()); } while (0)
+#else
+#define LIST_TIMED(call) call
+#endif
+
 /* one triangle, cut at the near plane (w = znear) */
 static void triangle(const GROUP* g, const OVTX* a, const OVTX* b, const OVTX* c) {
     if (a->w >= near_w && b->w >= near_w && c->w >= near_w) {
@@ -337,7 +388,7 @@ static void triangle(const GROUP* g, const OVTX* a, const OVTX* b, const OVTX* c
         screen(a, &v[0]);
         screen(b, &v[1]);
         screen(c, &v[2]);
-        rd_strip(&g->state, v, 3);
+        LIST_TIMED(rd_strip(&g->state, v, 3));
         return;
     }
     FVTX in[3] = { with_colour(g, a), with_colour(g, b), with_colour(g, c) };
@@ -360,10 +411,10 @@ static void triangle(const GROUP* g, const OVTX* a, const OVTX* b, const OVTX* c
         screen_cut(&poly[k], &v[k]);
     }
     if (n == 3) {
-        rd_strip(&g->state, v, 3);
+        LIST_TIMED(rd_strip(&g->state, v, 3));
     } else {
         RD_VTX s[4] = { v[0], v[1], v[3], v[2] };
-        rd_strip(&g->state, s, 4);
+        LIST_TIMED(rd_strip(&g->state, s, 4));
     }
 }
 
@@ -373,8 +424,11 @@ static __attribute__((noinline)) const uint8_t* primitive(GROUP* g, const XFORM*
     p += 4;
     g->state.cull = (uint8_t)(head & 3);
     g->state.flat = !(head & 64);
+    GROUP_COUNT(VC_CPU_TRIS, (head & 8) ? n : n > 2 ? n - 2 : 0);
+    GROUP_COUNT(VC_CPU_VERTS, (head & 8) ? 3 * n : n);
     if (head & 8) {
         while (n-- > 0) {
+            __builtin_prefetch(p + 256);    /* the records ahead: the game's RAM misses the cache at each line */
             for (k = 0; k < 3; k++) {
                 transform(x, record(&p), &ov[k]);
             }
@@ -388,9 +442,11 @@ static __attribute__((noinline)) const uint8_t* primitive(GROUP* g, const XFORM*
     for (k = 0; k < n; k++) {
         int full = word(p) & 1;
         const CVTX* c;
+        __builtin_prefetch(p + 256);
         rec[k] = record(&p);
         c = full ? NULL : cache_find(rec[k]);
         cached[k] = c != NULL;
+        GROUP_COUNT(VC_CPU_CACHED, c != NULL);
         if (c != NULL) {
             sv[k] = c->s;
             ov[k].w = c->w;
@@ -407,7 +463,7 @@ static __attribute__((noinline)) const uint8_t* primitive(GROUP* g, const XFORM*
                 cache_put(rec[k], &sv[k], ov[k].w);
             }
         }
-        rd_strip(&g->state, sv, n);
+        LIST_TIMED(rd_strip(&g->state, sv, n));
         return p;
     }
     for (k = 0; k < n; k++) {
@@ -1068,20 +1124,6 @@ static int finite_bits(float f) {
     return (u & 0x7F800000u) != 0x7F800000u;
 }
 
-/* MVC2_PROF_GROUPS=n in a profiling build: one group in n timed in its parts, a tick read each (taken off), its
-   times taken n times */
-#ifdef MVC2_PROF
-static int prof_groups = -1, group_on, group_seq;
-static void group_add(int zone, uint32_t a, uint32_t b) {
-    uint32_t t = b - a;
-    PROF_ADD(zone, (t > prof_read_ticks ? t - prof_read_ticks : 0) * (uint32_t)prof_groups);
-}
-#define GROUP_NOW() (group_on ? PROF_NOW() : 0u)
-#define GROUP_ADD(zone, a, b) (group_on ? group_add((zone), (a), (b)) : (void)0)
-#else
-#define GROUP_NOW() 0u
-#define GROUP_ADD(zone, a, b) ((void)(a), (void)(b))
-#endif
 
 /* the mesh table, made on first use: 0 if there is no room for it */
 static __attribute__((noinline, cold)) int gpu_setup(void) {
@@ -1113,9 +1155,18 @@ static int gpu_group(const uint8_t* p, const GROUP* g) {
     if ((mesh_check < 0 || meshes == NULL) && !gpu_setup()) {
         return 0;
     }
-    if ((g->state.list == RD_TRANS && !rd_gpu_tl_trans) || gpu_put == -2 ||
-        (kind == RD_GPU_LIT && !(finite_bits(g->xf.l.x) && finite_bits(g->xf.l.y) && finite_bits(g->xf.l.z))) ||
-        (e = mesh_find(p, kind, rd_gpu_tl_two_pass && g->state.list == RD_TRANS)) == NULL) {
+    if (g->state.list == RD_TRANS && !rd_gpu_tl_trans) {
+        GROUP_COUNT(VC_REJ_TRANS, 1);
+        return 0;
+    }
+    if (gpu_put == -2 ||
+        (kind == RD_GPU_LIT && !(finite_bits(g->xf.l.x) && finite_bits(g->xf.l.y) && finite_bits(g->xf.l.z)))) {
+        GROUP_COUNT(VC_REJ_LIGHT, 1);
+        return 0;
+    }
+    if ((e = mesh_find(p, kind, rd_gpu_tl_two_pass && g->state.list == RD_TRANS)) == NULL) {
+        GROUP_ADD(PZ_NLG_FIND, t0, GROUP_NOW());
+        GROUP_COUNT(VC_REJ_MESH, 1);
         return 0;
     }
     t1 = GROUP_NOW();
@@ -1178,9 +1229,16 @@ static void draw(const int* obj, const float* model, const float* toscreen, floa
         uint32_t pcw = word(p), isp = word(p + 4), tsp = word(p + 8), tcw = word(p + 12), t0 = 0;
         int texno = (int32_t)word(p + 32), mode = (int8_t)p[36], k;
         const uint8_t *prim = p + 80, *end = prim + word(p + 76);
+        __builtin_prefetch(prim + 64);  /* this group's first records, and the next group's header */
+        __builtin_prefetch(end);
+        __builtin_prefetch(end + 64);
 #ifdef MVC2_PROF
         group_on = prof_groups > 0 && ++group_seq % prof_groups == 0;
         t0 = GROUP_NOW();
+#elif defined(__vita__)
+        group_on = vita_prof_on && ++group_seq % GROUP_N == 0;
+        t0 = GROUP_NOW();
+        GROUP_COUNT(VC_GROUPS, 1);
 #endif
         if (groups) {
             /* the group's bounding sphere's centre on the screen picks its side */
@@ -1200,9 +1258,20 @@ static void draw(const int* obj, const float* model, const float* toscreen, floa
             }
         }
         if (sphere(g.xf.m, p + 16, scale, &limit) == SPHERE_OUT) {
+#ifdef __vita__
+            GROUP_ADD(PZ_NLG_CULL, t0, GROUP_NOW());
+            GROUP_COUNT(VC_CULLED, 1);
+#endif
             p = end;
             continue;
         }
+#ifdef __vita__
+        {
+            uint32_t t = GROUP_NOW();
+            GROUP_ADD(PZ_NLG_CULL, t0, t);
+            t0 = t;
+        }
+#endif
         cache_start(prim);
         if (trnsl < 1.0f) {
             pcw = (pcw | 0x02000000) & ~0x04000000u;
@@ -1227,12 +1296,25 @@ static void draw(const int* obj, const float* model, const float* toscreen, floa
         g.xf.face[3] *= nl_fade_b;
         g.xf.face_one = g.xf.face[0] == 1.0f && g.xf.face[1] == 1.0f && g.xf.face[2] == 1.0f && g.xf.face[3] == 1.0f;
         g.xf.face_argb = nl_float_argb(g.xf.face[0], g.xf.face[1], g.xf.face[2], g.xf.face[3]);
+        g.xf.fbgr[0] = g.xf.face[3];
+        g.xf.fbgr[1] = g.xf.face[2];
+        g.xf.fbgr[2] = g.xf.face[1];
+        g.xf.fbgr[3] = 0.0f;
+#ifdef __vita__
+        GROUP_ADD(PZ_NLG_STATE, t0, GROUP_NOW());
+#else
         GROUP_ADD(PZ_NLG_PRE, t0, GROUP_NOW());
+#endif
         /* OBJ_WIDE_EDGE moves its vertices one by one, on the CPU's way only (a few small bars) */
         if (rd_gpu_tl && !wide_edge && gpu_group(p, &g)) {
+            GROUP_COUNT(VC_GPU, 1);
             p = end;
             continue;
         }
+        if (rd_gpu_tl && wide_edge) {
+            GROUP_COUNT(VC_REJ_EDGE, 1);
+        }
+        GROUP_COUNT(VC_CPU, 1);
         x = g.xf;
         t0 = GROUP_NOW();
         while (prim < end) {
