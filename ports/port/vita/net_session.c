@@ -28,6 +28,7 @@
 
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
+#include <pthread.h>
 
 #include "naomi_host.h"
 #include "net_proto.h"
@@ -37,6 +38,9 @@
 #define DELAY 2         /* frames between a control's reading and its frame */
 #define RING 256
 #define WAIT_US 5000000u
+#define RESEND_US 4000u     /* the last input packet sent again this often (the rooms' thread), RESENDS times */
+#define RESENDS 3
+#define REPORT_FRAMES 600   /* the link's report in the log, every 10 s */
 
 int game_restart(void);                 /* start.c: the program started again */
 extern uint32_t nl_random_next;         /* nlmath.c */
@@ -63,7 +67,20 @@ static uint32_t seq;
 /* the hashes: ours and the other's, by frame */
 static uint32_t my_hash[RING], my_hash_frame[RING];
 static volatile uint32_t their_hash[RING], their_hash_frame[RING];
-static uint32_t last_hash_frame = ~0u, desyncs, told_at;
+static uint32_t last_hash_frame = ~0u, desyncs, told_at, waits_told_at;
+
+/* the last input packet, for the rooms' thread to send again (AdHoc loses them in bursts: a copy 4 and 8 ms later
+   gets through where the next frame's would come 16.7 ms late, and the other console wait for it) */
+static pthread_mutex_t last_lock = PTHREAD_MUTEX_INITIALIZER;
+static NET_INPUT last_pkt;
+static int last_copies = RESENDS;
+static uint64_t last_pkt_us;
+
+/* the link, for the log: the other's packets (lost by their numbers), its latest frame, our waits */
+static volatile uint32_t their_seq, their_latest, got, lost;
+static volatile uint64_t their_at;
+static uint32_t waits, wait_worst_us;
+static uint64_t wait_total_us;
 
 int net_session_state(void) {
     return state;
@@ -152,7 +169,12 @@ void vita_net_before_frame(void) {
         my_hash_frame[i] = ~0u;
         their_hash_frame[i] = ~0u;
     }
-    last_hash_frame = ~0u, desyncs = 0, told_at = 0;
+    last_hash_frame = ~0u, desyncs = 0, told_at = 0, waits_told_at = 0;
+    pthread_mutex_lock(&last_lock);
+    last_copies = RESENDS;
+    pthread_mutex_unlock(&last_lock);
+    their_seq = their_latest = got = lost = 0, their_at = 0;
+    waits = wait_worst_us = 0, wait_total_us = 0;
     /* two empty frames first: the render thread done with the last ones' textures before they are freed */
     host_present();
     host_present();
@@ -173,13 +195,18 @@ static uint32_t span_bytes(void) {
     return (uint32_t)(s->data_end - s->data) + (uint32_t)(s->bss_end - s->bss);
 }
 
-/* a word as both consoles see it: the executable is loaded at a different address on each, and the heap differs,
-   so a pointer into the executable counts by its place in it and one into the heap not at all (the game's RAM is
-   at the same address on both) */
+/* a word as both consoles see it: the executable's two segments (code and read-only data; data and bss) are each
+   loaded at an address of their own, not the same on both consoles, and the heap differs: a pointer into a segment
+   counts by its place in it (code and data told apart) and one into the heap not at all (the game's RAM is at the
+   same address on both) */
+extern char _init[], __exidx_end[], __data_start[], _end[];
+
 static uint32_t same_word(uint32_t w) {
-    const uintptr_t base = (uintptr_t)dc_program.span.data;
-    if (w >= base - 0x600000u && w < base + 0x1800000u) {
-        return w - (uint32_t)base;
+    if (w >= (uint32_t)(uintptr_t)_init && w < (uint32_t)(uintptr_t)__exidx_end + 0x10000u) {
+        return (w - (uint32_t)(uintptr_t)_init) | 0x40000000u;
+    }
+    if (w >= (uint32_t)(uintptr_t)__data_start && w < (uint32_t)(uintptr_t)_end) {
+        return (w - (uint32_t)(uintptr_t)__data_start) | 0x50000000u;
     }
     return w >= 0x81000000u && w < 0x8C000000u ? 0 : w;
 }
@@ -224,7 +251,7 @@ static void send_inputs(uint32_t last) {
     NET_INPUT p;
     int i;
     memset(&p, 0, sizeof p);
-    p.h.magic = NET_MAGIC, p.h.version = NET_VERSION, p.h.type = P_INPUT, p.h.seq = ++seq;
+    p.h.magic = NET_MAGIC, p.h.version = NET_VERSION, p.h.type = P_INPUT, p.h.seq = __sync_add_and_fetch(&seq, 1);
     p.session = session;
     p.frame = last;
     for (i = 0; i < NET_INPUTS; i++) {
@@ -233,6 +260,31 @@ static void send_inputs(uint32_t last) {
     }
     p.hash_frame = last_hash_frame;
     p.hash = last_hash_frame != ~0u ? my_hash[last_hash_frame % RING] : 0;
+    net_room_send(&p, sizeof p);
+    pthread_mutex_lock(&last_lock);
+    last_pkt = p;
+    last_copies = 0;
+    last_pkt_us = sceKernelGetProcessTimeWide();
+    pthread_mutex_unlock(&last_lock);
+}
+
+/* the rooms' thread, about each millisecond in a session: the last packet sent again, RESEND_US apart (a new number
+   each time, so the other counts what was lost) */
+void net_session_tick(uint64_t now) {
+    NET_INPUT p;
+    if (state == NS_OFF) {
+        return;
+    }
+    pthread_mutex_lock(&last_lock);
+    if (last_copies >= RESENDS || now - last_pkt_us < RESEND_US) {
+        pthread_mutex_unlock(&last_lock);
+        return;
+    }
+    last_copies++;
+    last_pkt_us = now;
+    last_pkt.h.seq = __sync_add_and_fetch(&seq, 1);
+    p = last_pkt;
+    pthread_mutex_unlock(&last_lock);
     net_room_send(&p, sizeof p);
 }
 
@@ -243,6 +295,17 @@ void net_session_packet(const void* buf, int len) {
         p->session != session) {
         return;
     }
+    got++;
+    if (p->h.seq > their_seq) {
+        if (their_seq != 0) {
+            lost += p->h.seq - their_seq - 1;
+        }
+        their_seq = p->h.seq;
+    }
+    if (p->frame - DELAY > their_latest || their_latest == 0) {
+        their_latest = p->frame - DELAY;
+    }
+    their_at = sceKernelGetProcessTimeWide();
     for (i = 0; i < NET_INPUTS; i++) {
         uint32_t f = p->frame - (NET_INPUTS - 1) + (uint32_t)i;
         if ((int32_t)f < 0 || theirs_frame[f % RING] == f) {
@@ -287,7 +350,7 @@ void vita_net_input(HOST_INPUT* in) {
                 net_session_end("the other console stopped answering");
                 return;
             }
-            if (now - last_send > 16000) {
+            if (now - last_send > RESEND_US) {
                 send_inputs(f + DELAY);     /* ours again, in case they were lost */
                 last_send = now;
             }
@@ -296,9 +359,21 @@ void vita_net_input(HOST_INPUT* in) {
         __sync_synchronize();
         other = theirs[k];
         local = mine[k];
-        if (sceKernelGetProcessTimeWide() - t0 > 20000 && f - told_at > 60) {
-            host_log("net: frame %u waited %.1f ms for the other's controls", (unsigned)f,
-                     (sceKernelGetProcessTimeWide() - t0) / 1000.0);
+        {
+            uint64_t now = sceKernelGetProcessTimeWide();
+            uint32_t w = (uint32_t)(now - t0);
+            if (w > 1000) {
+                waits++;
+                wait_total_us += w;
+                wait_worst_us = w > wait_worst_us ? w : wait_worst_us;
+            }
+            if (w > 20000 && f - waits_told_at > 60) {
+                /* the other's latest frame then: behind ours, it was slow itself; level, its packets were lost */
+                host_log("net: frame %u waited %.1f ms for the other's controls (its frame %u before, a packet %.1f ms "
+                         "before the end of the wait)", (unsigned)f, w / 1000.0, (unsigned)their_latest,
+                         (now - their_at) / 1000.0);
+                waits_told_at = f;
+            }
         }
     } else {
         local = 0;
@@ -309,6 +384,14 @@ void vita_net_input(HOST_INPUT* in) {
     in->player[1] = p2;
     in->coin = 0;
     in->test = 0;
+    if (f != 0 && f % REPORT_FRAMES == 0) {
+        host_log("net: link at frame %u: %u packets had, %u lost (%.1f%%); %u waits over 1 ms, %.1f ms in all, the "
+                 "worst %.1f ms; %u desyncs", (unsigned)f, (unsigned)got, (unsigned)lost,
+                 got + lost ? lost * 100.0 / (got + lost) : 0.0, (unsigned)waits, wait_total_us / 1000.0,
+                 wait_worst_us / 1000.0, (unsigned)desyncs);
+        got = lost = 0;
+        waits = wait_worst_us = 0, wait_total_us = 0;
+    }
     frame++;
 }
 

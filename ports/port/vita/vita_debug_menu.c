@@ -75,9 +75,10 @@ static void where(char* buf, int n) {
     }
 }
 extern void rd_vgl_overlay_toggle(void);
+extern volatile int vita_prof_on;        /* vita_prof.c */
 extern int rd_vgl_overlay_shown(void);
 
-enum { IT_LIFE, IT_CPU1, IT_GAUGE, IT_STAGE, IT_BOSS, IT_STAFF, IT_LOGO, IT_ATTRACT, IT_OVERLAY, IT_RESTART, IT_CLOSE, ITEMS };
+enum { IT_LIFE, IT_CPU1, IT_GAUGE, IT_STAGE, IT_BOSS, IT_STAFF, IT_LOGO, IT_ATTRACT, IT_OVERLAY, IT_PROFILE, IT_RESTART, IT_CLOSE, ITEMS };
 
 static int open, sel;
 static unsigned prev;
@@ -122,6 +123,9 @@ static void line_of(int i, char* buf, int n) {
         break;
     case IT_OVERLAY:
         snprintf(buf, n, "PERFORMANCE OVERLAY     %s", on_off(rd_vgl_overlay_shown()));
+        break;
+    case IT_PROFILE:
+        snprintf(buf, n, "PROFILE THE GAME (LOG)  %s", on_off(vita_prof_on));
         break;
     case IT_RESTART:
         snprintf(buf, n, "RESTART THE GAME (TEST)");
@@ -212,6 +216,10 @@ static void act(int i, int dir) {
         break;
     case IT_OVERLAY:
         rd_vgl_overlay_toggle();
+        break;
+    case IT_PROFILE:
+        vita_prof_on = !vita_prof_on;   /* mvc2.log's "prof:" line every 2 s while on */
+        snprintf(note, sizeof note, vita_prof_on ? "PROFILE IN MVC2.LOG, EVERY 2 S" : "");
         break;
     case IT_RESTART:
         net_session_test_restart();     /* the AdHoc session's start of the program again, alone */

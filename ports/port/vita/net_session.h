@@ -17,6 +17,7 @@ enum { NS_OFF, NS_BOOT, NS_VERSUS };    /* none; the game starting, on its way t
    packets */
 void net_session_begin(int host, uint32_t session, uint32_t clock, int unlock, const char* card_path);
 void net_session_packet(const void* buf, int len);
+void net_session_tick(uint64_t now_us);    /* the rooms' thread, each pass: the last input packet sent again */
 /* the session over (the program started again on this console's own card and settings) */
 void net_session_end(const char* why);
 int net_session_state(void);

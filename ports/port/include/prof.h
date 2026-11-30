@@ -103,6 +103,19 @@ void prof_stop(void);
 #else
 #define PROF_PLACE(p) ((void)0)
 #endif
+#elif defined(__vita__)
+/* the Vita (vita/vita_prof.c): a few zones of the game's frame, timed in microseconds while the debug menu's
+   PROFILE THE GAME is on (a tick read is a system call: off, nothing but the flag's test) */
+extern volatile int vita_prof_on;
+uint32_t vita_prof_now(void);
+void vita_prof_add(int zone, uint32_t us);
+#define PROF_NOW() 0u
+#define PROF_START(v) uint32_t v = vita_prof_on ? (vita_prof_now() | 1u) : 0u
+#define PROF_STOP(zone, v) do { if (v) vita_prof_add((zone), vita_prof_now() - (v)); } while (0)
+#define PROF_ADD(zone, ticks) ((void)0)
+#define PROF_COUNT(zone, n) ((void)0)
+#define PROF_FRAME() ((void)0)
+#define PROF_PLACE(p) ((void)0)
 #else
 #define PROF_NOW() 0u
 #define PROF_START(v) ((void)0)

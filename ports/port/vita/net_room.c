@@ -405,6 +405,9 @@ static int net_main(SceSize args, void* argp) {
             rooms_update(t);
             last_rooms = t;
         }
+        if (state == NR_GO) {
+            net_session_tick(t);
+        }
         len = net_adhoc_recv(&from, buf, sizeof buf, 0);
         if (len <= 0) {
             sceKernelDelayThread(1000);

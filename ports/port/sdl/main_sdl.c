@@ -371,6 +371,10 @@ static void vita_perf_line(void) {
                  "(frame %u)", n * (double)freq / (now - since), (game_ticks - game_at) * 1000.0 / freq / n,
                  run_worst * 1000.0 / freq, audio_ticks * 1000.0 / freq / n, audio_worst * 1000.0 / freq,
                  (draw_ticks - draw_at) * 1000.0 / freq / n, presented);
+        {
+            extern void vita_prof_report(unsigned frames, double game_ms, double sound_ms);
+            vita_prof_report(n, (game_ticks - game_at) * 1000.0 / freq / n, audio_ticks * 1000.0 / freq / n);
+        }
 #ifdef MVC2_VITAGL
         rd_vgl_game_stats((float)((game_ticks - game_at) * 1000.0 / freq / n), (float)(audio_ticks * 1000.0 / freq / n),
                           (float)(run_worst * 1000.0 / freq));

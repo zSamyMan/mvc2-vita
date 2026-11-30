@@ -292,7 +292,11 @@ static void publish(void) {
 
 /* a row taken (X, or a tap on the chosen one): 1 when the menu is done */
 static int take(const ROW* r, int n) {
-    if (cur.row >= n || r[cur.row].off) {
+    if (cur.row >= n) {
+        return 0;
+    }
+    if (r[cur.row].off) {
+        sound(SE_CANCEL);   /* a room that can't be joined (its why on the help line): the game's cancel */
         return 0;
     }
     if (cur.view.state == NR_FAILED) {
