@@ -590,6 +590,42 @@ float host_wide_side_x(int side) {
     return side * host_wide_x;
 }
 
+/* ASPECT_RATIO=WIDE: Jin's entrance (s_pl37.c), Blodia's hand in his own drawing reaching the 4:3 screen's side and no
+   further: his side's player and effects drawn (disp.c) moved out by the wider screen's extra while he falls in and
+   waits on it (phase 0), the move shrinking evenly with the frames left of his leap off it (1: h his height over the
+   ground, v and a his vertical speed and acceleration, the frames left to the ground found from them), gone the frame
+   before he lands, none once he has (2). Drawn only: his place, the camera and the game as they were. By the way left
+   across (his leap moves him little across, and the game sets him on his place as he lands) the move had jumped */
+static float pl_wide_dx[2], pl_wide_ref[2];
+static uint32_t pl_wide_at[2];     /* the frame of the last call: the move holds only while the entrance runs */
+
+void host_wide_intro(int pl_no, int phase, float h, float v, float a, int side) {
+    float w = side * host_wide_x;
+    if (pl_no < 0 || pl_no > 1) {
+        return;
+    }
+    pl_wide_at[pl_no] = host_frame();
+    if (phase == 0) {
+        pl_wide_dx[pl_no] = w;
+        pl_wide_ref[pl_no] = 0.0f;
+    } else if (phase == 1) {
+        /* h + v t + a t^2 / 2 = 0, a < 0: the later root */
+        float d = v * v - 2.0f * a * h, left = a < 0.0f && d >= 0.0f ? (-v - sqrtf(d)) / a : 0.0f, f;
+        if (pl_wide_ref[pl_no] == 0.0f) {
+            pl_wide_ref[pl_no] = left > 1.0f ? left : 1.0f;    /* at the crouch before the leap: the whole of it */
+        }
+        f = pl_wide_ref[pl_no] > 1.0f ? (left - 1.0f) / (pl_wide_ref[pl_no] - 1.0f) : 0.0f;
+        pl_wide_dx[pl_no] = w * (f < 0.0f ? 0.0f : f > 1.0f ? 1.0f : f);
+    } else {
+        pl_wide_dx[pl_no] = 0.0f;
+    }
+}
+
+float host_wide_pl_dx(int pl_no) {
+    /* none once the entrance has not run for two frames (cut short: a skip, a reset) */
+    return pl_no >= 0 && pl_no <= 1 && host_frame() - pl_wide_at[pl_no] <= 2 ? pl_wide_dx[pl_no] : 0.0f;
+}
+
 /* a model the game marks (OBJ_WIDE_L, OBJ_WIDE_R: a screen's table or title) moved to one side of the wide screen */
 static float wide_dx;
 
@@ -1409,6 +1445,17 @@ static int gpu_group(const uint8_t* p, const GROUP* g) {
         r.whi += a < b ? b : a;
         r.key += m[4 * k] * (e->lo[k] + e->hi[k]) * 0.5f;
     }
+#ifdef __vita__
+    /* a group at (about) one w drawn here, as the frame's own triangles: rd_vgl.c draws those at one w as sprites
+       (corners on the game's pixels, each piece's texels read within its own bounds: MVC2_SEAMS; on the GPU stage 1's
+       mesas showed lines between their pieces), and stretches the far planes within 3% of one w that fall short of
+       the WIDE screen's sides (wide_backdrop: the airship's sky, on the GPU, had black edges again). 4% here, by its
+       bounds */
+    if (!(r.whi > r.wlo * 1.04f)) {
+        GROUP_COUNT(VC_REJ_LEVEL, 1);
+        return 0;
+    }
+#endif
     /* a deep one drawn in two passes only if it has faces facing each way: never a flat one */
     r.two_sided = e->planes != NULL && rd_gpu_tl_trans_deep > 0.0f &&
                   !(r.wlo > 0.0f && r.whi <= r.wlo * rd_gpu_tl_trans_deep) && mesh_both_ways(e->planes, m);

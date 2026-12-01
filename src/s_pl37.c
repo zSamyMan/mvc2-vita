@@ -1281,6 +1281,16 @@ static void noki_land( PLAYER_WORK *pl_w )
 	if( !( pl_w->spd.x * pl_w->acc.x < 0.0f ) ) pl_stand_ret( pl_w ) ;
 }
 
+#ifdef HOST_PORT
+/* ASPECT_RATIO=WIDE: Blodia's hand he rides in on ends at the 4:3 screen's side; drawn moved out to the wider screen's
+   while he falls and waits, the move shrinking as he jumps off to where he lands (nl_obj.c's host_wide_intro) */
+extern void host_wide_intro( int pl_no, int phase, Float h, Float v, Float a, int side ) ;
+#define APPEAR_WIDE( pl_w, lw, phase )	host_wide_intro( ( pl_w )->pl_no, ( phase ), ( pl_w )->pos.y - ( pl_w )->ground_y, \
+														 ( pl_w )->spd.y, ( pl_w )->acc.y, !( pl_w )->disp_dir ? 1 : -1 )
+#else
+#define APPEAR_WIDE( pl_w, lw, phase )
+#endif
+
 /*==============================================================*/
 /*			The appearance: he drops in from above the			*/
 /*			screen and lands where he stood						*/
@@ -1303,6 +1313,7 @@ static void appear_init( PLAYER_WORK *pl_w, PL37_LOCAL_W *lw )
 	if( pl_w->disp_dir ) pl_w->spd.x = -pl_w->spd.x ;
 	pl_char_set( pl_w, Char_Appear, 0 ) ;
 	pls37_00_set( pl_w, 0, 0 ) ;
+	APPEAR_WIDE( pl_w, lw, 0 ) ;
 }
 
 /*--------------------------------------------------------------*/
@@ -1318,12 +1329,14 @@ static void appear_fall( PLAYER_WORK *pl_w, PL37_LOCAL_W *lw )
 		pl_w->routine_2 ++ ;
 		pl_w->timer0 = 64 ;
 	}
+	APPEAR_WIDE( pl_w, lw, 0 ) ;
 }
 
 /*--------------------------------------------------------------*/
 static void appear_wait( PLAYER_WORK *pl_w, PL37_LOCAL_W *lw )
 {
 	pl_char_move( pl_w ) ;
+	APPEAR_WIDE( pl_w, lw, 0 ) ;
 	if( !-- pl_w->timer0 ){
 		pl_w->routine_2 ++ ;
 		pl_w->spd.x = 0.5739339f ;
@@ -1342,6 +1355,7 @@ static void appear_wait( PLAYER_WORK *pl_w, PL37_LOCAL_W *lw )
 static void appear_jump( PLAYER_WORK *pl_w, PL37_LOCAL_W *lw )
 {
 	pl_char_move( pl_w ) ;
+	APPEAR_WIDE( pl_w, lw, 1 ) ;	/* each frame, the crouch before the leap too: a frame without it ends the move */
 	if( pl_w->cg_type & 1 ) return ;
 	if( pl_w->cg_type & 2 ){
 		pl_w->cg_type &= 0xfd ;
@@ -1351,10 +1365,12 @@ static void appear_jump( PLAYER_WORK *pl_w, PL37_LOCAL_W *lw )
 	pl_w->spd.x += pl_w->acc.x ;
 	pl_w->pos.y += pl_w->spd.y ;
 	pl_w->spd.y += pl_w->acc.y ;
+	APPEAR_WIDE( pl_w, lw, 1 ) ;
 	if( pl_w->ground_y >= pl_w->pos.y ){
 		pl_w->routine_2 ++ ;
 		pl_w->pos.y = pl_w->ground_y ;
 		pl_w->pos.x = lw->land_x ;
+		APPEAR_WIDE( pl_w, lw, 2 ) ;
 		pl_w->spd.x = 0.0f ;
 		pl_w->spd.y = 0.0f ;
 		pl_w->acc.x = 0.0f ;
@@ -1370,6 +1386,7 @@ static void appear_end( PLAYER_WORK *pl_w, PL37_LOCAL_W *lw )
 	if( pl_char_move( pl_w ) < 0 ){
 		lw->appear_flag = 0 ;
 		pl_w->routine_1 ++ ;
+		APPEAR_WIDE( pl_w, lw, 2 ) ;
 	}
 }
 

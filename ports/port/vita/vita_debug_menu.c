@@ -17,6 +17,18 @@ extern void host_test_flags_set(int f);
 
 /* the game's side asks for these each frame (the program keeps its own names: it calls out, nothing calls in) */
 static volatile int pending, game_state[4];
+/* the STAGE line's numbers (stage_no; -1 the game's own choice). 9 to 16 are the Dreamcast's second looks of 0 to 7
+   (9 + n is stage n's other look; src/stage.c: "the first eight have another look each, from 9 on"). Named from the
+   code where it says so (src/scr.c, disp.c, sel_decide.c) and otherwise from each stage's objects (src/setXX_*.c):
+     0 Airship (propellers turning, a flag's wave, things crossing the sky)     9 Airship, other look
+     1 Desert (WIDE-widened)                                                     10 Desert, other look (widened)
+     2 Factory (a machine of nested parts)                                       11 Factory, other look
+     3 Carnival (a lit ring of twelve that turns)                                12 Carnival, other look
+     4 Swamp (WIDE-widened)                                                      13 Swamp, other look (not widened)
+     5 Cave (water in waves, falling drops; widened)                             14 Cave, other look (widened)
+     6 Clock Tower (clock hands at the console's time; widened)                  15 Clock Tower, other look (widened)
+     7 not named yet (a path of 89 keys, shimmering swingers)                    16 stage 7's other look
+     8 Abyss's stage (the last boss; its core is a stage object, never widened) */
 static int port_dbg_stage = -1;
 
 int vita_net_active(void);

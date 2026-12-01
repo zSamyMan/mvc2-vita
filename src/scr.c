@@ -390,6 +390,17 @@ Float scr_wide_dx( void )
 	return dx ;
 }
 
+/* the same on the screen, in the game's pixels at the players' plane: what an effect placed at the game's screen
+   edge (scr_left, scr_right) is drawn short of the drawn screen's edge, as the camera drawn with is moved by
+   scr_wide_dx (a wide_side effect at a wall: Ruby Heart's Hyper Ship, Jin's Blodia, a gap between it and the
+   screen's side) */
+Float scr_wide_screen_dx( void )
+{
+	Float ez = scr_work.eye[0].z ;
+
+	return ez > 1.0f ? scr_wide_dx() * 812.3573f / ez : 0.0f ;
+}
+
 /* ASPECT_RATIO=WIDE: the stage's models drawn between scr_wide_stage( 1 ) and ( 0 ) made wider in the world, the more
    the farther behind the players' plane (rd.c's host_wide_stage), where a far band or a wall's end stopped short of
    the wider screen's side: with the camera drawn with (the eye as scr_matrix_set has it) */

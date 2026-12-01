@@ -448,6 +448,7 @@ int vita_map_ram(void) {
  * tools DEBUG_OPTIONS turns on are on with it (the software renderer's picture beside each capture)
  */
 int vita_debug = 0;     /* the release's: off unless env.txt (or the settings menu) turns it on */
+extern volatile int vita_prof_on;   /* vita_prof.c: on with DEBUG_OPTIONS (the debug menu's PROFILE THE GAME turns it off) */
 static const char* const player_vars[] = { "ASPECT_RATIO", "BORDERS", "PRESET", "DEBUG_OPTIONS", "CONTROL_SCHEME",
                                             "RIGHT_STICK", "SECRET_FACTOR", "CONFIG_MENU" };
 static const char* const debug_vars[] = { "MVC2_STAGE", "MVC2_BOSS", "MVC2_TEST", "MVC2_PSTV" };
@@ -560,6 +561,7 @@ void vita_debug_set(int on) {
     }
     if (on) {
         vita_debug = 1;
+        vita_prof_on = 1;
         debug_tools_on();
         for (i = 0; i < env_n; i++) {
             if (listed_in(names[i], debug_vars, (int)(sizeof debug_vars / sizeof debug_vars[0]))) {
@@ -574,6 +576,7 @@ void vita_debug_set(int on) {
     } else {
         say("vita: DEBUG_OPTIONS turned off by the settings menu: no more log");
         vita_debug = 0;
+        vita_prof_on = 0;
         log_off = 1;
         unsetenv("MVC2_SHOT_SOFT");
     }
@@ -612,6 +615,7 @@ void vita_early_init(void) {
                 vita_debug = atoi(values[i]) != 0;
             }
         }
+        vita_prof_on = vita_debug;  /* the "prof:" lines in every debug log, not only when the menu turned them on */
         for (i = 0; i < n; i++) {
             int take = listed_in(names[i], player_vars, (int)(sizeof player_vars / sizeof player_vars[0])) ||
                        (vita_debug && listed_in(names[i], debug_vars, (int)(sizeof debug_vars / sizeof debug_vars[0])));

@@ -169,6 +169,8 @@ static void obj_disp_list( Uint8 list )
 extern void host_wide_shift( int side ) ;
 extern Float host_wide_side_x( int side ) ;	/* how far a wide_side effect is drawn from its place */
 extern void host_wide_edge( int on ) ;	/* the vertices past the 4:3's sides pushed out to the wide screen's */
+extern Float scr_wide_screen_dx( void ) ;	/* scr.c: the camera drawn with moved at a wall, on the screen */
+extern Float host_wide_pl_dx( int pl_no ) ;	/* a side's player and effects drawn moved (Jin's entrance) */
 
 static void obj_disp( PLAYER_WORK *w, Uint8 list )
 {
@@ -511,7 +513,7 @@ static void pl_disp( PLAYER_WORK *w )
 	scr_matrix_set() ;
 	nlMakeModelViewProjectMatrix( 640.0f, 480.0f ) ;
 	nlScreenPoint( w->pos.x, w->pos.y, w->pos.z, &sx, &sy, &sz ) ;
-	w->disp_x = sx ;
+	w->disp_x = sx + host_wide_pl_dx( w->pl_no ) ;
 	w->disp_y = sy ;
 	w->disp_z = prio_z[w->prio] + scr_work.eye[1].z * 0.1f ;
 	w->disp_zm_x = DOT_X( w->scale.x ) ;
@@ -554,8 +556,9 @@ static void ef_disp( PLAYER_WORK *w )
 	if( w->work_kind >= 5 ) return ;
 	prio = w->prio ;
 	nlScreenPoint( w->pos.x, w->pos.y, w->pos.z, &sx, &sy, &sz ) ;
-	w->disp_x = sx ;
-	if( w->wide_side ) w->disp_x += host_wide_side_x( w->wide_side ) ;
+	w->disp_x = sx + host_wide_pl_dx( w->pl_no ) ;
+	/* from the drawn screen's edge: the game's edge is where it placed it, the camera drawn with moved at a wall */
+	if( w->wide_side ) w->disp_x += host_wide_side_x( w->wide_side ) + scr_wide_screen_dx() ;
 	w->disp_y = sy ;
 	w->disp_z = prio_z[prio] + scr_work.eye[1].z * 0.1f ;
 	w->disp_zm_x = DOT_X( w->scale.x ) ;

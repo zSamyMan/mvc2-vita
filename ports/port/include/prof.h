@@ -113,7 +113,7 @@ extern volatile int vita_prof_on;
 uint32_t vita_prof_now(void);
 void vita_prof_add(int zone, uint32_t us);
 /* the models' groups counted (nl_obj.c), in the sampled ones */
-enum { VC_GROUPS, VC_CULLED, VC_GPU, VC_CPU, VC_REJ_TRANS, VC_REJ_LIGHT, VC_REJ_MESH, VC_REJ_EDGE, VC_REJ_NEAR, VC_CPU_TRIS,
+enum { VC_GROUPS, VC_CULLED, VC_GPU, VC_CPU, VC_REJ_TRANS, VC_REJ_LIGHT, VC_REJ_MESH, VC_REJ_EDGE, VC_REJ_NEAR, VC_REJ_LEVEL, VC_CPU_TRIS,
        VC_CPU_VERTS, VC_CPU_CACHED, VC_OBJS, VC_COUNT };
 void vita_prof_count(int what, uint32_t n);
 extern uint32_t vita_prof_read_x100;       /* a tick read's cost, in hundredths of a microsecond */
