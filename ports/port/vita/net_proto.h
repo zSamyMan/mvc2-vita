@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define NET_MAGIC 0x4e32564du      /* "MV2N" */
-#define NET_VERSION 7
+#define NET_VERSION 8
 
 enum {
     P_BEACON = 1, P_JOIN, P_ACCEPT, P_REFUSE, P_PING, P_PONG, P_LEAVE,
@@ -40,7 +40,7 @@ typedef struct {
     uint8_t unlock;     /* the host's SECRET_FACTOR=UNLOCKED */
     uint8_t card;       /* a memory card follows (0: the host has none, a blank one) */
     uint8_t delay;      /* the frames between a control's reading and its frame (from the round trip) */
-    uint8_t netcode;    /* the host's ONLINE box: 1 rollback, 0 delay */
+    uint8_t netcode;    /* the host's ONLINE boxes: bit 0 rollback; bits 4-6 its DELAY box + 1 (0: AUTO, the round trip's) */
 } NET_SESSION;
 
 #define NET_DELAY_MIN 2
@@ -78,6 +78,8 @@ typedef struct {
     uint32_t t_send;                /* the sender's clock as it sent this (microseconds, wrapping) */
     uint32_t t_echo, t_hold;        /* the other's last t_send had, and how long ago (the round trip: now - t_echo -
                                        t_hold; 0, 0 before one) */
+    int16_t ahead_q8;               /* how far ahead of the other the sender sees itself, in 256ths of a frame */
+    uint16_t pad;
 } NET_INPUT;
 
 #endif

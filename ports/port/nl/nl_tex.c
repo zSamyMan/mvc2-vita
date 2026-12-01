@@ -899,11 +899,18 @@ void nlFreeCommonTextureAll(void) {
     }
 }
 
+void vita_state_tex_reload(int index, const void* texels) __attribute__((weak));  /* vita/net_state.c: rollback */
+
 int nlCommonTextureReloadA(int index, const void* texels) {
+    int ok;
     if (index < 0 || index >= NL_MAX_TEX) {
         return 0;
     }
-    return nl_tex_reload(&nl_tex[index], texels);
+    ok = nl_tex_reload(&nl_tex[index], texels);
+    if (ok && vita_state_tex_reload != NULL) {
+        vita_state_tex_reload(index, texels);
+    }
+    return ok;
 }
 
 /* palettes */

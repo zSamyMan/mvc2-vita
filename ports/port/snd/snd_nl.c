@@ -170,6 +170,8 @@ static void seq_work(int request, int unused) {
     seq_game((uint32_t)request);
 }
 
+int vita_state_sound(uint32_t request) __attribute__((weak));   /* vita/net_state.c: a rollback's frames run again */
+
 /* the game never looks at the result, so it can be put in after the frame being made */
 int32_t nlsndSeqRequest(uint32_t request) {
     if (!(request & SND_REQ_VALID)) {
@@ -177,6 +179,9 @@ int32_t nlsndSeqRequest(uint32_t request) {
     }
     if (!snd_enabled() || !inited) {
         return 0;
+    }
+    if (vita_state_sound != NULL && !vita_state_sound(request)) {
+        return 0;   /* heard already in this frame, before a rollback took it back */
     }
     if (!snd_defer(seq_work, (int)request, 0)) {
         SND_CALL();

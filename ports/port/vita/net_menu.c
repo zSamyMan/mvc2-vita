@@ -29,7 +29,7 @@
 #include "vita_sys.h"
 
 void sdl_audio_frame(void);     /* sdl_audio.c: the sound's frame, the game's loop's own being held */
-void vita_net_set_netcode(int rollback, int frames_shown);     /* net_session.c: the ONLINE boxes for a session */
+void vita_net_set_netcode(int rollback, int frames_shown, int delay_box);    /* net_session.c: the ONLINE boxes */
 
 /* the game's system sounds (its na_req, handed in by the hook): 1 the cursor, 2 a choice, 3 back */
 static void (*se)(unsigned char);
@@ -43,7 +43,7 @@ static void sound(int no) {
 
 enum { PG_LINK, PG_MAIN, PG_LIST, PG_ROOM };
 enum { L_ADHOC, L_ONLINE, L_LOCAL, L_BACK };
-enum { M_CREATE, M_JOIN, M_NETCODE, M_FRAMES, M_BACK };
+enum { M_CREATE, M_JOIN, M_NETCODE, M_DELAY, M_FRAMES, M_BACK };
 enum { R_START, R_LEAVE };
 enum { ROWS_MAX = NR_ROOMS + 1 };
 
@@ -52,6 +52,7 @@ typedef struct {
     int wifi;           /* the link chosen: 0 AdHoc, 2 the internet */
     int rollback;       /* the ONLINE boxes: the netcode wanted (ROLLBACK, else DELAY), the frames shown in the fight */
     int frames_shown;
+    int delay_box;      /* with ROLLBACK: the delay, -1 AUTO (the round trip's) or 0 to 3 */
     int fade;           /* black over the menu: 255 to 0 as it opens, back as it closes */
     NR_VIEW view;
 } SHOWN;
@@ -79,7 +80,7 @@ typedef struct {
 } ROW;
 
 /* the ONLINE boxes, kept while the game runs */
-static int want_rollback, want_frames = 1;
+static int want_rollback, want_frames = 1, want_delay = -1;
 
 static int rows_of(const SHOWN* s, ROW* r) {
     static const ROW create = { "CREATE A ROOM", 0, MG_RGBA(170, 255, 205, 255), MG_RGBA(40, 200, 120, 255), M_CREATE };
@@ -119,6 +120,12 @@ static int rows_of(const SHOWN* s, ROW* r) {
             ROW fr = { "SHOW FRAMES", 0, MG_RGBA(235, 190, 255, 255), MG_RGBA(160, 70, 255, 255), M_FRAMES,
                        s->frames_shown ? "ON" : "OFF" };
             r[n++] = net;
+            if (s->rollback) {
+                static const char* const delays[] = { "AUTO", "0", "1", "2", "3" };
+                ROW dl = { "DELAY", 0, MG_RGBA(170, 255, 205, 255), MG_RGBA(40, 200, 120, 255), M_DELAY,
+                           delays[s->delay_box + 1] };
+                r[n++] = dl;
+            }
             r[n++] = fr;
         }
         r[n++] = back;
@@ -184,8 +191,14 @@ static const char* help_of(const SHOWN* s, const ROW* r, int n) {
                                                   "they come, instead of the game waiting. The host's choice is used."
                                                 : "Delay-based netcode: the controls wait a few frames for the other "
                                                   "console's. The host's choice is used.")
-               : id == M_FRAMES ? "Show the netcode's frames (delay, rollback) between the two hyper gauges in the "
-                                  "fight."
+               : id == M_DELAY ? (s->delay_box < 0 ? "AUTO: the delay from the ping, rollback covering what's late. "
+                                                     "Lower is more responsive and rolls back more. The host's is used."
+                                  : s->delay_box == 0 ? "0: pure rollback, no delay: every late control is guessed and put "
+                                                        "right. Most responsive. The host's is used."
+                                                      : "The frames of delay, rollback covering the rest. Lower is more "
+                                                        "responsive and rolls back more. The host's is used.")
+               : id == M_FRAMES ? "Show the ping and the netcode's frames (delay, rollback) between the two hyper gauges "
+                                  "in the fight."
                                 : "Return to the main menu.";
     }
     if (s->page == PG_LIST) {
@@ -371,11 +384,13 @@ static void to_links(void) {
     cur.page = PG_LINK, cur.row = cur.wifi == 2 ? 1 : 0;   /* ONLINE's row, or ADHOC's */
 }
 
-/* an ONLINE box changed (X, LEFT or RIGHT on it) */
-static void toggle(int id) {
+/* an ONLINE box changed (X or RIGHT: the next value, LEFT: the one before) */
+static void toggle(int id, int step) {
     sound(SE_CURSOR);
     if (id == M_NETCODE) {
         cur.rollback = want_rollback = !cur.rollback;
+    } else if (id == M_DELAY) {
+        cur.delay_box = want_delay = (cur.delay_box + 1 + step + 5) % 5 - 1;     /* AUTO, 0, 1, 2, 3 */
     } else {
         cur.frames_shown = want_frames = !cur.frames_shown;
     }
@@ -406,8 +421,8 @@ static int take(const ROW* r, int n) {
         net_room_open(cur.wifi == 2 ? &net_link_online : &net_link_adhoc);
         return 0;
     }
-    if (cur.page == PG_MAIN && (r[cur.row].id == M_NETCODE || r[cur.row].id == M_FRAMES)) {
-        toggle(r[cur.row].id);
+    if (cur.page == PG_MAIN && (r[cur.row].id == M_NETCODE || r[cur.row].id == M_DELAY || r[cur.row].id == M_FRAMES)) {
+        toggle(r[cur.row].id, 1);
         return 0;
     }
     if (cur.view.state == NR_FAILED) {
@@ -422,10 +437,10 @@ static int take(const ROW* r, int n) {
     switch (cur.page) {
     case PG_MAIN:
         if (r[cur.row].id == M_CREATE) {
-            vita_net_set_netcode(cur.wifi == 2 && cur.rollback, cur.wifi == 2 && cur.frames_shown);
+            vita_net_set_netcode(cur.wifi == 2 && cur.rollback, cur.wifi == 2 && cur.frames_shown, cur.delay_box);
             net_room_host();
         } else if (r[cur.row].id == M_JOIN) {
-            vita_net_set_netcode(cur.wifi == 2 && cur.rollback, cur.wifi == 2 && cur.frames_shown);
+            vita_net_set_netcode(cur.wifi == 2 && cur.rollback, cur.wifi == 2 && cur.frames_shown, cur.delay_box);
             cur.page = PG_LIST, cur.row = 0;
         } else {
             to_links();
@@ -500,7 +515,7 @@ int vita_net_rooms(void (*sound_fn)(unsigned char)) {
     cur.view.state = NR_OFF;
     cur.page = PG_LINK;
     cur.fade = 255;
-    cur.rollback = want_rollback, cur.frames_shown = want_frames;
+    cur.rollback = want_rollback, cur.frames_shown = want_frames, cur.delay_box = want_delay;
     publish();
     publish();
     mg_load();
@@ -571,8 +586,9 @@ int vita_net_rooms(void (*sound_fn)(unsigned char)) {
                 cur.row = (cur.row + 1) % n;
                 sound(SE_CURSOR);
             } else if ((press & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) && cur.page == PG_MAIN && cur.row < n &&
-                       (r[cur.row].id == M_NETCODE || r[cur.row].id == M_FRAMES) && cur.view.state != NR_FAILED) {
-                toggle(r[cur.row].id);
+                       (r[cur.row].id == M_NETCODE || r[cur.row].id == M_DELAY || r[cur.row].id == M_FRAMES) &&
+                       cur.view.state != NR_FAILED) {
+                toggle(r[cur.row].id, (press & SCE_CTRL_LEFT) ? -1 : 1);
             } else if (press & SCE_CTRL_CROSS) {
                 finished = take(r, n);
             } else if (press & SCE_CTRL_CIRCLE) {

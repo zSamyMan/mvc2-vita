@@ -19,6 +19,7 @@
 
 #include <pthread.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,7 +38,8 @@
 
 #define MAGIC NET_MAGIC
 #define VERSION NET_VERSION
-#define BUILD __DATE__ " " __TIME__
+extern const char net_build_stamp[];    /* net_build.c: compiled again at every build */
+#define BUILD net_build_stamp
 
 enum { C_NONE, C_HOST, C_JOIN, C_LEAVE, C_START };
 
@@ -206,6 +208,8 @@ static struct {
     int ready, begun;                   /* host: the guest's READY had; either: the session started */
     uint64_t since, last_send, last_session;
     unsigned next;                      /* host: the next piece looked at */
+    uint64_t sent_at[NET_CARD_PIECES];  /* host: when each was last sent (not again before its ack could come) */
+    uint64_t progress_at;               /* either: the last piece had (the session given up after 15 s without one) */
 } sync;
 
 static const char* card_path(int own) {
@@ -242,16 +246,32 @@ static int sync_start_host(uint64_t t) {
         int rtt = view.ping_ms >= 0 ? view.ping_ms : 20;
         sync.delay = (rtt / 2 + 16) / 17 + 1;
         sync.delay = sync.delay < NET_DELAY_MIN ? NET_DELAY_MIN : sync.delay > NET_DELAY_MAX ? NET_DELAY_MAX : sync.delay;
+        if ((sync.rollback & 1) && (sync.rollback >> 4) != 0) {
+            sync.delay = (sync.rollback >> 4) - 1;      /* the DELAY box's (0 to 3), rollback covering the rest */
+        }
     }
     f = fopen(card_path(1), "rb");
     sync.card = f != NULL && fread(sync.bytes, NET_CARD_BYTES, 1, f) == 1;
     if (f != NULL) {
         fclose(f);
     }
-    sync.since = t;
+    sync.since = sync.progress_at = t;
+    memset(sync.sent_at, 0, sizeof sync.sent_at);
+    if (sync.card) {
+        /* the card's empty pieces (most of it) go as their header alone: a fraction of the bytes over the relay */
+        unsigned k, zero = 0;
+        for (k = 0; k < NET_CARD_PIECES; k++) {
+            const uint8_t* q = sync.bytes + k * NET_CARD_PIECE;
+            unsigned b;
+            for (b = 0; b < NET_CARD_PIECE && q[b] == 0; b++) {
+            }
+            zero += b == NET_CARD_PIECE;
+        }
+        host_log("net: the card: %u of its %u pieces empty", zero, NET_CARD_PIECES);
+    }
     host_log("net: the session %08X: the host's card %s, unlock %d, controls %d frames ahead (round trip %d ms), %s",
              (unsigned)sync.id, sync.card ? "sent" : "none", sync.unlock, sync.delay, view.ping_ms,
-             sync.rollback ? "rollback" : "delay");
+             (sync.rollback & 1) ? "rollback" : "delay");
     return 1;
 }
 
@@ -347,8 +367,10 @@ static int net_main(SceSize args, void* argp) {
             state = NR_IDLE;
             set_state(NR_IDLE, "The room did not answer.");
         }
-        /* the session's start: the host's settings and the pieces not yet acked, 8 at a time every 20 ms; its GO
-           once the guest has them; the guest's READY until GO. 10 s without the end, given up */
+        /* the session's start: the host's settings and the pieces not yet acked, 8 at a time every 20 ms (a piece not
+           again before its ack could have come: twice the round trip, a quarter of a second at least; the relay's
+           round trip is long); its GO once the guest has them; the guest's READY until GO. Given up after 15 s
+           without a piece had (or 60 s in all) */
         if (state == NR_SYNC && view.host) {
             if (!sync.ready && t - sync.last_session > 100000) {
                 NET_SESSION p;
@@ -363,16 +385,25 @@ static int net_main(SceSize args, void* argp) {
             if (!sync.ready && sync.card && t - sync.last_send > 20000) {
                 static NET_CARD pc;
                 int sent = 0, looked = 0;
+                uint64_t again = view.ping_ms > 0 ? (uint64_t)view.ping_ms * 2000u : 250000u;
+                again = again < 250000u ? 250000u : again;
                 while (sent < 8 && looked < NET_CARD_PIECES) {
-                    unsigned k = sync.next++ % NET_CARD_PIECES;
+                    unsigned k = sync.next++ % NET_CARD_PIECES, b;
+                    const uint8_t* q = sync.bytes + k * NET_CARD_PIECE;
                     looked++;
-                    if (sync.have[k]) {
+                    if (sync.have[k] || (sync.sent_at[k] != 0 && t - sync.sent_at[k] < again)) {
                         continue;
                     }
                     head(&pc.h, P_CARD);
-                    pc.session = sync.id, pc.piece = (uint16_t)k, pc.pad = 0;
-                    memcpy(pc.data, sync.bytes + k * NET_CARD_PIECE, NET_CARD_PIECE);
-                    link->send(&peer, &pc, sizeof pc);
+                    pc.session = sync.id, pc.piece = (uint16_t)k;
+                    for (b = 0; b < NET_CARD_PIECE && q[b] == 0; b++) {
+                    }
+                    pc.pad = b == NET_CARD_PIECE;   /* 1: an empty piece, its data not sent */
+                    if (!pc.pad) {
+                        memcpy(pc.data, q, NET_CARD_PIECE);
+                    }
+                    link->send(&peer, &pc, pc.pad ? (int)offsetof(NET_CARD, data) : (int)sizeof pc);
+                    sync.sent_at[k] = t;
                     sent++;
                 }
                 sync.last_send = t;
@@ -386,7 +417,7 @@ static int net_main(SceSize args, void* argp) {
             step_send(&peer, P_READY);
             sync.last_send = t;
         }
-        if (state == NR_SYNC && t - sync.since > 10000000) {
+        if (state == NR_SYNC && (t - sync.progress_at > 15000000 || t - sync.since > 60000000)) {
             HEAD h;
             head(&h, P_LEAVE);
             link->send(&peer, &h, sizeof h);
@@ -521,9 +552,11 @@ static int net_main(SceSize args, void* argp) {
                     break;
                 }
                 sync.id = p->session, sync.clock = p->clock, sync.unlock = p->unlock, sync.card = p->card;
-                sync.delay = p->delay >= NET_DELAY_MIN && p->delay <= NET_DELAY_MAX ? p->delay : NET_DELAY_MIN;
-                sync.rollback = p->netcode == 1;
-                sync.since = t;
+                sync.rollback = p->netcode;
+                sync.delay = p->delay >= ((sync.rollback & 1) ? 0 : NET_DELAY_MIN) && p->delay <= NET_DELAY_MAX
+                                 ? p->delay
+                                 : NET_DELAY_MIN;
+                sync.since = sync.progress_at = t;
                 if (!sync.card) {
                     sync.ready = sync_card_write();
                 }
@@ -531,18 +564,24 @@ static int net_main(SceSize args, void* argp) {
                 set_state(NR_SYNC, "");
                 sync_progress();
                 host_log("net: the session %08X from the host: card %d, unlock %d, controls %d frames ahead, %s",
-                         (unsigned)sync.id, sync.card, sync.unlock, sync.delay, sync.rollback ? "rollback" : "delay");
+                         (unsigned)sync.id, sync.card, sync.unlock, sync.delay, (sync.rollback & 1) ? "rollback" : "delay");
             }
             break;
         case P_CARD:
-            if (state == NR_SYNC && !view.host && same(&from, &peer) && valid(buf, len, sizeof(NET_CARD))) {
+            if (state == NR_SYNC && !view.host && same(&from, &peer) && valid(buf, len, (int)offsetof(NET_CARD, data))) {
                 const NET_CARD* p = (const NET_CARD*)buf;
                 NET_CARD_ACK a;
-                if (p->session != sync.id || p->piece >= NET_CARD_PIECES || sync.bytes == NULL) {
+                if (p->session != sync.id || p->piece >= NET_CARD_PIECES || sync.bytes == NULL ||
+                    (p->pad != 1 && len < (int)sizeof(NET_CARD))) {
                     break;
                 }
                 if (!sync.have[p->piece]) {
-                    memcpy(sync.bytes + p->piece * NET_CARD_PIECE, p->data, NET_CARD_PIECE);
+                    if (p->pad == 1) {
+                        memset(sync.bytes + p->piece * NET_CARD_PIECE, 0, NET_CARD_PIECE);     /* an empty piece */
+                    } else {
+                        memcpy(sync.bytes + p->piece * NET_CARD_PIECE, p->data, NET_CARD_PIECE);
+                    }
+                    sync.progress_at = t;
                     sync.have[p->piece] = 1;
                     sync.count++;
                     sync_progress();
@@ -560,6 +599,7 @@ static int net_main(SceSize args, void* argp) {
                 const NET_CARD_ACK* p = (const NET_CARD_ACK*)buf;
                 if (p->session == sync.id && p->piece < NET_CARD_PIECES && !sync.have[p->piece]) {
                     sync.have[p->piece] = 1;
+                    sync.progress_at = t;
                     sync.count++;
                     sync_progress();
                 }
@@ -584,7 +624,7 @@ static int net_main(SceSize args, void* argp) {
                     set_state(NR_GO, "");
                     session_peer = from;
                     session_peer_set = 1;
-                    net_session_netcode(sync.rollback, link == &net_link_online);
+                    net_session_netcode(sync.rollback & 1, link == &net_link_online);
                     net_session_begin(0, sync.id, sync.clock, sync.unlock, sync.delay, card_path(0));
                 }
             }
@@ -597,7 +637,7 @@ static int net_main(SceSize args, void* argp) {
                 set_state(NR_GO, "");
                 session_peer = from;
                 session_peer_set = 1;
-                net_session_netcode(sync.rollback, link == &net_link_online);
+                net_session_netcode(sync.rollback & 1, link == &net_link_online);
                 net_session_begin(1, sync.id, sync.clock, sync.unlock, sync.delay, NULL);
             }
             break;

@@ -60,7 +60,7 @@
 #define KNOCK_EVERY_US 1000000ull
 #define KNOCK_MOST_US 10000000ull
 #define PUNCH_EVERY_US 100000ull
-#define PUNCH_US 4000000ull
+#define PUNCH_US 6000000ull
 #define RELAY_INPUT_US 16000ull     /* the session's controls through the broker: one a frame at most */
 #define BEACON_EVERY_US 250000ull
 #define PEER_IDLE_US 30000000ull

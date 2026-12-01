@@ -65,21 +65,23 @@ static int fast;                        /* the program started again: straight t
 static int conn_lost;                   /* the session ended by the other console gone: the CONNECTION LOST screen */
 
 /* the netcode: the ONLINE boxes (net_menu.c) and the session's (the host's choice) */
-static int want_rollback, want_frames;
+static int want_rollback, want_frames, want_delay = -1;     /* want_delay: the DELAY box, -1 AUTO */
 static int rollback, frames_shown;
 static uint32_t rb_recent, rb_recent_at;        /* the most frames run on guesses lately, for the screen */
 static int rb_pending;                  /* rollback (below): a frame saved, its guesses not all confirmed */
-static float ahead_avg;                 /* the time sync's (below) */
+static float ahead_avg, their_ahead;    /* the time sync's (below) */
 static uint32_t sync_at, sync_stalls;
+static volatile uint64_t latest_at;     /* when the other's latest frame came (copies sent again don't count) */
 static uint32_t frame;                  /* the next frame's number (below) */
 int vita_state_live(int on);            /* net_state.c: the rollback's save made, or let go */
 
-void vita_net_set_netcode(int rb, int shown) {
-    want_rollback = rb, want_frames = shown;
+void vita_net_set_netcode(int rb, int shown, int delay_box) {
+    want_rollback = rb, want_frames = shown, want_delay = delay_box;
 }
 
+/* the host's NET_SESSION.netcode: bit 0 rollback, bits 4-6 the DELAY box + 1 (0 AUTO) */
 int vita_net_rollback_wanted(void) {
-    return want_rollback;
+    return want_rollback ? 1 | (want_delay >= 0 ? (want_delay + 1) << 4 : 0) : 0;
 }
 
 void net_session_netcode(int rb, int online) {
@@ -160,6 +162,8 @@ static uint64_t wait_total_us;
 
 static void stamp(NET_INPUT* p) {
     uint32_t now = (uint32_t)sceKernelGetProcessTimeWide();
+    float a = ahead_avg * 256.0f;
+    p->ahead_q8 = (int16_t)(a > 32000.0f ? 32000 : a < -32000.0f ? -32000 : (int)a);
     p->t_send = now;
     p->t_echo = echo_t;
     p->t_hold = echo_at != 0 ? now - echo_at : 0;
@@ -196,7 +200,9 @@ const char* vita_net_card(void) {
 
 void net_session_begin(int as_host, uint32_t id, uint32_t clock, int unlock, int frames_ahead, const char* card_path) {
     host = as_host;
-    delay = frames_ahead >= NET_DELAY_MIN && frames_ahead <= NET_DELAY_MAX ? frames_ahead : NET_DELAY_MIN;
+    /* with rollback the DELAY box may go to 0 (pure rollback); lockstep needs its 2 at least */
+    delay = frames_ahead >= (rollback ? 0 : NET_DELAY_MIN) && frames_ahead <= NET_DELAY_MAX ? frames_ahead
+                                                                                             : NET_DELAY_MIN;
     session = id;
     clock_base = clock;
     session_unlock = unlock;
@@ -291,7 +297,7 @@ void vita_net_before_frame(void) {
     }
     restart_req = 0;
     rb_pending = 0, rb_recent = rb_recent_at = 0;
-    ahead_avg = 0.0f, sync_at = 0, sync_stalls = 0;
+    ahead_avg = their_ahead = 0.0f, sync_at = 0, sync_stalls = 0, latest_at = 0;
     if (!restart_session && conn_lost && state == NS_VERSUS) {
         lost_screen();
     }
@@ -537,6 +543,8 @@ void net_session_packet(const void* buf, int len) {
     }
     if (p->frame - delay > their_latest || their_latest == 0) {
         their_latest = p->frame - delay;
+        latest_at = sceKernelGetProcessTimeWide();
+        their_ahead = p->ahead_q8 / 256.0f;
     }
     {
         uint64_t now = sceKernelGetProcessTimeWide();
@@ -563,32 +571,31 @@ void net_session_packet(const void* buf, int len) {
     }
 }
 
-/* ---- rollback (the ONLINE box's ROLLBACK, the host's choice): in a fight, a frame whose other controls are late
-   runs on a guess (the other's last controls, held) instead of waiting; the frame is saved first (net_state.c). When
-   the controls come and differ from the guess, the saved frame is put back and the frames since run again, unseen
-   and unheard, on what came (and still guessing for what has not). At most ROLL_MAX frames are guessed: past them, the
-   frame waits as lockstep does. The delay stays the round trip's (the hybrid: guesses only for the late packets) ---- */
+/* ---- rollback (the ONLINE box's ROLLBACK, the host's choice): in a fight, a frame whose other controls have not
+   come runs on a guess (the other's last controls, held) instead of waiting, saved first (net_state.c's ring). When
+   the controls come and differ from a guess, the first frame guessed wrong is put back and the frames since run
+   again, unseen and unheard, on what came (still guessing, each saved, where nothing has come). At most ROLL_MAX
+   frames are guessed: past them, the frame waits as lockstep does. The delay is the host's DELAY box (AUTO: the
+   round trip's, the hybrid; 0: pure rollback, every frame of the other's guessed until it comes) ---- */
 
-#define ROLL_MAX 5
+#define ROLL_MAX 7
 
 void naomi_run_frame(void);
-int vita_state_live_save(void);
-void vita_state_live_load(void);
+int vita_state_live_save(uint32_t frame);
+int vita_state_live_load(uint32_t frame);
 void vita_state_live_release(void);
 void vita_state_live_resim(int on);
-void vita_state_live_sample(void);
+void vita_state_live_sample(int pending);
 
-static uint32_t rb_p0, rb_known;        /* the saved frame; the first one whose controls have not come */
-static uint16_t rb_guess, pred[RING];   /* the guess; what each frame ran on for the other */
+static uint32_t rb_known;               /* with rb_pending: the first frame whose other controls have not come */
+static uint16_t pred[RING];             /* what each frame ran on for the other */
+static uint8_t guessed[RING];           /* it was a guess */
 static uint32_t rb_count, rb_frames, rb_most, rb_saves, rb_waits;      /* this report's */
 static uint64_t rb_save_us, rb_load_us, rb_resim_us, rb_save_most, rb_fix_most;
 
-
-static uint16_t other_for(uint32_t j) {
-    if (j < (uint32_t)delay) {
-        return 0;
-    }
-    return theirs_frame[j % RING] == j ? theirs[j % RING] : rb_guess;
+/* the guess for the frames from k on: the other's controls of the frame before k (held) */
+static uint16_t guess_from(uint32_t k) {
+    return k >= (uint32_t)delay + 1 && theirs_frame[(k - 1) % RING] == k - 1 ? theirs[(k - 1) % RING] : 0;
 }
 
 static void run_again(HOST_INPUT* in, uint32_t j, uint16_t other) {
@@ -600,45 +607,60 @@ static void run_again(HOST_INPUT* in, uint32_t j, uint16_t other) {
     naomi_run_frame();
 }
 
-/* the guesses from rb_p0 to f checked against what came: on the first that differs, the saved frame back and the
-   frames to f run again (the frame where the controls are still missing saved anew on the way) */
-static void rb_check(HOST_INPUT* in, uint32_t f) {
-    uint32_t j, from = rb_p0;
-    int wrong = 0;
-    __sync_synchronize();
-    rb_known = rb_p0;
-    while (rb_known < f && theirs_frame[rb_known % RING] == rb_known) {
-        wrong |= theirs[rb_known % RING] != pred[rb_known % RING];
-        rb_known++;
+static int save_frame(uint32_t j) {
+    uint64_t s0 = sceKernelGetProcessTimeWide(), sd;
+    if (!vita_state_live_save(j)) {
+        return 0;
     }
-    if (wrong) {
-        uint64_t t0 = sceKernelGetProcessTimeWide(), t1, t;
-        vita_state_live_load();
-        t1 = sceKernelGetProcessTimeWide();
-        vita_state_live_resim(1);
-        for (j = from; j < f; j++) {
-            uint16_t o;
-            if (j == rb_known && j > from) {
-                uint64_t s0 = sceKernelGetProcessTimeWide();
-                vita_state_live_save();
-                rb_saves++;
-                rb_save_us += sceKernelGetProcessTimeWide() - s0;
-                rb_p0 = j;
-            }
-            o = other_for(j);
-            pred[j % RING] = o;
-            run_again(in, j, o);
-        }
-        vita_state_live_resim(0);
-        t = sceKernelGetProcessTimeWide();
-        rb_count++;
-        rb_frames += f - from;
-        rb_most = f - from > rb_most ? f - from : rb_most;
-        rb_load_us += t1 - t0;
-        rb_resim_us += t - t1;
-        rb_fix_most = t - t0 > rb_fix_most ? t - t0 : rb_fix_most;
+    sd = sceKernelGetProcessTimeWide() - s0;
+    rb_saves++;
+    rb_save_us += sd;
+    rb_save_most = sd > rb_save_most ? sd : rb_save_most;
+    return 1;
+}
 
+/* the guesses from rb_known on checked against what has come: from the first that was wrong, the frames to f put
+   right (its save back, the frames run again) */
+static void rb_check(HOST_INPUT* in, uint32_t f) {
+    uint32_t j = rb_known, wrong = ~0u, known;
+    __sync_synchronize();
+    while (j < f && theirs_frame[j % RING] == j) {
+        if (wrong == ~0u && guessed[j % RING] && theirs[j % RING] != pred[j % RING]) {
+            wrong = j;
+        }
+        j++;
     }
+    known = j;
+    if (wrong != ~0u) {
+        uint64_t t0 = sceKernelGetProcessTimeWide(), t1, t;
+        uint16_t g = guess_from(known);
+        if (!vita_state_live_load(wrong)) {
+            host_log("net: rollback: no save of frame %u to put back", (unsigned)wrong);
+        } else {
+            t1 = sceKernelGetProcessTimeWide();
+            vita_state_live_resim(1);
+            for (j = wrong; j < f; j++) {
+                uint16_t o;
+                int unknown = theirs_frame[j % RING] != j;
+                if (j > wrong && unknown) {
+                    save_frame(j);      /* still a guess: a save of its own, of this run */
+                }
+                o = unknown ? g : theirs[j % RING];
+                pred[j % RING] = o;
+                guessed[j % RING] = (uint8_t)unknown;
+                run_again(in, j, o);
+            }
+            vita_state_live_resim(0);
+            t = sceKernelGetProcessTimeWide();
+            rb_count++;
+            rb_frames += f - wrong;
+            rb_most = f - wrong > rb_most ? f - wrong : rb_most;
+            rb_load_us += t1 - t0;
+            rb_resim_us += t - t1;
+            rb_fix_most = t - t0 > rb_fix_most ? t - t0 : rb_fix_most;
+        }
+    }
+    rb_known = known;
     if (rb_known >= f) {
         rb_pending = 0;
         vita_state_live_release();
@@ -690,18 +712,20 @@ static int wait_for(uint32_t j, uint32_t f) {
 static void time_sync(uint32_t f) {
     uint64_t now;
     float there, ahead;
-    if (their_at == 0 || rtt_us == 0 || f < (uint32_t)delay + 30u || their_latest == 0) {
+    if (latest_at == 0 || rtt_us == 0 || f < (uint32_t)delay + 30u || their_latest == 0) {
         ahead_avg = 0.0f;
         return;
     }
     now = sceKernelGetProcessTimeWide();
-    there = (float)their_latest + ((float)(now - their_at) + rtt_us * 0.5f) / 16683.0f;
+    there = (float)their_latest + ((float)(now - latest_at) + rtt_us * 0.5f) / 16683.0f;
     ahead = (float)f - there;
     if (ahead > 30.0f || ahead < -30.0f) {
         return;     /* a gap in the packets: not a measure */
     }
     ahead_avg += (ahead - ahead_avg) * 0.1f;
-    if (ahead_avg > 1.0f && f - sync_at >= SYNC_EVERY) {
+    /* each side's own view of it, the other's sent in its packets: half their difference is how far this one is
+       really ahead (what both get wrong the same, the round trip's halves, cancels out) */
+    if ((ahead_avg - their_ahead) * 0.5f > 0.75f && f - sync_at >= SYNC_EVERY) {
         sceDisplayWaitVblankStart();
         sync_at = f;
         sync_stalls++;
@@ -722,59 +746,52 @@ void vita_net_input(HOST_INPUT* in) {
     mine[(f + delay) % RING] = local;
     send_inputs(f + delay);
     time_sync(f);
-    /* guesses only in a fight (its gauges drawn the frame before), with the rollback's save ready */
+    /* guesses only in a fight (its gauges drawn the frame before) */
     rb_ok = rollback && state == NS_VERSUS && host_hud_drawn();
     for (;;) {
+        uint32_t first;
         if (rb_pending) {
             rb_check(in, f);
         }
         if (f < (uint32_t)delay) {
             other = 0;
+            guessed[k] = 0;
             break;
         }
-        if (!rb_pending && theirs_frame[k] == f) {
+        if (theirs_frame[k] == f) {
             __sync_synchronize();
             other = theirs[k];
+            guessed[k] = 0;
             break;
         }
-        if (!rb_pending) {
-            uint64_t s0 = sceKernelGetProcessTimeWide(), sd;
-            if (rb_ok && vita_state_live_save()) {
-                sd = sceKernelGetProcessTimeWide() - s0;
-                rb_saves++;
-                rb_save_us += sd;
-                rb_save_most = sd > rb_save_most ? sd : rb_save_most;
-                rb_pending = 1;
-                rb_p0 = rb_known = f;
-                rb_guess = f - 1 >= (uint32_t)delay ? theirs[(f - 1) % RING] : 0;
-            } else if (!wait_for(f, f)) {
-                return;
-            } else {
-                continue;
-            }
-        }
-        /* guessing: up to ROLL_MAX frames from the saved one; past them (or out of a fight), waited for */
-        if (rb_ok && f - rb_p0 < ROLL_MAX) {
-            other = other_for(f);
+        /* a guess: up to ROLL_MAX frames from the first not come; past them (or out of a fight), waited for */
+        first = rb_pending ? rb_known : f;
+        if (rb_ok && f - first < ROLL_MAX && save_frame(f)) {
+            other = guess_from(first);
             pred[k] = other;
-            /* the screen's: the most frames run on guesses lately (what a late packet would roll back) */
-            if (f - rb_known + 1 >= rb_recent || frame - rb_recent_at > 60) {
-                rb_recent = f - rb_known + 1;
+            guessed[k] = 1;
+            if (!rb_pending) {
+                rb_pending = 1;
+                rb_known = f;
+            }
+            /* the screen's: the most frames run on guesses lately (what a late packet would take back) */
+            if (f - first + 1 >= rb_recent || frame - rb_recent_at > 60) {
+                rb_recent = f - first + 1;
                 rb_recent_at = frame;
             }
             break;
         }
-        rb_waits++;
-        if (!wait_for(rb_known, f)) {
+        rb_waits += rb_pending;
+        if (!wait_for(first, f)) {
             return;
         }
     }
     if (rollback) {
-        vita_state_live_sample();
+        vita_state_live_sample(rb_pending);
     }
     local = f >= (uint32_t)delay ? mine[k] : 0;
     /* the check of this frame's start, once its state is sure (no guess before it) */
-    if (!rb_pending || rb_p0 == f) {
+    if (!rb_pending || rb_known == f) {
         my_hash[k] = chunk_hash((int)(f % CHUNKS), &at, &len, my_sub[k]);
         my_hash_frame[k] = f;
         last_hash_frame = f;
@@ -792,11 +809,11 @@ void vita_net_input(HOST_INPUT* in) {
     if (f != 0 && f % REPORT_FRAMES == 0) {
         host_log("net: link at frame %u: %u packets had, %u lost (%.1f%%), the longest gap between them %.1f ms; round "
                  "trip %.1f ms (%.1f to %.1f); %u waits over 1 ms, %.1f ms in all, the worst %.1f ms; %u desyncs; %u "
-                 "frames given up to keep level (%.2f ahead)",
+                 "frames given up to keep level (%.2f ahead by this one's view, %.2f by the other's)",
                  (unsigned)f, (unsigned)got, (unsigned)lost, got + lost ? lost * 100.0 / (got + lost) : 0.0,
                  gap_most_us / 1000.0, rtt_us / 1000.0, rtt_least / 1000.0, rtt_most / 1000.0, (unsigned)waits,
                  wait_total_us / 1000.0, wait_worst_us / 1000.0, (unsigned)desyncs, (unsigned)sync_stalls,
-                 (double)ahead_avg);
+                 (double)ahead_avg, (double)-their_ahead);
         sync_stalls = 0;
         if (rollback) {
             host_log("net: rollback at frame %u: %u saves (%.2f ms on average, the most %.2f), %u put right (%u frames run "
