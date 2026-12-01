@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define NET_MAGIC 0x4e32564du      /* "MV2N" */
-#define NET_VERSION 4
+#define NET_VERSION 5
 
 enum {
     P_BEACON = 1, P_JOIN, P_ACCEPT, P_REFUSE, P_PING, P_PONG, P_LEAVE,
@@ -64,6 +64,7 @@ typedef struct {
     uint32_t session;
 } NET_STEP;     /* P_READY, P_GO, P_GO_ACK */
 
+#define NET_SUBS 16
 #define NET_INPUTS 32   /* each input packet's frames: half a second, so a burst of losses costs nothing */
 
 typedef struct {
@@ -72,6 +73,8 @@ typedef struct {
     uint32_t frame;                 /* in[NET_INPUTS - 1]'s; in[i] is frame - (NET_INPUTS - 1) + i's */
     uint16_t in[NET_INPUTS];        /* the JVS switches */
     uint32_t hash_frame, hash;      /* the state's hash at a frame's start (hash_frame ~0: none yet) */
+    uint32_t sub[NET_SUBS];         /* that hash's part of the game's data and bss in NET_SUBS pieces, each hashed:
+                                       a desync's log names the pieces that differ */
 } NET_INPUT;
 
 #endif

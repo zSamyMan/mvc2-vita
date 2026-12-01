@@ -217,7 +217,7 @@ else()
             ${PORT}/vita/vita_debug_menu.c ${PORT}/vita/config_menu.c ${PORT}/vita/vita_trophy.c
             ${PORT}/vita/net_adhoc.c ${PORT}/vita/net_room.c ${PORT}/vita/net_menu.c
             ${PORT}/vita/net_session.c ${PORT}/vita/vita_prof.c ${PORT}/vita/vita_measure.c
-            ${PORT}/vita/net_stun.c ${PORT}/vita/net_udp.c)
+            ${PORT}/vita/net_stun.c ${PORT}/vita/net_udp.c ${PORT}/vita/net_mqtt.c ${PORT}/vita/net_online.c)
         # the sound CPU translated to the A9's own ARM code (MVC2_ARMJIT / MVC2_ARMJIT2), code memory from kubridge
         list(APPEND HOST_SOURCES ${PORT}/snd/arm7_jit.c ${PORT}/snd/arm7_jit2.c)
         set_source_files_properties(${PORT}/snd/arm7.c PROPERTIES COMPILE_DEFINITIONS ARM7_JIT)
@@ -359,6 +359,18 @@ target_compile_definitions(mvc2_chdr PRIVATE MINIZ_NO_ARCHIVE_APIS MINIZ_NO_DEFL
                            WANT_RAW_DATA_SECTOR=1 WANT_SUBCODE=1 VERIFY_BLOCK_CRC=1 LOWRAM_TARGET=0)
 target_compile_options(mvc2_chdr PRIVATE -O2 -w ${HOST_ABI} ${HOST_FLOAT})
 
+# mbedTLS and Monocypher (port/ext), for the online lobby's TLS and the consoles' sealed messages (vita/net_online.c)
+if(VITA)
+    set(MBEDTLS ${PORT}/ext/mbedtls)
+    file(GLOB MBEDTLS_SOURCES ${MBEDTLS}/library/*.c)
+    add_library(mvc2_mbedtls STATIC ${MBEDTLS_SOURCES} ${PORT}/ext/monocypher/monocypher.c)
+    target_include_directories(mvc2_mbedtls PUBLIC ${MBEDTLS}/include ${MBEDTLS} ${PORT}/ext/monocypher)
+    target_compile_definitions(mvc2_mbedtls PUBLIC MBEDTLS_USER_CONFIG_FILE="mvc2_mbedtls_config.h")
+    # the front end's enums (the VitaSDK's short ones), not the game's: net_mqtt.c shares its structs (built with the
+    # game's -fno-short-enums, mbedtls_ssl_setup took the config's fields at other places: BAD_CONFIG)
+    target_compile_options(mvc2_mbedtls PRIVATE -O2 -w ${HOST_FLOAT})
+endif()
+
 # an executable of the host and one or more programs (arc, dc), with the front end told which
 function(mvc2_executable TARGET)
     set(HOST_LIBS mvc2_port mvc2_lib)
@@ -478,7 +490,7 @@ function(mvc2_executable TARGET)
         target_compile_definitions(${TARGET} PRIVATE MVC2_VITAGL)
         target_link_options(${TARGET} PRIVATE -Wl,-T,${CMAKE_BINARY_DIR}/vita.ld)
         # vitaGL before SDL's stubs, SceGxm_stub after vitaGL (a stub archive only serves what comes before it)
-        target_link_libraries(${TARGET} PRIVATE vitaGL vitashark SceShaccCgExt mathneon taihen_stub SceShaccCg_stub
+        target_link_libraries(${TARGET} PRIVATE mvc2_mbedtls vitaGL vitashark SceShaccCgExt mathneon taihen_stub SceShaccCg_stub
             SceGxm_stub SceDisplay_stub SceKernelDmacMgr_stub SceCommonDialog_stub SceAppMgr_stub stdc++
             ${SDL_LIBS} SceCtrl_stub m)
         target_link_options(${TARGET} PRIVATE ${RELOC_FLAGS}

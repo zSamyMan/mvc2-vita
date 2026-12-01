@@ -67,8 +67,8 @@ static uint32_t frame;                  /* the next frame's number */
 static uint32_t seq;
 
 /* the hashes: ours and the other's, by frame */
-static uint32_t my_hash[RING], my_hash_frame[RING];
-static volatile uint32_t their_hash[RING], their_hash_frame[RING];
+static uint32_t my_hash[RING], my_hash_frame[RING], my_sub[RING][NET_SUBS];
+static volatile uint32_t their_hash[RING], their_hash_frame[RING], their_sub[RING][NET_SUBS];
 static uint32_t last_hash_frame = ~0u, desyncs, told_at, waits_told_at;
 
 /* the last input packet, for the rooms' thread to send again (AdHoc loses them in bursts: a copy 4 and 8 ms later
@@ -81,6 +81,7 @@ static uint64_t last_pkt_us;
 /* the link, for the log: the other's packets (lost by their numbers), its latest frame, our waits */
 static volatile uint32_t their_seq, their_latest, got, lost;
 static volatile uint64_t their_at;
+static volatile uint32_t gap_most_us;   /* the longest the other's packets stopped coming, this report's */
 static uint32_t waits, wait_worst_us;
 static uint64_t wait_total_us;
 
@@ -214,18 +215,38 @@ static uint32_t same_word(uint32_t w) {
     return w >= 0x81000000u && w < 0x8C000000u ? 0 : w;
 }
 
-/* the k-th 64th of the game's data and bss, hashed (FNV-1a by words) */
-static uint32_t chunk_hash(int k, uint32_t* at, uint32_t* len) {
+#define NOT_HASHED_LO 0x354E0u     /* the game's data: kb_top_tbl's offset */
+#define NOT_HASHED_HI 0x367DCu     /* html_end's end */
+
+/* the k-th 64th of the game's data and bss, hashed (FNV-1a by words); its NET_SUBS pieces' own hashes in sub */
+static uint32_t chunk_hash(int k, uint32_t* at, uint32_t* len, uint32_t* sub) {
     const HOST_SPAN* s = &dc_program.span;
     uint32_t total = span_bytes(), size = (total / CHUNKS + 3) & ~3u, from = (uint32_t)k * size, to = from + size;
     uint32_t data = (uint32_t)(s->data_end - s->data), h = 2166136261u, o;
+    uint32_t piece = (size / NET_SUBS + 3) & ~3u, hs = 2166136261u;
+    int j = 0;
     to = to > total ? total : to;
     *at = from, *len = to > from ? to - from : 0;
     for (o = from; o + 4 <= to; o += 4) {
         const char* p = o < data ? s->data + o : s->bss + (o - data);
         uint32_t w;
         memcpy(&w, p, 4);
-        h = (h ^ same_word(w)) * 16777619u;
+        /* the Dreamcast's network screens' tables, never part of a fight (kb_top_tbl to html_end: the software
+           keyboard's, the network menu's, the ranking pages' HTML): the game writes each console's own text into them
+           (the desync seen from frame 10 in every session, its pieces narrowed to here) */
+        w = o >= NOT_HASHED_LO && o < NOT_HASHED_HI ? 0 : same_word(w);
+        h = (h ^ w) * 16777619u;
+        hs = (hs ^ w) * 16777619u;
+        if (sub != NULL && (o - from + 4) % piece == 0 && j < NET_SUBS - 1) {
+            sub[j++] = hs;
+            hs = 2166136261u;
+        }
+    }
+    if (sub != NULL) {
+        while (j < NET_SUBS) {
+            sub[j++] = hs;
+            hs = 2166136261u;
+        }
     }
     return h;
 }
@@ -240,10 +261,20 @@ static void hash_compare(uint32_t f) {
         uint32_t at, len;
         const HOST_SPAN* s = &dc_program.span;
         uint32_t data = (uint32_t)(s->data_end - s->data);
-        chunk_hash((int)(f % CHUNKS), &at, &len);
+        uint32_t piece, j;
+        chunk_hash((int)(f % CHUNKS), &at, &len, NULL);
         host_log("net: DESYNC at frame %u (%u so far): the game's %s at +%X, %u bytes (%p)", (unsigned)f,
                  (unsigned)desyncs, at < data ? "data" : "bss", (unsigned)(at < data ? at : at - data), (unsigned)len,
                  (void*)(at < data ? s->data + at : s->bss + (at - data)));
+        /* the pieces that differ, each as the game's data or bss and its offset there (nm maps them to names) */
+        piece = (((span_bytes() / CHUNKS + 3) & ~3u) / NET_SUBS + 3) & ~3u;
+        for (j = 0; j < NET_SUBS; j++) {
+            uint32_t o = at + j * piece;
+            if (my_sub[k][j] != their_sub[k][j] && o < at + len) {
+                host_log("net:   differs: the game's %s +%X..+%X", o < data ? "data" : "bss",
+                         (unsigned)(o < data ? o : o - data), (unsigned)(o < data ? o + piece : o - data + piece));
+            }
+        }
         told_at = f;
     }
 }
@@ -263,6 +294,9 @@ static void send_inputs(uint32_t last) {
     }
     p.hash_frame = last_hash_frame;
     p.hash = last_hash_frame != ~0u ? my_hash[last_hash_frame % RING] : 0;
+    if (last_hash_frame != ~0u) {
+        memcpy(p.sub, my_sub[last_hash_frame % RING], sizeof p.sub);
+    }
     net_room_send(&p, sizeof p);
     pthread_mutex_lock(&last_lock);
     last_pkt = p;
@@ -308,7 +342,13 @@ void net_session_packet(const void* buf, int len) {
     if (p->frame - delay > their_latest || their_latest == 0) {
         their_latest = p->frame - delay;
     }
-    their_at = sceKernelGetProcessTimeWide();
+    {
+        uint64_t now = sceKernelGetProcessTimeWide();
+        if (their_at != 0 && now - their_at > gap_most_us && now - their_at < 10000000u) {
+            gap_most_us = (uint32_t)(now - their_at);
+        }
+        their_at = now;
+    }
     for (i = 0; i < NET_INPUTS; i++) {
         uint32_t f = p->frame - (NET_INPUTS - 1) + (uint32_t)i;
         if ((int32_t)f < 0 || theirs_frame[f % RING] == f) {
@@ -320,6 +360,7 @@ void net_session_packet(const void* buf, int len) {
     }
     if (p->hash_frame != ~0u) {
         unsigned k = p->hash_frame % RING;
+        memcpy((void*)their_sub[k], p->sub, sizeof p->sub);
         their_hash[k] = p->hash;
         __sync_synchronize();
         their_hash_frame[k] = p->hash_frame;
@@ -335,7 +376,7 @@ void vita_net_input(HOST_INPUT* in) {
         return;
     }
     /* the check of this frame's start */
-    my_hash[k] = chunk_hash((int)(f % CHUNKS), &at, &len);
+    my_hash[k] = chunk_hash((int)(f % CHUNKS), &at, &len, my_sub[k]);
     my_hash_frame[k] = f;
     last_hash_frame = f;
     hash_compare(f);
@@ -388,11 +429,12 @@ void vita_net_input(HOST_INPUT* in) {
     in->coin = 0;
     in->test = 0;
     if (f != 0 && f % REPORT_FRAMES == 0) {
-        host_log("net: link at frame %u: %u packets had, %u lost (%.1f%%); %u waits over 1 ms, %.1f ms in all, the "
-                 "worst %.1f ms; %u desyncs", (unsigned)f, (unsigned)got, (unsigned)lost,
-                 got + lost ? lost * 100.0 / (got + lost) : 0.0, (unsigned)waits, wait_total_us / 1000.0,
-                 wait_worst_us / 1000.0, (unsigned)desyncs);
+        host_log("net: link at frame %u: %u packets had, %u lost (%.1f%%), the longest gap between them %.1f ms; %u waits "
+                 "over 1 ms, %.1f ms in all, the worst %.1f ms; %u desyncs", (unsigned)f, (unsigned)got, (unsigned)lost,
+                 got + lost ? lost * 100.0 / (got + lost) : 0.0, gap_most_us / 1000.0, (unsigned)waits,
+                 wait_total_us / 1000.0, wait_worst_us / 1000.0, (unsigned)desyncs);
         got = lost = 0;
+        gap_most_us = 0;
         waits = wait_worst_us = 0, wait_total_us = 0;
     }
     frame++;

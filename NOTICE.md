@@ -13,3 +13,15 @@ materials lawfully.
 The repository license (GNU AGPL-3.0, `LICENSE`) applies only to
 contributor-authored reconstruction and tooling to the extent its contributors
 hold the relevant rights.
+
+## Third-party code in the PS Vita port's online play
+
+- **naoh-ac** (https://github.com/KiddRwxSsj/naoh-ac), zlib license, copyright KiddRwxSsj:
+  `ports/port/vita/net_mqtt.c`, `net_mqtt.h` and `net_lobby_ca.h` are altered copies of its `mqtt.c`, `mqtt.h` and
+  `lobby_ca.h` (renamed, its RNG glue added); `net_online.c` and `net_stun.c` follow its netplay design, STUN parsing
+  and mbedTLS configuration.
+- **Mbed TLS 3.6.7** (`ports/port/ext/mbedtls`), Apache-2.0 (chosen from its Apache-2.0 OR GPL-2.0-or-later
+  license), copyright The Mbed TLS Contributors; see `ports/port/ext/mbedtls/LICENSE`. Unchanged, built with
+  `mvc2_mbedtls_config.h`.
+- **Monocypher** (`ports/port/ext/monocypher`), BSD-2-Clause or CC0, copyright Loup Vaillant and contributors; see
+  `ports/port/ext/monocypher/LICENCE.md`.

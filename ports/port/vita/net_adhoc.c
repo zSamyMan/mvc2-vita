@@ -226,4 +226,4 @@ static void adhoc_format(const NET_ADDR* a, char* out, int n) {
 }
 
 const NET_LINK net_link_adhoc = { "AdHoc", adhoc_open, net_adhoc_close, adhoc_send, adhoc_recv, adhoc_self,
-                                  adhoc_format };
+                                  adhoc_format, 0 };

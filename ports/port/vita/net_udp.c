@@ -175,4 +175,4 @@ static void udp_format(const NET_ADDR* a, char* out, int n) {
     snprintf(out, (size_t)n, "%u.%u.%u.%u:%u", a->b[0], a->b[1], a->b[2], a->b[3], (unsigned)sceNetNtohs(p));
 }
 
-const NET_LINK net_link_udp = { "Wi-Fi", udp_open, udp_close, udp_send, udp_recv, udp_self, udp_format };
+const NET_LINK net_link_udp = { "Wi-Fi", udp_open, udp_close, udp_send, udp_recv, udp_self, udp_format, 0 };

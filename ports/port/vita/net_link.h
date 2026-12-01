@@ -4,7 +4,9 @@
  *
  *   net_link_adhoc  the PS Vita's AdHoc (net_adhoc.c): the consoles nearby, no access point
  *   net_link_udp    UDP over the Wi-Fi network the console is on (net_udp.c): the consoles on the same network found by
- *                   broadcast; the online lobby (to come) gives a console's address on the internet instead
+ *                   broadcast
+ *   net_link_online the internet (net_online.c): the rooms on a public MQTT broker, a UDP hole punched between the two
+ *                   consoles, the broker relaying when none can be
  *
  * An address is the link's own (a MAC address, or an IPv4 address and port), kept in NET_ADDR's bytes.
  */
@@ -29,9 +31,10 @@ typedef struct {
     int (*recv)(NET_ADDR* from, void* buf, int max);
     const NET_ADDR* (*self)(void);
     void (*format)(const NET_ADDR* a, char* out, int n);    /* for the log */
+    unsigned join_us;           /* a JOIN's wait for the host's answer (0: 3 s; the internet's pairing takes longer) */
 } NET_LINK;
 
-extern const NET_LINK net_link_adhoc, net_link_udp;
+extern const NET_LINK net_link_adhoc, net_link_udp, net_link_online;
 
 static inline int net_addr_same(const NET_ADDR* a, const NET_ADDR* b) {
     int i;

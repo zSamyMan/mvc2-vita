@@ -341,7 +341,7 @@ static int net_main(SceSize args, void* argp) {
             link->send(state == NR_HOSTING ? NULL : &peer, &p, sizeof p);
             last_send = t;
         }
-        if (state == NR_JOINING && t - asked_at > 3000000) {
+        if (state == NR_JOINING && t - asked_at > (link->join_us ? link->join_us : 3000000u)) {
             state = NR_IDLE;
             set_state(NR_IDLE, "The room did not answer.");
         }
