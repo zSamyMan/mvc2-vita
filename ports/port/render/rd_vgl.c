@@ -3706,7 +3706,11 @@ static void draw_tl(const BATCH* b, int k, const float* shade, const float* fg, 
         glUseProgram(progs_tl[k].prog);
     }
     ndc[0] = ndc_kx, ndc[1] = ndc_bx;
-    ndc[2] = depth_mode == 1 ? 2.0f * depth_scale : depth_mode == 2 ? 0.5f * depth_scale : depth_scale;
+    /* d a little farther (2^-18 of it) than the CPU's for the same vertex: the GPU's w and division round their own
+       way, and what the game lays on a model at its very depth (a translucent piece, drawn by the CPU) passes its
+       GEQUAL test as it does on the console */
+    ndc[2] = depth_scale * (1.0f - 1.0f / 262144.0f);
+    ndc[2] = depth_mode == 1 ? 2.0f * ndc[2] : depth_mode == 2 ? 0.5f * ndc[2] : ndc[2];
     ndc[3] = depth_mode == 1 ? -1.0f : depth_mode == 2 ? 0.5f : 0.0f;
     tl_uniform(k, 0, progs_tl[k].shade, shade);
     tl_uniform(k, 1, progs_tl[k].fog, fg);
@@ -3730,11 +3734,15 @@ static void draw_tl(const BATCH* b, int k, const float* shade, const float* fg, 
         set_blend(1, s->src, s->dst);
         set_depth(RD_GEQUAL, b->list == RD_PUNCH);
     }
+    /* the buffer object moved to the mesh's own vertices, the attributes at their places within a vertex: the GXM
+       keeps an attribute's offset in 16 bits (and vitaGL its vertex program by the offsets), so an offset into the
+       whole pool read another mesh's vertices past its first 64 KB */
     glBindBuffer(GL_ARRAY_BUFFER, mesh_vbo);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, MESH_STRIDE, (const void*)(uintptr_t)t->voff);
-    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, MESH_STRIDE, (const void*)(uintptr_t)(t->voff + 12));
-    glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, MESH_STRIDE, (const void*)(uintptr_t)(t->voff + 20));
-    glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, MESH_STRIDE, (const void*)(uintptr_t)(t->voff + 32));
+    vglBufferData(GL_ARRAY_BUFFER, mesh_pool + t->voff);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, MESH_STRIDE, (const void*)0);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, MESH_STRIDE, (const void*)12);
+    glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, MESH_STRIDE, (const void*)20);
+    glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, MESH_STRIDE, (const void*)32);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     tl_attribs_on = 1;
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh_ibo);
@@ -4728,6 +4736,7 @@ static int render_main(SceSize args, void* argp) {
             rd_gpu_tl_nearclip = 1;
             rd_gpu_tl_trans = 0;
             rd_gpu_tl = e == NULL || atoi(e) != 0;
+            rd_gpu_tl_stage_only = e == NULL || atoi(e) != 2;   /* MVC2_GPU_TL=2: every model, the menus' too */
             host_log("vgl: models turned and lit by the GPU %s, their meshes in %u KB of GPU-mapped memory",
                      rd_gpu_tl ? "on" : "off (MVC2_GPU_TL=0)", (unsigned)(mesh_pool_size >> 10));
         } else {

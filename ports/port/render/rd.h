@@ -119,6 +119,10 @@ typedef struct {
 
 /* set by a back end that draws them; MVC2_GPU_TL=0 clears it */
 extern int rd_gpu_tl;
+/* only the fight's stage models taken (src/scr.c's scr_wide_stage brackets their draws: rd_stage_draw): the menus'
+   models lay their pieces at the very depths of the sprites under them, which the GPU's own division does not
+   keep to the float's last bit */
+extern int rd_gpu_tl_stage_only, rd_stage_draw;
 extern int rd_gpu_tl_kinds, rd_gpu_tl_max;   /* the kinds taken, by bit, and the most groups a frame */
 extern int rd_gpu_tl_trans;                 /* translucent groups taken too */
 extern float rd_gpu_tl_trans_deep;          /* but not one whose farthest w is more than this times its nearest (0: any) */

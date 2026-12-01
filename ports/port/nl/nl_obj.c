@@ -1157,6 +1157,9 @@ static int gpu_group(const uint8_t* p, const GROUP* g) {
     MESH* e;
     RD_GPU_GROUP r;
     uint32_t t0 = GROUP_NOW(), t1;
+    if (rd_gpu_tl_stage_only && !rd_stage_draw) {
+        return 0;
+    }
     if ((mesh_check < 0 || meshes == NULL) && !gpu_setup()) {
         return 0;
     }

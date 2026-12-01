@@ -304,6 +304,10 @@ void rd_quad(const RD_STATE* s, const RD_VTX* v) {
 }
 
 int rd_gpu_tl;
+int rd_gpu_tl_stage_only, rd_stage_draw;
+void host_stage_draw(int on) {
+    rd_stage_draw = on;
+}
 int rd_gpu_tl_kinds = 7, rd_gpu_tl_max = RD_GPU_GROUPS, rd_gpu_tl_trans;
 float rd_gpu_tl_trans_deep;
 uint32_t rd_gpu_tl_deep_left;
