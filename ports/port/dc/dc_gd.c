@@ -577,6 +577,16 @@ static void bg_wait(void) {
     }
 }
 
+/* for the other threads that read or write the card for later (dc_adx.c's songs read ahead, vita_sys.c's log): the
+   same giving way, and whether the game is at the card now */
+void dc_gd_bg_wait(void) {
+    bg_wait();
+}
+
+int dc_gd_card_busy(void) {
+    return fg_n > 0 || sceKernelGetProcessTimeWide() - fg_t < FG_QUIET;
+}
+
 /* a file whole into dst, in pieces, giving way to the game's accesses before each */
 static int bg_read(FILE* f, uint8_t* dst, uint32_t size) {
     uint32_t done = 0;

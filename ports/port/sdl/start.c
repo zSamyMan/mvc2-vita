@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 
 #ifdef __3DS__
 #include "ctr_front.h"
@@ -471,6 +472,21 @@ int start_game(void) {
 #endif
 #ifdef MVC2_DC
     if (mode == DC) {
+#if defined(__vita__) && defined(MVC2_VITAGL)
+        if (!dc_disc_buckets(path[mode])) {
+            /* unpacked flat by an older build: into the subfolders now, once, on the start's screen (its opens 0.5 to
+               1 s each on a large card, the stutters at the start and in the menus) */
+            char first[1400];
+            struct stat fst;
+            snprintf(first, sizeof first, "%s/1ST_READ.BIN", path[mode]);
+            if (stat(first, &fst) == 0) {
+                rd_vgl_boot_progress(0);
+                rd_vgl_boot_wait();
+                dc_disc_migrate(path[mode], unpack_progress);
+                rd_vgl_boot_progress(-1);
+            }
+        }
+#endif
         if (dc_disc_missing(path[mode]) != NULL && !unpack_disc(path[mode])) {
             return 0;
         }

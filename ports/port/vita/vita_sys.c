@@ -91,12 +91,29 @@ static void log_put(const char* s, int n) {
     sceKernelSignalSema(log_sema, 1);
 }
 
+/* the lines gathered for up to LOG_GATHER_US (or LOG_GATHER bytes) and written in one go, once the game is not at the
+   card: a write a line was dozens of small writes a second, and on a card that takes a long time for each (0.5 s
+   seen), the game's opens waited behind them (stutters at the start and in the menus, on the larger card) */
+#define LOG_GATHER_US 1000000
+#define LOG_GATHER (32u * 1024)
+int dc_gd_card_busy(void);
 static int log_main(SceSize args, void* argp) {
-    static char chunk[8192];
+    static char chunk[32 * 1024];
     (void)args, (void)argp;
     for (;;) {
         unsigned n = 0;
+        uint64_t t0;
         sceKernelWaitSema(log_sema, 1, NULL);
+        t0 = sceKernelGetProcessTimeWide();
+        while (log_head - log_tail < LOG_GATHER && sceKernelGetProcessTimeWide() - t0 < LOG_GATHER_US) {
+            sceKernelDelayThread(50000);
+        }
+        for (n = 0; n < 200 && dc_gd_card_busy(); n++) {   /* 1 s at most: the ring must not fill */
+            sceKernelDelayThread(5000);
+        }
+        while (sceKernelPollSema(log_sema, 1) >= 0) {
+            /* the lines' signals taken: they are written below */
+        }
         for (;;) {
             unsigned head = log_head;
             __sync_synchronize();

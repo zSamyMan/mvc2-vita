@@ -119,6 +119,82 @@ int dc_disc_buckets(const char* dir) {
     return stat(path, &st) == 0;
 }
 
+/*
+ * A folder an older build unpacked flat (every root file in the disc folder itself) moved into the subfolders, once,
+ * before the game starts: in a folder of 700 files each open looked through all their entries, 0.5 to 1 s an open on a
+ * large card (the game's opens and the files read into memory waited on them: seconds of stutter at the start and in
+ * the menus), against 7 to 14 ms in the subfolders. Each file renamed (the same card: nothing copied), 1ST_READ.BIN
+ * last, as dc_disc_buckets looks for it: a move cut short (the console off) still reads as flat, and the next start
+ * finishes it. The port's own files (_index.bin, the unpacking's journal) and the disc's own folders stay. The number
+ * of files moved; 0 when the folder was not flat, -1 when one could not be moved
+ */
+int dc_disc_migrate(const char* dir, void (*progress)(uint32_t done, uint32_t total)) {
+    static char names[1024][32];
+    char from[1400], to[1400];
+    struct stat st;
+    DIR* d;
+    struct dirent* e;
+    int n = 0, i, moved = 0, failed = 0, first = -1;
+    char made[256] = { 0 };
+#ifdef __vita__
+    uint64_t t0 = sceKernelGetProcessTimeWide();
+#endif
+    snprintf(from, sizeof from, "%s/1ST_READ.BIN", dir);
+    if (stat(from, &st) != 0 || !S_ISREG(st.st_mode)) {
+        return 0;   /* in the subfolders already (or no disc here) */
+    }
+    if ((d = opendir(dir)) == NULL) {
+        return -1;
+    }
+    while ((e = readdir(d)) != NULL && n < (int)(sizeof names / sizeof names[0])) {
+        if (e->d_name[0] == '.' || e->d_name[0] == '_' || strlen(e->d_name) >= sizeof names[0]) {
+            continue;
+        }
+        snprintf(from, sizeof from, "%s/%s", dir, e->d_name);
+        if (stat(from, &st) != 0 || !S_ISREG(st.st_mode)) {
+            continue;   /* the disc's own folders, and the subfolders */
+        }
+        snprintf(names[n], sizeof names[0], "%s", e->d_name);
+        if (strcmp(e->d_name, "1ST_READ.BIN") == 0) {
+            first = n;
+        }
+        n++;
+    }
+    closedir(d);
+    if (first >= 0 && first != n - 1) {     /* 1ST_READ.BIN last */
+        char t[32];
+        memcpy(t, names[first], sizeof t);
+        memcpy(names[first], names[n - 1], sizeof t);
+        memcpy(names[n - 1], t, sizeof t);
+    }
+    host_log("disc: %d files in one folder (an older build's unpacking): moved into subfolders, once", n);
+    for (i = 0; i < n; i++) {
+        char b = bucket_of(names[i]);
+        if (!made[(unsigned char)b]) {
+            made[(unsigned char)b] = 1;
+            snprintf(to, sizeof to, "%s/%c", dir, b);
+            make_dir(to);
+        }
+        snprintf(from, sizeof from, "%s/%s", dir, names[i]);
+        dc_disc_path(to, sizeof to, dir, names[i], 1);
+        if (rename(from, to) == 0) {
+            moved++;
+        } else if (failed++ < 8) {
+            host_log("disc: %s could not be moved into its subfolder", names[i]);
+        }
+        if (progress != NULL) {
+            progress((uint32_t)(i + 1), (uint32_t)n);
+        }
+    }
+#ifdef __vita__
+    host_log("disc: %d of %d files moved into subfolders in %.1f s", moved, n,
+             (sceKernelGetProcessTimeWide() - t0) / 1e6);
+#else
+    host_log("disc: %d of %d files moved into subfolders", moved, n);
+#endif
+    return failed ? -1 : moved;
+}
+
 /* n bytes read whole (a read may give fewer: on the Vita a call reads up to 1 MB of the card at a time), or 0 */
 static int read_all(int fd, void* buf, size_t n) {
     uint8_t* p = buf;

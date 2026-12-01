@@ -28,6 +28,10 @@ static inline void* host_ram_ptr(const void* p) {
 }
 void vita_relocate_file(void* data, size_t size);
 void nl_obj_ram_written(const void* p, size_t n);
+#ifdef __vita__
+void dc_gd_bg_wait(void);       /* port/dc/dc_gd.c: a thread reading for later gives way to the game's card accesses */
+int dc_gd_card_busy(void);      /* the game at the card now (or within the last 40 ms) */
+#endif
 void nl_obj_gpu_setup(void);    /* port/nl/nl_obj.c: the GPU's mesh table made at the start */    /* port/nl/nl_obj.c: the game's RAM written by a disc read */  /* port/vita/vita_sys.c: a model file's pointers */
 #else
 #define host_ram_ptr(p) ((void*)(p))
@@ -125,6 +129,8 @@ const char* dc_disc_missing(const char* disc_path);   /* the same, the files alo
 /* a disc file's path in the disc folder: the root's files in 32 subfolders by a hash of the name when buckets */
 void dc_disc_path(char* out, size_t n, const char* dir, const char* name, int buckets);
 int dc_disc_buckets(const char* dir);   /* 1 when the folder is laid out so */
+/* an older build's flat folder moved into the subfolders, once (dc_image.c): the files moved, 0 none to, -1 a failure */
+int dc_disc_migrate(const char* dir, void (*progress)(uint32_t done, uint32_t total));
 const char* dc_image_find(const char* disc_path);     /* a disc image's name there (dc_image.c), or NULL */
 /* the disc's files from that image, into disc_path, with progress(done, total) in KB; NULL when done, else why not */
 const char* dc_image_unpack(const char* disc_path, void (*progress)(uint32_t done, uint32_t total));

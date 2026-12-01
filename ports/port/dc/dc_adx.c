@@ -297,6 +297,9 @@ static int pre_main(SceSize args, void* argp) {
         pre.ready = 0;
         __sync_synchronize();
         pre.cur = gen;
+#ifdef __vita__
+        dc_gd_bg_wait();    /* the game's opens and reads first: a song's piece in the way held an open up */
+#endif
         f = fopen(path, "rb");
         if (f == NULL) {
             host_log("adx: could not open %s to read it ahead", path);
@@ -305,6 +308,9 @@ static int pre_main(SceSize args, void* argp) {
             setvbuf(f, NULL, _IONBF, 0);
             while (pre.ready < size && pre.gen == gen) {
                 uint32_t n = size - pre.ready < PRE_PIECE ? size - pre.ready : PRE_PIECE;
+#ifdef __vita__
+                dc_gd_bg_wait();
+#endif
                 if (fread(pre.data + pre.ready, 1, n, f) != n) {
                     break;
                 }
