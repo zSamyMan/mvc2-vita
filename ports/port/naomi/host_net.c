@@ -12,6 +12,12 @@ void vita_net_versus_begun(void) __attribute__((weak));
 void vita_net_session_over(void) __attribute__((weak));
 int vita_net_fast(void) __attribute__((weak));
 void vita_net_at_menu(void) __attribute__((weak));
+int vita_net_local(void) __attribute__((weak));
+void vita_net_local_done(void) __attribute__((weak));
+
+int host_net_local(void) {
+    return vita_net_local ? vita_net_local() : 0;
+}
 
 int host_net_fast(void) {
     return vita_net_fast ? vita_net_fast() : 0;
@@ -32,6 +38,9 @@ int host_net_wanted(void) {
 }
 
 void host_net_versus_begun(void) {
+    if (vita_net_local_done) {
+        vita_net_local_done();  /* LOCAL's Versus decided */
+    }
     if (vita_net_versus_begun) {
         vita_net_versus_begun();
     }

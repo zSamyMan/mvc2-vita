@@ -80,7 +80,11 @@ typedef struct {
     int shot;                   /* a picture of it wanted, rd_soft's of it already taken (MVC2_SHOT_SOFT) */
     int early;                  /* its depths and translucent list's steps begun on the cutting thread as it was handed
                                    over (job 5), while the frame before is drawn: prepare waits for them */
+    char hud[32];               /* the netcode's frames between the hyper gauges (net_session.c), "" for none */
 } VFRAME;
+
+const char* vita_net_hud_text(void) __attribute__((weak));     /* net_session.c */
+void mg_hud_text(const char* s, float x, float y, float scale);  /* config_menu.c: the disc's font, outside menus */
 
 static VFRAME* vf[2];
 static int fill;                /* the game's: vf[fill] is rd_frame */
@@ -4762,6 +4766,14 @@ void rd_vgl_2d_draw(unsigned tex, const RD2D_VTX* v, int n) {
 
 /* one of the menu's frames, or its end: its textures freed and ASPECT_RATIO read again (the borders' picture with
    ORIGINAL) */
+/* in a menu's draw (net_session.c's CONNECTION LOST): the game's last frame drawn again, as it was handed over (the
+   game waits meanwhile: nothing it made since) */
+void rd_vgl_redraw_game(void) {
+    if (render_no > 0) {
+        draw_frame();
+    }
+}
+
 static void menu_frame(void) {
     void (*draw)(void) = menu_draw;
     if (draw != NULL) {
@@ -4991,6 +5003,10 @@ static int render_main(SceSize args, void* argp) {
         sceKernelSignalSema(sem_free, 1);   /* the frame goes back to the game */
         want |= __sync_fetch_and_and(&requests, 0);
         draw_frame();
+        if (v->hud[0] != 0) {
+            /* centred between the hyper gauges, on their row */
+            mg_hud_text(v->hud, SCREEN_W * 0.5f, SCREEN_H - 36.0f, 0.78f);
+        }
         td = now_us();
         last_draw_us = td - tp;
         if (gpu_time_left > 0) {
@@ -5317,6 +5333,10 @@ void rd_vgl_present(void) {
             v->snaps[k].orig = s->tex;
         }
         s->tex = &v->snaps[k].t;
+    }
+    {
+        const char* hud = vita_net_hud_text != NULL ? vita_net_hud_text() : NULL;
+        snprintf(v->hud, sizeof v->hud, "%s", hud != NULL ? hud : "");
     }
     v->frame_no = ++presented;
     v->handed = now_us();

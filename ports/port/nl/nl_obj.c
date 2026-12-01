@@ -503,6 +503,12 @@ float host_wide_scale(void) {
    game's 640 (ASPECT_RATIO=WIDE): each model by where its origin lands, left of the middle by host_wide_x to the
    left, right of it to the right, the middle's (the timer, the fight's words) left where they are */
 static int hud_on, hud_log_frame = -1;
+static unsigned hud_drawn_frame;   /* the game's frame (+1) whose gauges were drawn, whatever the aspect */
+
+/* the fight's gauges drawn in this frame (net_session.c: the netcode's frames shown between them) */
+int host_hud_drawn(void) {
+    return hud_drawn_frame == host_frame() + 1;
+}
 static int hud_groups;          /* a gauge whose origin is in the middle: each group moved by its own place */
 static unsigned hud_frame;      /* the game's frame (+1) whose gauges were drawn last */
 static float hud_dz = 24.0f;    /* MVC2_HUD_DZ: the middle's half width, in the game's pixels */
@@ -528,6 +534,9 @@ void host_hud(int on) {
     }
     hud_on = on && host_wide_x != 0.0f;
     hud_groups = 0;
+    if (on) {
+        hud_drawn_frame = host_frame() + 1;
+    }
     if (hud_on) {
         hud_frame = host_frame() + 1;
     }

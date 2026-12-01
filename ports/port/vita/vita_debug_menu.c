@@ -93,12 +93,14 @@ extern int rd_gpu_tl;                    /* render/rd.c: the models turned and l
 extern int rd_vgl_gpu_tl_ok;             /* render/rd_vgl.c: its pool and shader made */
 extern int rd_vgl_tl_mode;
 extern int vita_measure_busy(void);      /* vita_measure.c: the online plan's measure of the game's state */
+extern int vita_state_test_busy(void);   /* net_state.c: rollback's save and restore checked */
+extern void vita_state_test_start(void);
 extern void vita_measure_start(void);
 extern int net_stun_running(void);       /* net_stun.c: the online plan's NAT test */
 extern int net_stun_start(void);
 extern const char* net_stun_verdict(void);               /* render/rd_vgl.c: 1 the GPU's vertex shader, 2 expanded on the render thread */
 
-enum { IT_LIFE, IT_CPU1, IT_GAUGE, IT_STAGE, IT_BOSS, IT_STAFF, IT_LOGO, IT_ATTRACT, IT_OVERLAY, IT_PROFILE, IT_GPU_TL, IT_MEASURE, IT_NETTEST, IT_RESTART, IT_CLOSE, ITEMS };
+enum { IT_LIFE, IT_CPU1, IT_GAUGE, IT_STAGE, IT_BOSS, IT_STAFF, IT_LOGO, IT_ATTRACT, IT_OVERLAY, IT_PROFILE, IT_GPU_TL, IT_MEASURE, IT_ROLLBACK, IT_NETTEST, IT_RESTART, IT_CLOSE, ITEMS };
 
 static int open, sel;
 static unsigned prev;
@@ -153,6 +155,9 @@ static void line_of(int i, char* buf, int n) {
         break;
     case IT_MEASURE:
         snprintf(buf, n, "MEASURE GAME STATE (LOG) %s", vita_measure_busy() ? "..." : "");
+        break;
+    case IT_ROLLBACK:
+        snprintf(buf, n, "ROLLBACK TEST (LOG) %s", vita_state_test_busy() ? "..." : "");
         break;
     case IT_NETTEST:
         snprintf(buf, n, "NET TEST: %s", net_stun_verdict()[0] ? net_stun_verdict() : "STUN / NAT (LOG)");
@@ -268,6 +273,11 @@ static void act(int i, int dir) {
         /* in a fight: 10 s, the game stuttering at each sample (the RAM hashed) */
         vita_measure_start();
         snprintf(note, sizeof note, "MEASURING: 10 S, SEE MVC2.LOG");
+        break;
+    case IT_ROLLBACK:
+        /* in a fight, alone: 8 runs 3 s apart, the game stopping a third of a second at each */
+        vita_state_test_start();
+        snprintf(note, sizeof note, "ROLLBACK TEST: 25 S, SEE MVC2.LOG");
         break;
     case IT_NETTEST:
         if (net_stun_start()) {

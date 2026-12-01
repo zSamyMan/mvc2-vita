@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define NET_MAGIC 0x4e32564du      /* "MV2N" */
-#define NET_VERSION 5
+#define NET_VERSION 6
 
 enum {
     P_BEACON = 1, P_JOIN, P_ACCEPT, P_REFUSE, P_PING, P_PONG, P_LEAVE,
@@ -40,7 +40,7 @@ typedef struct {
     uint8_t unlock;     /* the host's SECRET_FACTOR=UNLOCKED */
     uint8_t card;       /* a memory card follows (0: the host has none, a blank one) */
     uint8_t delay;      /* the frames between a control's reading and its frame (from the round trip) */
-    uint8_t pad;
+    uint8_t netcode;    /* the host's ONLINE box: 1 rollback, 0 delay */
 } NET_SESSION;
 
 #define NET_DELAY_MIN 2

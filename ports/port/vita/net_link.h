@@ -3,8 +3,6 @@
  * one console or to every one in reach, and the next one received, whatever carries them.
  *
  *   net_link_adhoc  the PS Vita's AdHoc (net_adhoc.c): the consoles nearby, no access point
- *   net_link_udp    UDP over the Wi-Fi network the console is on (net_udp.c): the consoles on the same network found by
- *                   broadcast
  *   net_link_online the internet (net_online.c): the rooms on a public MQTT broker, a UDP hole punched between the two
  *                   consoles, the broker relaying when none can be
  *
@@ -17,11 +15,11 @@
 #include <stdint.h>
 
 typedef struct {
-    uint8_t b[8];       /* AdHoc: the MAC's 6 bytes; UDP: the IPv4 address and port, in network order */
+    uint8_t b[8];       /* AdHoc: the MAC's 6 bytes; online: the peer's slot */
 } NET_ADDR;
 
 typedef struct {
-    const char* name;           /* "AdHoc", "Wi-Fi" */
+    const char* name;           /* "AdHoc", "Online" */
     /* the link up (blocking: the system's dialog, the network's start): 1 when it is; why not in *why */
     int (*open)(const char** why);
     void (*close)(void);
@@ -34,7 +32,7 @@ typedef struct {
     unsigned join_us;           /* a JOIN's wait for the host's answer (0: 3 s; the internet's pairing takes longer) */
 } NET_LINK;
 
-extern const NET_LINK net_link_adhoc, net_link_udp, net_link_online;
+extern const NET_LINK net_link_adhoc, net_link_online;
 
 static inline int net_addr_same(const NET_ADDR* a, const NET_ADDR* b) {
     int i;

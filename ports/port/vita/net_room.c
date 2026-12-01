@@ -199,7 +199,7 @@ static void heard_room(const NET_ADDR* from, const HELLO* p, int open, uint64_t 
 
 static struct {
     uint32_t id, clock;
-    int unlock, card, delay;
+    int unlock, card, delay, rollback;
     uint8_t* bytes;                     /* the card, NET_CARD_BYTES */
     uint8_t have[NET_CARD_PIECES];      /* host: acked; guest: had */
     int count;                          /* of them */
@@ -235,6 +235,7 @@ static int sync_start_host(uint64_t t) {
     sync.id = sync.id != 0 ? sync.id : 1;
     sync.clock = (uint32_t)time(NULL);
     sync.unlock = host_unlock;
+    sync.rollback = vita_net_rollback_wanted();
     /* the frames between a control's reading and its frame, from the round trip (naoh-ac's rule: half of it, a frame
        of room, the rest by frames): 2 on AdHoc and a quiet network, more over the internet */
     {
@@ -248,8 +249,9 @@ static int sync_start_host(uint64_t t) {
         fclose(f);
     }
     sync.since = t;
-    host_log("net: the session %08X: the host's card %s, unlock %d, controls %d frames ahead (round trip %d ms)",
-             (unsigned)sync.id, sync.card ? "sent" : "none", sync.unlock, sync.delay, view.ping_ms);
+    host_log("net: the session %08X: the host's card %s, unlock %d, controls %d frames ahead (round trip %d ms), %s",
+             (unsigned)sync.id, sync.card ? "sent" : "none", sync.unlock, sync.delay, view.ping_ms,
+             sync.rollback ? "rollback" : "delay");
     return 1;
 }
 
@@ -354,6 +356,7 @@ static int net_main(SceSize args, void* argp) {
                 head(&p.h, P_SESSION);
                 p.session = sync.id, p.clock = sync.clock, p.unlock = (uint8_t)sync.unlock, p.card = (uint8_t)sync.card;
                 p.delay = (uint8_t)sync.delay;
+                p.netcode = (uint8_t)sync.rollback;
                 link->send(&peer, &p, sizeof p);
                 sync.last_session = t;
             }
@@ -519,6 +522,7 @@ static int net_main(SceSize args, void* argp) {
                 }
                 sync.id = p->session, sync.clock = p->clock, sync.unlock = p->unlock, sync.card = p->card;
                 sync.delay = p->delay >= NET_DELAY_MIN && p->delay <= NET_DELAY_MAX ? p->delay : NET_DELAY_MIN;
+                sync.rollback = p->netcode == 1;
                 sync.since = t;
                 if (!sync.card) {
                     sync.ready = sync_card_write();
@@ -526,8 +530,8 @@ static int net_main(SceSize args, void* argp) {
                 state = NR_SYNC;
                 set_state(NR_SYNC, "");
                 sync_progress();
-                host_log("net: the session %08X from the host: card %d, unlock %d, controls %d frames ahead",
-                         (unsigned)sync.id, sync.card, sync.unlock, sync.delay);
+                host_log("net: the session %08X from the host: card %d, unlock %d, controls %d frames ahead, %s",
+                         (unsigned)sync.id, sync.card, sync.unlock, sync.delay, sync.rollback ? "rollback" : "delay");
             }
             break;
         case P_CARD:
@@ -580,6 +584,7 @@ static int net_main(SceSize args, void* argp) {
                     set_state(NR_GO, "");
                     session_peer = from;
                     session_peer_set = 1;
+                    net_session_netcode(sync.rollback, link == &net_link_online);
                     net_session_begin(0, sync.id, sync.clock, sync.unlock, sync.delay, card_path(0));
                 }
             }
@@ -592,6 +597,7 @@ static int net_main(SceSize args, void* argp) {
                 set_state(NR_GO, "");
                 session_peer = from;
                 session_peer_set = 1;
+                net_session_netcode(sync.rollback, link == &net_link_online);
                 net_session_begin(1, sync.id, sync.clock, sync.unlock, sync.delay, NULL);
             }
             break;

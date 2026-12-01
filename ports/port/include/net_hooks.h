@@ -6,12 +6,15 @@
 #ifndef NET_HOOKS_H
 #define NET_HOOKS_H
 
-/* 1 when VERSUS on the main menu is the port's (the AdHoc rooms' menu, on a PS Vita handheld), 0 for the game's own
-   Versus (a PS TV's: two pads on one console) */
+/* 1 when VERSUS on the main menu is the port's (the rooms' menu), 0 for the game's own Versus (none, or its LOCAL
+   just taken) */
 int host_net_wanted(void);
 /* the rooms' menu, the game waiting on it (its screen faded out to black before, faded in after); sound the game's
-   system sound (na_req: 1 the cursor, 2 a choice, 3 back); 1 when it ran */
+   system sound (na_req: 1 the cursor, 2 a choice, 3 back); 1 when it ran, 2 when a session starts, 3 for LOCAL (the
+   game's own Versus, two pads on one console: a PS TV's) */
 int host_net_versus(void (*sound)(unsigned char));
+/* 1 from the rooms' menu's LOCAL to the Versus decided (both sides in, without their buttons) */
+int host_net_local(void);
 /* a session between two consoles (the same on both, frame by frame): 0 none, 1 on the way to VERSUS (the main menu
    takes it at once), 2 the Versus begun (back on the main menu, the session is over) */
 int host_net_session(void);

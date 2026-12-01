@@ -259,3 +259,17 @@ void mdmFinish(void) {
 Sint32 ntInfIsNetworkInfo(void) {
     return NTD_ERR_NOINFO;
 }
+
+/* the pads' last buttons and the general timer's start, for a rollback's save (vita/net_state.c) */
+int shinobi_state_regions(void** at, size_t* size, const char** name, int max) {
+    int n = 0;
+    if (n < max) {
+        at[n] = pads, size[n] = sizeof pads, name[n] = "pads";
+        n++;
+    }
+    if (n < max) {
+        at[n] = &tmr_base, size[n] = sizeof tmr_base, name[n] = "tmr_base";
+        n++;
+    }
+    return n;
+}

@@ -16,6 +16,9 @@ enum { NS_OFF, NS_BOOT, NS_VERSUS };    /* none; the game starting, on its way t
 /* from the rooms' thread: the session's start (the program started again at the main loop's next frame) and its
    packets */
 void net_session_begin(int host, uint32_t session, uint32_t clock, int unlock, int delay, const char* card_path);
+/* before it: the host's netcode (1 rollback) and whether the link is the internet's (the ONLINE boxes apply) */
+void net_session_netcode(int rollback, int online);
+int vita_net_rollback_wanted(void);     /* the ONLINE box's netcode, for the host to send */
 void net_session_packet(const void* buf, int len);
 void net_session_tick(uint64_t now_us);    /* the rooms' thread, each pass: the last input packet sent again */
 /* the session over (the program started again on this console's own card and settings) */

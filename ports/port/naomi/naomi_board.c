@@ -271,11 +271,28 @@ void host_poll(void) {
     }
 }
 
+/* the PS Vita's rollback (vita/net_state.c): the game thread's registers and stack kept as it gives way, and put back
+   when woken after a restore; a resimulated frame not handed to the renderer */
+int vita_state_save_ctx(void) __attribute__((weak));
+void vita_state_after_switch(void) __attribute__((weak));
+int vita_state_resim(void) __attribute__((weak));
+void rd_begin_frame(void);
+
 void nlWaitVSync(void) {
     x87_check();
-    nl_tex_frame();
-    host_present();
+    if (vita_state_resim != NULL && vita_state_resim()) {
+        rd_begin_frame();       /* its triangles dropped: the frame is run again only for its state */
+    } else {
+        nl_tex_frame();
+        host_present();
+    }
+    if (vita_state_save_ctx != NULL && vita_state_save_ctx()) {
+        return;                 /* a restore landed: the saved frame's next one begins */
+    }
     coro_switch(host_coro);
+    if (vita_state_after_switch != NULL) {
+        vita_state_after_switch();
+    }
 }
 
 void nlInitInterrupt(void) {
@@ -399,3 +416,21 @@ int32_t nlSysMetricsCpuPowerGet(void) {
     return used;
 }
 #endif
+
+/* the board's state the game reads, for a rollback's save (vita/net_state.c) */
+int board_state_regions(void** at, size_t* size, const char** name, int max) {
+    int n = 0;
+#define REGION_OF(v)                                         \
+    if (n < max) {                                           \
+        at[n] = (void*)&(v), size[n] = sizeof(v), name[n] = #v; \
+        n++;                                                 \
+    }
+    REGION_OF(intr)
+    REGION_OF(render_done)
+    REGION_OF(frames)
+    REGION_OF(frame_polls)
+    REGION_OF(polls_frame)
+    REGION_OF(imask)
+#undef REGION_OF
+    return n;
+}

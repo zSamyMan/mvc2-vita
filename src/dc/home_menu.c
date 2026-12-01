@@ -152,7 +152,16 @@ void home_menu_select( void )
 			   black when a session starts: the program starts again) */
 			if( fade_cnt() ) return ;
 			Sys->timer2 = 0 ;
-			if( host_net_versus( na_req ) != 2 ) fade_set( 0xff000000, 15, FADE_IN ) ;
+			switch( host_net_versus( na_req ) ){
+			case 2 :	/* a session: the program starts again */
+				break ;
+			case 3 :	/* LOCAL (a PS TV's two pads): the game's own Versus, as decided on the ring */
+				home_menu_decide() ;
+				break ;
+			default :
+				fade_set( 0xff000000, 15, FADE_IN ) ;
+				break ;
+			}
 			return ;
 		}
 		if( host_net_session() == 2 ){
@@ -258,6 +267,7 @@ void home_menu_decide( void )
 	if( ( sw_work[0].on & KEY_START ) || home_menu_sw_ck( 0 ) ) side = 1 ;
 	if( ( sw_work[1].on & KEY_START ) || home_menu_sw_ck( 1 ) ) side += 2 ;
 	if( host_net_session() == 1 && Sys->home_mode == HOME_VERSUS ) side |= 1 ;	/* an AdHoc session: at once */
+	if( host_net_local() && Sys->home_mode == HOME_VERSUS ) side |= 3 ;	/* the rooms' menu's LOCAL: both sides */
 	if( side != 0 && Sys->home_mode == HOME_VERSUS && host_net_wanted() ){
 		/* the port's AdHoc rooms: the screen faded out first (home_menu_select opens them then) */
 		fade_set( 0xff000000, 15, FADE_OUT ) ;

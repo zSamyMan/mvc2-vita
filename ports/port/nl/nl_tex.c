@@ -973,3 +973,15 @@ void nlLoadCorePaletteData(void) {
 
 void nlFreePaletteAll(void) {
 }
+
+/* the palette and the textures' offset, for a rollback's save (vita/net_state.c) */
+int nl_tex_state_regions(void** at, size_t* size, const char** name, int max) {
+    void* a[5] = { pal_work, &pal_dirty, &pal_mode, &nl_palette_direct, &nl_tex_offset };
+    size_t s[5] = { sizeof pal_work, sizeof pal_dirty, sizeof pal_mode, sizeof nl_palette_direct, sizeof nl_tex_offset };
+    const char* nm[5] = { "pal_work", "pal_dirty", "pal_mode", "nl_palette_direct", "nl_tex_offset" };
+    int n = 0;
+    for (; n < 5 && n < max; n++) {
+        at[n] = a[n], size[n] = s[n], name[n] = nm[n];
+    }
+    return n;
+}

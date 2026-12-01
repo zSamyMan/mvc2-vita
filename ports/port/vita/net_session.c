@@ -31,8 +31,12 @@
 #include <psp2/kernel/threadmgr.h>
 #include <pthread.h>
 
+#include <psp2/display.h>
+
+#include "menu_gfx.h"
 #include "naomi_host.h"
 #include "net_proto.h"
+#include "rd_vgl.h"
 #include "net_room.h"
 #include "net_session.h"
 
@@ -58,6 +62,37 @@ static char card[256];
 static volatile int restart_req, restart_session;   /* the program to start again, in a session or not */
 static char end_why[64];
 static int fast;                        /* the program started again: straight to the mode menu (net_hooks.h) */
+static int conn_lost;                   /* the session ended by the other console gone: the CONNECTION LOST screen */
+
+/* the netcode: the ONLINE boxes (net_menu.c) and the session's (the host's choice) */
+static int want_rollback, want_frames;
+static int rollback, frames_shown;
+
+void vita_net_set_netcode(int rb, int shown) {
+    want_rollback = rb, want_frames = shown;
+}
+
+int vita_net_rollback_wanted(void) {
+    return want_rollback;
+}
+
+void net_session_netcode(int rb, int online) {
+    rollback = rb;
+    frames_shown = online && want_frames;
+}
+
+int host_hud_drawn(void);   /* nl_obj.c: the fight's gauges drawn in this frame */
+
+/* the renderer's, as a frame is handed to it (rd_vgl.c): the frames shown between the hyper gauges, in a session's
+   fight (NULL: none) */
+const char* vita_net_hud_text(void) {
+    static char text[32];
+    if (state != NS_VERSUS || !frames_shown || !host_hud_drawn()) {
+        return NULL;
+    }
+    snprintf(text, sizeof text, "DELAY %d", delay);
+    return text;
+}
 
 /* the controls: ours (sent) and the other's (had), by frame */
 static uint16_t mine[RING];
@@ -132,6 +167,7 @@ void net_session_end(const char* why) {
     if (state == NS_OFF || restart_req) {
         return;
     }
+    conn_lost = strstr(why, "stopped answering") != NULL || strstr(why, "link") != NULL;
     snprintf(end_why, sizeof end_why, "%s", why);
     restart_session = 0;
     __sync_synchronize();
@@ -147,6 +183,61 @@ void net_session_test_restart(void) {
     host_log("net: the program to start again (the debug menu's test)");
 }
 
+/* ---- CONNECTION LOST: the fight's last frame faded to black, the words in the fight's colours (the gauges' and
+   the "VERY GOOD"'s), then black again before the program starts over ---- */
+
+void sdl_audio_frame(void);
+
+static volatile int lost_fade, lost_words;     /* the black over the frame (0-255), the words' alpha */
+
+static unsigned with_alpha(unsigned c, int a) {
+    return (c & 0x00ffffffu) | (unsigned)((c >> 24) * (unsigned)a / 255u) << 24;
+}
+
+static void lost_draw(void) {
+    int a = lost_words;
+    mg_begin();
+    rd_vgl_redraw_game();       /* the fight as it stopped */
+    mg_fill(0, 0, 960, 544, MG_RGBA(0, 0, 0, lost_fade), MG_RGBA(0, 0, 0, lost_fade));
+    if (a > 0) {
+        /* a gauge's plate behind the words: the name plates' violet, edged as they are */
+        mg_fill(0, 214, 960, 330, with_alpha(MG_RGBA(70, 20, 120, 210), a), with_alpha(MG_RGBA(25, 5, 60, 230), a));
+        mg_fill(0, 212, 960, 215, with_alpha(MG_RGBA(150, 110, 255, 255), a), with_alpha(MG_RGBA(150, 110, 255, 255), a));
+        mg_fill(0, 329, 960, 332, with_alpha(MG_RGBA(150, 110, 255, 255), a), with_alpha(MG_RGBA(150, 110, 255, 255), a));
+        mg_text("CONNECTION LOST", 480, 226, 2.2f, MG_CENTRE, with_alpha(MG_RGBA(255, 150, 240, 255), a),
+                with_alpha(MG_RGBA(150, 40, 220, 255), a), with_alpha(MG_RGBA(30, 0, 50, 255), a), 3.0f, 1);
+        mg_text("RETURNING TO THE MENU", 480, 289, 1.05f, MG_CENTRE, with_alpha(MG_RGBA(150, 240, 255, 255), a),
+                with_alpha(MG_RGBA(40, 130, 255, 255), a), with_alpha(MG_RGBA(10, 10, 45, 255), a), 2.0f, 1);
+    }
+}
+
+static void lost_done(void) {
+    mg_done();
+}
+
+static void lost_frames(int n, int fade_to, int words_to) {
+    int f0 = lost_fade, w0 = lost_words, i;
+    for (i = 1; i <= n; i++) {
+        sceDisplayWaitVblankStart();
+        sdl_audio_frame();
+        lost_fade = f0 + (fade_to - f0) * i / n;
+        lost_words = w0 + (words_to - w0) * i / n;
+    }
+}
+
+static void lost_screen(void) {
+    host_log("net: CONNECTION LOST shown");
+    lost_fade = 0, lost_words = 0;
+    mg_load();
+    rd_vgl_menu(lost_draw, lost_done);
+    lost_frames(30, 200, 0);    /* the fight dimmed */
+    lost_frames(15, 200, 255);  /* the words in */
+    lost_frames(150, 200, 255); /* held 2.5 s */
+    lost_frames(30, 255, 0);    /* all black */
+    rd_vgl_menu(NULL, NULL);
+    mg_free();
+}
+
 /* the main loop's, before a frame: the program started again when asked, in the session or out of it */
 void vita_net_before_frame(void) {
     int i;
@@ -154,6 +245,10 @@ void vita_net_before_frame(void) {
         return;
     }
     restart_req = 0;
+    if (!restart_session && conn_lost && state == NS_VERSUS) {
+        lost_screen();
+    }
+    conn_lost = 0;
     if (own_unlock < 0) {
         own_unlock = host_unlock;
     }

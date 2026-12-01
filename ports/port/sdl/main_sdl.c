@@ -956,7 +956,14 @@ int main(int argc, char** argv) {
         }
         {
             Uint64 start = SDL_GetPerformanceCounter(), presenting = present_ticks;
+#ifdef __vita__
+            {
+                extern void vita_state_frame(HOST_INPUT * in);  /* vita/net_state.c: the frame, a rollback test's around it */
+                vita_state_frame(&input);
+            }
+#else
             naomi_run_frame();
+#endif
 #ifdef __vita__
             {
                 Uint64 a0 = SDL_GetPerformanceCounter();

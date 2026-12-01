@@ -1,0 +1,463 @@
+/*
+ * net_state.c  Rollback's first stage (ports/MULTIPLAYER.md): the game's whole state saved between two frames and
+ * put back, and the debug menu's ROLLBACK TEST that proves it.
+ *
+ * What a frame's state is here:
+ *   - the game's statics: its data and bss (dc_program.span, 1.37 MB);
+ *   - the Dreamcast's RAM it runs in (32 MB at 0x8C000000);
+ *   - the game's thread, stopped in nlWaitVSync between two frames: its registers (r4-r11, sp, lr, d8-d15, FPSCR:
+ *     the ones a call keeps; newlib's setjmp leaves the VFP's out) and its stack from there up. The game thread saves
+ *     them itself at the frame's end (naomi_board.c's nlWaitVSync asks vita_state_save_ctx), and puts them back
+ *     itself when woken for the frame after a restore (vita_state_after_switch): the stack copied back from a frame
+ *     48 KB further down, then the registers loaded, which lands in vita_state_save_ctx as it was;
+ *   - the port's statics the game reads (the board's frame count and timer, its interrupt handlers and mask, the pads'
+ *     last buttons, the general timer, the palette, the library's random numbers).
+ *
+ * The test (in a fight, alone: not in a session), every 3 s, 8 times: the state saved at a frame T, the frames T and
+ * T+1 run (their controls kept) and the state there (A) kept; then the state of T put back and the same two frames
+ * run again, unseen and unheard (resim: not handed to the renderer, the sound's frame not run), and the state compared
+ * with A. The same means the save holds everything the game's frames depend on (a rollback's resimulation would come
+ * out right); a difference names the bytes (the game's data or bss by offset, the RAM by address, the port's by
+ * name). The cost of a save and of a restore is logged too. The game stops for about a third of a second at each.
+ */
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
+
+#include "naomi_host.h"
+#include "naomi_input.h"
+
+void naomi_run_frame(void);
+int vita_net_active(void);
+
+/* ---- the game thread's registers and stack ---- */
+
+typedef struct {
+    uint32_t w[27];     /* r4-r11, sp, lr; d8-d15; FPSCR */
+} CTX;
+
+/* the registers a call keeps into c: 0 now, 1 when ctx_load lands here again */
+__attribute__((naked, noinline, returns_twice)) static int ctx_save(CTX* c) {
+    (void)c;
+    __asm__ volatile(
+        "mov ip, sp\n"
+        "stmia r0!, {r4-r11, ip, lr}\n"
+        "vstmia r0!, {d8-d15}\n"
+        "vmrs r1, fpscr\n"
+        "str r1, [r0]\n"
+        "movs r0, #0\n"
+        "bx lr\n");
+}
+
+__attribute__((naked, noinline, noreturn)) static void ctx_load(const CTX* c) {
+    (void)c;
+    __asm__ volatile(
+        "ldmia r0!, {r4-r11, ip, lr}\n"
+        "vldmia r0!, {d8-d15}\n"
+        "ldr r1, [r0]\n"
+        "vmsr fpscr, r1\n"
+        "mov sp, ip\n"
+        "movs r0, #1\n"
+        "bx lr\n");
+}
+
+static volatile int want_ctx, have_ctx, want_restore, resim;
+static CTX ctx;
+static uint8_t* stack_copy;
+static uint32_t stack_len, stack_room, stack_most;
+static uintptr_t stack_top, ctx_sp;
+
+/* the game thread, in nlWaitVSync before it gives way: its registers and stack kept when asked; 1 when a restore
+   landed here (the frame after the saved one begins: nlWaitVSync returns at once) */
+int vita_state_save_ctx(void) {
+    uint32_t len;
+    if (!want_ctx) {
+        return 0;
+    }
+    if (ctx_save(&ctx) != 0) {
+        return 1;
+    }
+    if (stack_top == 0) {
+        SceKernelThreadInfo ti;
+        memset(&ti, 0, sizeof ti);
+        ti.size = sizeof ti;
+        if (sceKernelGetThreadInfo(0, &ti) < 0) {
+            want_ctx = 0;
+            return 0;
+        }
+        stack_top = (uintptr_t)ti.stack + ti.stackSize;
+    }
+    ctx_sp = ctx.w[8];
+    len = (uint32_t)(stack_top - ctx_sp);
+    if (len > stack_room) {
+        free(stack_copy);
+        stack_room = (len + 0xFFFu) & ~0xFFFu;
+        stack_copy = malloc(stack_room);
+        if (stack_copy == NULL) {
+            stack_room = 0;
+            want_ctx = 0;
+            return 0;
+        }
+    }
+    memcpy(stack_copy, (const void*)ctx_sp, len);
+    stack_len = len;
+    stack_most = len > stack_most ? len : stack_most;
+    want_ctx = 0;
+    have_ctx = 1;
+    return 0;
+}
+
+/* the stack copied back, from a frame below all of it, then the registers: never returns */
+__attribute__((noinline, noreturn)) static void restore_copy(volatile uint8_t* below) {
+    uintptr_t sp;
+    __asm__ volatile("mov %0, sp" : "=r"(sp));
+    (void)below;
+    if (sp + 256 > ctx_sp) {
+        host_log("state: the stack can't be put back (sp %08X, saved %08X)", (unsigned)sp, (unsigned)ctx_sp);
+        abort();
+    }
+    memcpy((void*)ctx_sp, stack_copy, stack_len);
+    ctx_load(&ctx);
+}
+
+__attribute__((noinline, noreturn)) static void restore_jump(void) {
+    volatile uint8_t pad[48 * 1024];
+    pad[0] = 0;
+    restore_copy(pad);
+}
+
+/* the game thread, woken in nlWaitVSync: the saved frame's registers and stack back when a restore asked */
+void vita_state_after_switch(void) {
+    if (!want_restore) {
+        return;
+    }
+    want_restore = 0;
+    restore_jump();
+}
+
+/* a resimulated frame: not handed to the renderer, nor its textures' frame counted (naomi_board.c) */
+int vita_state_resim(void) {
+    return resim;
+}
+
+/* ---- the port's statics the game reads ---- */
+
+#define REGIONS 16
+
+typedef struct {
+    void* at;
+    size_t size;
+    const char* name;
+} REGION;
+
+int board_state_regions(void** at, size_t* size, const char** name, int max);    /* naomi_board.c */
+int shinobi_state_regions(void** at, size_t* size, const char** name, int max);  /* dc_shinobi.c */
+int nl_tex_state_regions(void** at, size_t* size, const char** name, int max);   /* nl_tex.c */
+extern uint32_t nl_random_next;
+
+static REGION regions[REGIONS];
+static int nregions;
+static size_t regions_bytes;
+
+static void regions_find(void) {
+    void* at[REGIONS];
+    size_t size[REGIONS];
+    const char* name[REGIONS];
+    int n = 0, i;
+    if (nregions > 0) {
+        return;
+    }
+    n += board_state_regions(at + n, size + n, name + n, REGIONS - n);
+    n += shinobi_state_regions(at + n, size + n, name + n, REGIONS - n);
+    n += nl_tex_state_regions(at + n, size + n, name + n, REGIONS - n);
+    if (n < REGIONS) {
+        at[n] = &nl_random_next, size[n] = sizeof nl_random_next, name[n] = "nl_random_next";
+        n++;
+    }
+    regions_bytes = 0;
+    for (i = 0; i < n; i++) {
+        regions[i].at = at[i], regions[i].size = size[i], regions[i].name = name[i];
+        regions_bytes += size[i];
+    }
+    nregions = n;
+}
+
+static void regions_save(uint8_t* out) {
+    int i;
+    for (i = 0; i < nregions; i++) {
+        memcpy(out, regions[i].at, regions[i].size);
+        out += regions[i].size;
+    }
+}
+
+static void regions_load(const uint8_t* in) {
+    int i;
+    for (i = 0; i < nregions; i++) {
+        memcpy(regions[i].at, in, regions[i].size);
+        in += regions[i].size;
+    }
+}
+
+/* ---- the test ---- */
+
+#define TEST_RUNS 8
+#define TEST_EVERY 180      /* frames between two */
+#define RAM_BLOCK 1024
+#define RAM_BLOCKS (NAOMI_RAM_SIZE / RAM_BLOCK)
+
+static volatile int test_asked;
+static int testing, phase, runs_left, run_no;
+static unsigned next_at;
+static HOST_INPUT rec[2];
+static uint8_t *span_s, *span_a, *reg_s, *reg_a, *ram_s, *ram_changed;
+static uint32_t* ram_hash_a;
+static int passes, fails;
+
+void vita_state_test_start(void) {
+    test_asked = 1;
+}
+
+int vita_state_test_busy(void) {
+    return testing || test_asked;
+}
+
+static uint32_t span_size(void) {
+    const HOST_SPAN* s = &dc_program.span;
+    return (uint32_t)(s->data_end - s->data) + (uint32_t)(s->bss_end - s->bss);
+}
+
+static void span_save(uint8_t* out) {
+    const HOST_SPAN* s = &dc_program.span;
+    size_t nd = (size_t)(s->data_end - s->data);
+    memcpy(out, s->data, nd);
+    memcpy(out + nd, s->bss, (size_t)(s->bss_end - s->bss));
+}
+
+static void span_load(const uint8_t* in) {
+    const HOST_SPAN* s = &dc_program.span;
+    size_t nd = (size_t)(s->data_end - s->data);
+    memcpy(s->data, in, nd);
+    memcpy(s->bss, in + nd, (size_t)(s->bss_end - s->bss));
+}
+
+static uint32_t block_hash(const uint32_t* p) {
+    uint32_t a = 0x811C9DC5u, b = 0x9E3779B9u;
+    unsigned i;
+    for (i = 0; i < RAM_BLOCK / 4; i += 2) {
+        a = (a ^ p[i]) * 0x01000193u;
+        b = (b ^ p[i + 1]) * 0x85EBCA77u;
+    }
+    return a ^ (b << 13 | b >> 19);
+}
+
+static void test_stop(void) {
+    free(span_s), free(span_a), free(reg_s), free(reg_a), free(ram_s), free(ram_changed), free(ram_hash_a);
+    span_s = span_a = reg_s = reg_a = ram_s = ram_changed = NULL;
+    ram_hash_a = NULL;
+    testing = 0;
+    host_log("state: ROLLBACK TEST over: %d of %d runs the same after the restore", passes, passes + fails);
+}
+
+static int test_begin(void) {
+    uint32_t n = span_size();
+    regions_find();
+    span_s = malloc(n), span_a = malloc(n);
+    reg_s = malloc(regions_bytes), reg_a = malloc(regions_bytes);
+    ram_s = malloc(NAOMI_RAM_SIZE);
+    ram_changed = malloc(RAM_BLOCKS);
+    ram_hash_a = malloc(RAM_BLOCKS * 4);
+    if (!span_s || !span_a || !reg_s || !reg_a || !ram_s || !ram_changed || !ram_hash_a) {
+        host_log("state: ROLLBACK TEST: no memory for the copies (%u KB)", (unsigned)((2 * n + NAOMI_RAM_SIZE) >> 10));
+        test_stop();
+        return 0;
+    }
+    testing = 1, phase = 0, runs_left = TEST_RUNS, run_no = 0, passes = fails = 0;
+    next_at = host_frame() + 30;
+    host_log("state: ROLLBACK TEST: %d runs, %d frames apart (the game's data and bss %u KB, the port's %u bytes in %d "
+             "pieces)", TEST_RUNS, TEST_EVERY, (unsigned)(n >> 10), (unsigned)regions_bytes, nregions);
+    return 1;
+}
+
+/* the spans' bytes that differ from a, as up to 12 ranges (the game's data or bss and their offsets: nm names them) */
+static int span_diff(const uint8_t* a) {
+    const HOST_SPAN* s = &dc_program.span;
+    uint32_t nd = (uint32_t)(s->data_end - s->data), n = span_size(), o = 0, told = 0, ranges = 0, bytes = 0;
+    while (o + 4 <= n) {
+        const uint8_t* p = o < nd ? (const uint8_t*)s->data + o : (const uint8_t*)s->bss + (o - nd);
+        uint32_t first, last;
+        if (memcmp(p, a + o, 4) == 0) {
+            o += 4;
+            continue;
+        }
+        first = last = o;
+        /* the range: on while the next difference is within 64 bytes */
+        while (o + 4 <= n && o - last <= 64) {
+            const uint8_t* q = o < nd ? (const uint8_t*)s->data + o : (const uint8_t*)s->bss + (o - nd);
+            if (memcmp(q, a + o, 4) != 0) {
+                last = o;
+                bytes += 4;
+            }
+            o += 4;
+        }
+        ranges++;
+        if (told < 12) {
+            host_log("state:   differs: the game's %s +%X..+%X", first < nd ? "data" : "bss",
+                     (unsigned)(first < nd ? first : first - nd), (unsigned)((last < nd ? last : last - nd) + 4));
+            told++;
+        }
+    }
+    if (ranges > 0) {
+        host_log("state:   the game's data and bss: %u bytes differ in %u ranges", (unsigned)bytes, (unsigned)ranges);
+    }
+    return ranges > 0;
+}
+
+static int regions_diff(const uint8_t* a) {
+    int i, bad = 0;
+    for (i = 0; i < nregions; i++) {
+        if (memcmp(regions[i].at, a, regions[i].size) != 0) {
+            host_log("state:   differs: the port's %s", regions[i].name);
+            bad = 1;
+        }
+        a += regions[i].size;
+    }
+    return bad;
+}
+
+static double ms(uint64_t a, uint64_t b) {
+    return (b - a) / 1000.0;
+}
+
+/* the main loop's frame: naomi_run_frame, and the test's work around it while one runs */
+void vita_state_frame(HOST_INPUT* in) {
+    const uint8_t* ram = (const uint8_t*)(uintptr_t)NAOMI_RAM_BASE;
+    if (test_asked && !testing) {
+        test_asked = 0;
+        if (vita_net_active()) {
+            host_log("state: ROLLBACK TEST: not in a session");
+        } else {
+            test_begin();
+        }
+    }
+    if (!testing) {
+        naomi_run_frame();
+        return;
+    }
+    switch (phase) {
+    case 0:     /* the frame before T: the game thread keeps its registers and stack as it ends */
+        if (host_frame() >= next_at) {
+            have_ctx = 0;
+            want_ctx = 1;
+            phase = 1;
+        }
+        naomi_run_frame();
+        return;
+    case 1: {   /* T: the rest saved, then T run */
+        uint64_t t0, t1, t2, t3;
+        if (!have_ctx) {
+            host_log("state: ROLLBACK TEST: the game's registers not kept (a frame without nlWaitVSync)");
+            want_ctx = 0;
+            phase = 0;
+            next_at = host_frame() + TEST_EVERY;
+            naomi_run_frame();
+            return;
+        }
+        t0 = sceKernelGetProcessTimeWide();
+        span_save(span_s);
+        t1 = sceKernelGetProcessTimeWide();
+        span_save(span_a);      /* again, into a second buffer: a save's cost once the memory is warm */
+        t2 = sceKernelGetProcessTimeWide();
+        regions_save(reg_s);
+        memcpy(ram_s, ram, NAOMI_RAM_SIZE);
+        t3 = sceKernelGetProcessTimeWide();
+        run_no++;
+        host_log("state: run %d at frame %u: the game's data and bss saved in %.2f ms (%.2f again), its stack %u bytes "
+                 "(the most %u), the RAM's copy %.1f ms", run_no, host_frame(), ms(t0, t1), ms(t1, t2),
+                 (unsigned)stack_len, (unsigned)stack_most, ms(t2, t3));
+        rec[0] = *in;
+        naomi_run_frame();
+        phase = 2;
+        return;
+    }
+    case 2:     /* T+1 */
+        rec[1] = *in;
+        naomi_run_frame();
+        phase = 3;
+        return;
+    case 3: {   /* T+2: the state A kept; T's put back, T and T+1 run again unseen; compared */
+        HOST_INPUT now = *in;
+        uint64_t t0, t1, t2, t3, t4;
+        unsigned i, changed = 0, ram_bad = 0, first_bad = 0;
+        int bad;
+        t0 = sceKernelGetProcessTimeWide();
+        span_save(span_a);
+        regions_save(reg_a);
+        for (i = 0; i < RAM_BLOCKS; i++) {
+            ram_changed[i] = memcmp(ram + (size_t)i * RAM_BLOCK, ram_s + (size_t)i * RAM_BLOCK, RAM_BLOCK) != 0;
+            if (ram_changed[i]) {
+                ram_hash_a[i] = block_hash((const uint32_t*)(const void*)(ram + (size_t)i * RAM_BLOCK));
+                changed++;
+            }
+        }
+        t1 = sceKernelGetProcessTimeWide();
+        /* the restore: the spans, the port's, the RAM's changed blocks; the game thread's own when it is woken */
+        span_load(span_s);
+        regions_load(reg_s);
+        for (i = 0; i < RAM_BLOCKS; i++) {
+            if (ram_changed[i]) {
+                memcpy((void*)(uintptr_t)(NAOMI_RAM_BASE + i * RAM_BLOCK), ram_s + (size_t)i * RAM_BLOCK, RAM_BLOCK);
+            }
+        }
+        want_restore = 1;
+        t2 = sceKernelGetProcessTimeWide();
+        resim = 1;
+        *in = rec[0];
+        naomi_run_frame();
+        *in = rec[1];
+        naomi_run_frame();
+        resim = 0;
+        *in = now;
+        t3 = sceKernelGetProcessTimeWide();
+        host_log("state: run %d: the restore %.2f ms (%u KB of the RAM changed in the two frames), the two frames run "
+                 "again in %.2f ms", run_no, ms(t1, t2), changed, ms(t2, t3));
+        bad = span_diff(span_a);
+        bad |= regions_diff(reg_a);
+        for (i = 0; i < RAM_BLOCKS; i++) {
+            const uint32_t* p = (const uint32_t*)(const void*)(ram + (size_t)i * RAM_BLOCK);
+            int differs = ram_changed[i] ? block_hash(p) != ram_hash_a[i]
+                                         : memcmp(p, ram_s + (size_t)i * RAM_BLOCK, RAM_BLOCK) != 0;
+            if (differs) {
+                if (ram_bad++ < 8) {
+                    host_log("state:   differs: the RAM's block %08X (%s in the first run)",
+                             (unsigned)(NAOMI_RAM_BASE + i * RAM_BLOCK), ram_changed[i] ? "changed" : "unchanged");
+                }
+                first_bad = first_bad ? first_bad : NAOMI_RAM_BASE + i * RAM_BLOCK;
+            }
+        }
+        if (ram_bad > 0) {
+            host_log("state:   the RAM: %u KB differ (the first at %08X)", ram_bad, first_bad);
+            bad = 1;
+        }
+        t4 = sceKernelGetProcessTimeWide();
+        if (bad) {
+            fails++;
+        } else {
+            passes++;
+        }
+        host_log("state: run %d: %s (compared in %.1f ms; the state A taken in %.1f ms)", run_no,
+                 bad ? "DIFFERENT after the restore" : "the same after the restore", ms(t3, t4), ms(t0, t1));
+        naomi_run_frame();      /* T+2, on the state the second run made */
+        phase = 0;
+        next_at = host_frame() + TEST_EVERY;
+        if (--runs_left == 0) {
+            test_stop();
+        }
+        return;
+    }
+    }
+}

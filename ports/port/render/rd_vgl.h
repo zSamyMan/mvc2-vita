@@ -34,6 +34,8 @@ typedef struct {
     unsigned rgba;
 } RD2D_VTX;
 void rd_vgl_2d_draw(unsigned tex, const RD2D_VTX* v, int n);
+/* in draw only: the game's last frame drawn again under what follows (the game waiting, none made since) */
+void rd_vgl_redraw_game(void);
 
 /* a system dialog (the trophies' setup) up: the swaps update it while on */
 void rd_vgl_dialog(int on);
