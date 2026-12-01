@@ -61,7 +61,7 @@ See [ports/README.md](ports/README.md): VitaSDK with vitaGL, then CMake and Ninj
                    port needs to load the program's data
 
 ## Credits
-- [Rinnegatamante](https://github.com/Rinnegatamante) for VitaGL and VitaShaRK/ShaRKBR33D
+- [Rinnegatamante](https://github.com/Rinnegatamante) for VitaGL, VitaShaRK/ShaRKBR33D and NoTrpDrm
 - [Giblet](https://github.com/gibletto) for the original MvC2 decompilation and 3DS port which this version is based of
 - The [VitaSDK](https://vitasdk.org/) team
 
