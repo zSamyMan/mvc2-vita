@@ -106,6 +106,7 @@ typedef struct {
     RD_STATE s;
     int list, first, count;
     uint8_t clamp, offs;        /* some vertex has a sprite's UV bounds; some an offset colour: the programs that do them */
+    uint16_t tl;                /* not 0: a model the GPU turns and lights, tl_draws[tl - 1] (no vertices of its own) */
     struct TEX* tex;
 } BATCH;
 
@@ -177,10 +178,15 @@ typedef struct {
     unsigned tris, batches, uploads, upload_kb, binds;
     uint64_t slow_total, slow[6];
     uint64_t part_us[4], part_worst[4];     /* prepare's: depth table, opaque and punch, translucent cut and sort, add */
+    unsigned tl_groups, tl_tris;    /* the models the GPU turned and lit */
     unsigned last_vcount;
     uint64_t last_swap;
 } PERF;
 static PERF perf;
+/* the GPU's models' meshes (see rd_gpu_mesh_make), for the log */
+static uint32_t mesh_pool_size = 4u << 20;
+static unsigned mesh_count, mesh_full;
+int rd_vgl_gpu_tl_ok;               /* the pool and the shader made: rd_gpu_tl may be turned on (the debug menu) */
 static volatile uint64_t game_wait_us;
 static uint64_t report_us;
 /* the slowest single GL step of the window over 20 ms, and what it was */
@@ -249,6 +255,11 @@ static void perf_report(int now) {
     memset(tl_us, 0, sizeof tl_us);
     memset(cut_us, 0, sizeof cut_us);
     memset(cut_stats, 0, sizeof cut_stats);
+    if (rd_vgl_gpu_tl_ok) {
+        host_log("vgl: models on the GPU: %.1f groups, %u tris a frame%s; %u meshes in %u KB of %u KB, %u not made for "
+                 "want of room", (double)perf.tl_groups / n, perf.tl_tris / n, rd_gpu_tl ? "" : " (off)", mesh_count,
+                 (unsigned)((mesh_pool_size - rd_gpu_mesh_room()) >> 10), (unsigned)(mesh_pool_size >> 10), mesh_full);
+    }
     host_log("vgl: prepare's parts a frame (worst): depth %.2f (%.1f), opaque %.2f (%.1f), translucent cuts %.2f (%.1f), "
              "translucent add %.2f (%.1f)", perf.part_us[0] / 1000.0 / n, perf.part_worst[0] / 1000.0,
              perf.part_us[1] / 1000.0 / n, perf.part_worst[1] / 1000.0, perf.part_us[2] / 1000.0 / n,
@@ -441,7 +452,7 @@ int rd_vgl_overlay_shown(void) {
    waited for the GPU to finish the frame before: the render thread lost its overlap (GL 3 to 8.5 ms, 46 to 50 fps
    on stage 4 while the menu was open) */
 #define DM_W 304
-#define DM_H 172
+#define DM_H 184
 #define DM_GAP 6
 static GLuint dmenu_ring[2], dmenu_tex;
 static int dmenu_at;
@@ -838,11 +849,318 @@ static void depth_table_split(const RD_FRAME* f, int split) {
         zmax = depth_part(f, 0, g);
     }
     {
+        /* the GPU's models: the nearest 1/w of each one's bounds (their w at least the near plane's) */
+        int k;
+        for (k = 0; k < f->ngroups; k++) {
+            float wlo = f->groups[k].g.wlo;
+            if (wlo > 0.0f && 1.0f / wlo > zmax) {
+                zmax = 1.0f / wlo;
+            }
+        }
+    }
+    {
         int e;
         frexpf(zmax > 0.0f ? zmax : 1.0f, &e);
         depth_scale = ldexpf(1.0f, -e);
     }
     nz = n;
+}
+
+/* ---- models the GPU turns and lights (rd_gpu_tl, as the 3DS's back end does) ----
+ *
+ * nl_obj.c makes a model's group into a mesh once (rd_gpu_mesh_make, on the game's thread) and then sends only its
+ * matrix, light and colour each frame (rd_gpu_group): its vertices are turned, lit, widened (ASPECT_RATIO=WIDE's
+ * stage) and put on the screen by the vertex shader (vs_tl_src), with the depth and the fog's w the frame's own
+ * triangles get, and drawn where its list's triangles sent before it end. The meshes live in a pool of GPU-mapped
+ * memory; one freed goes back to it once no frame that may draw it is left on the GPU. MVC2_GPU_TL=0: none, every
+ * model drawn by the game's thread as before; MVC2_MESH_POOL: the pool's KB.
+ */
+#define MESH_MAX 1024
+#define MESH_HOLES (MESH_MAX + 1)   /* holes lie between meshes, so there are never more */
+#define MESH_STRIDE 36              /* x, y, z, u, v, the normal's x, y, z, then the vertex colour's 4 bytes */
+
+typedef struct {
+    uint16_t first, count;      /* triangles drawn with one culling */
+    uint8_t cull;               /* RD_STATE's: 2 drops a triangle of negative area on the game's screen, 3 positive */
+} MRUN;
+
+typedef struct {
+    uint32_t at, size;          /* in the pool */
+    uint32_t voff, ioff;        /* its vertices and indices, bytes from the pool's start */
+    MRUN* run;
+    int nruns, ntri, kind;
+    uint8_t live;
+    unsigned freed;             /* not 0: the frame (presented's number) it was let go in */
+} GMESH;
+
+typedef struct {
+    uint32_t lo, hi;
+} HOLE;
+
+static uint8_t* mesh_pool;
+static GMESH gmesh[MESH_MAX];
+static HOLE holes[MESH_HOLES];
+static int nholes, mesh_next, ngone;
+static uint16_t mesh_gone[MESH_MAX];
+static volatile unsigned drawn_no;  /* the render thread's: the last frame whose draw calls it has sent */
+static unsigned mesh_bytes;
+static GLuint mesh_vbo, mesh_ibo;
+static int tl_cull_flip;            /* MVC2_TL_CULLFLIP=1: the cullings the other way round (a test) */
+
+/* a group as the render thread copied it from its frame: what the vertex shader takes, and its mesh */
+typedef struct {
+    float mx[4], my[4], mw[4];  /* x * w and y * w in the game's pixels, and w, from the model's x, y, z, 1 */
+    float face[4];              /* r, g, b, a: 0 to 1 */
+    float light[4];             /* the light in the model's space, the ambient */
+    float kind[4];              /* lit, vertex colours, the colour's alpha taken (else 1) */
+    float wide[4];              /* widened (0 or 1), the players' plane's w, the camera's x times WIDE_STAGE_F */
+    uint32_t voff, ioff;
+    const MRUN* run;
+    int nruns;
+} TLDRAW;
+static TLDRAW tl_draws[RD_GPU_GROUPS];
+static int ntl;
+
+static int pool_take(uint32_t size, uint32_t* at) {
+    int i;
+    for (i = 0; i < nholes; i++) {
+        if (holes[i].hi - holes[i].lo >= size) {
+            *at = holes[i].lo;
+            holes[i].lo += size;
+            if (holes[i].lo == holes[i].hi) {
+                memmove(&holes[i], &holes[i + 1], (size_t)(nholes - i - 1) * sizeof *holes);
+                nholes--;
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void pool_give(uint32_t lo, uint32_t hi) {
+    int i = 0;
+    while (i < nholes && holes[i].lo < lo) {
+        i++;
+    }
+    if (i > 0 && holes[i - 1].hi == lo) {
+        holes[i - 1].hi = hi;
+        if (i < nholes && holes[i].lo == hi) {
+            holes[i - 1].hi = holes[i].hi;
+            memmove(&holes[i], &holes[i + 1], (size_t)(nholes - i - 1) * sizeof *holes);
+            nholes--;
+        }
+    } else if (i < nholes && holes[i].lo == hi) {
+        holes[i].lo = lo;
+    } else if (nholes < MESH_HOLES) {
+        memmove(&holes[i + 1], &holes[i], (size_t)(nholes - i) * sizeof *holes);
+        holes[i].lo = lo;
+        holes[i].hi = hi;
+        nholes++;
+    }
+}
+
+/* the freed meshes no frame left may draw: the render thread has sent three frames' draws after the frame each was
+   let go in (vitaGL keeps a frame's memory three frames; the GPU is a frame or two behind the render thread) */
+static void mesh_release(void) {
+    unsigned done = drawn_no;
+    int i, n = 0;
+    for (i = 0; i < ngone; i++) {
+        GMESH* g = &gmesh[mesh_gone[i]];
+        if ((int)(done - g->freed) < 3) {
+            mesh_gone[n++] = mesh_gone[i];
+        } else {
+            pool_give(g->at, g->at + g->size);
+            free(g->run);
+            g->run = NULL;
+            g->size = 0;
+            g->freed = 0;
+            mesh_count--;
+        }
+    }
+    ngone = n;
+}
+
+/* the pool, on the render thread at its start: 0 if there is no room for it */
+static int mesh_pool_start(void) {
+    SceUID blk;
+    void* base = NULL;
+    const char* e = getenv("MVC2_MESH_POOL");
+    if (e != NULL) {
+        int kb = atoi(e);
+        mesh_pool_size = (uint32_t)(kb < 256 ? 256 : kb > 16384 ? 16384 : kb) << 10;
+    }
+    mesh_pool_size = (mesh_pool_size + 0xFFFFF) & ~0xFFFFFu;
+    blk = sceKernelAllocMemBlock("vgl_meshes", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, mesh_pool_size, NULL);
+    if (blk < 0 || sceKernelGetMemBlockBase(blk, &base) < 0 ||
+        sceGxmMapMemory(base, mesh_pool_size, SCE_GXM_MEMORY_ATTRIB_READ) < 0) {
+        host_log("vgl: no GPU-mapped memory for the models' meshes (%08X): every model drawn by the game's thread", blk);
+        return 0;
+    }
+    mesh_pool = base;
+    holes[0].lo = 0;
+    holes[0].hi = mesh_pool_size;
+    nholes = 1;
+    /* buffer objects over the pool: the draws read it where it lies (offsets in it), nothing copied */
+    glGenBuffers(1, &mesh_vbo);
+    glGenBuffers(1, &mesh_ibo);
+    glBindBuffer(GL_ARRAY_BUFFER, mesh_vbo);
+    vglBufferData(GL_ARRAY_BUFFER, mesh_pool);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh_ibo);
+    vglBufferData(GL_ELEMENT_ARRAY_BUFFER, mesh_pool);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    return 1;
+}
+
+static uint32_t align16(uint32_t n) {
+    return (n + 15) & ~15u;
+}
+
+/* on the game's thread */
+int rd_gpu_mesh_make(const NL_MESH* m) {
+    uint32_t vbytes, ibytes, at, size;
+    MRUN* run;
+    int id, i, nr = 0, ntri = 0;
+    if (!rd_gpu_tl || mesh_pool == NULL || m->kind < RD_GPU_UNLIT || m->kind > RD_GPU_LIT || m->nv <= 0 ||
+        m->nv > 65536 || m->ntri <= 0 || m->ntri > 65535 || m->nspan <= 0) {
+        return -1;
+    }
+    for (i = 0; i < m->ntri * 3; i++) {
+        if (m->idx[i] >= m->nv) {
+            return -1;
+        }
+    }
+    for (i = 0; i < m->nspan; i++) {
+        if (m->span[i].first + m->span[i].count > m->ntri) {
+            return -1;
+        }
+    }
+    mesh_release();
+    for (i = 0; i < MESH_MAX && (gmesh[mesh_next].live || gmesh[mesh_next].size != 0); i++) {
+        mesh_next = (mesh_next + 1) % MESH_MAX;
+    }
+    vbytes = align16((uint32_t)m->nv * MESH_STRIDE);
+    ibytes = align16((uint32_t)m->ntri * 6);
+    size = vbytes + ibytes;
+    if (i == MESH_MAX || (run = malloc((size_t)m->nspan * sizeof *run)) == NULL) {
+        mesh_full++;
+        return -1;
+    }
+    if (!pool_take(size, &at)) {
+        free(run);
+        mesh_full++;
+        return -1;
+    }
+    id = mesh_next;
+    {
+        /* written in order, a vertex at a time: the pool is uncached, its stores merged */
+        uint8_t* p = mesh_pool + at;
+        for (i = 0; i < m->nv; i++) {
+            const NL_MVTX* s = &m->v[i];
+            float d[9];
+            d[0] = s->x, d[1] = s->y, d[2] = s->z, d[3] = s->u, d[4] = s->v;
+            if (m->kind == RD_GPU_LIT) {
+                d[5] = s->nx, d[6] = s->ny, d[7] = s->nz;
+            } else {
+                d[5] = d[6] = d[7] = 0.0f;
+            }
+            memcpy(&d[8], &s->argb, 4);
+            memcpy(p + (size_t)i * MESH_STRIDE, d, MESH_STRIDE);
+        }
+        memcpy(p + vbytes, m->idx, (size_t)m->ntri * 6);
+    }
+    for (i = 0; i < m->nspan; i++) {
+        const NL_MSPAN* s = &m->span[i];
+        uint8_t cull = s->cull >= 2 ? s->cull : 0;
+        if (s->count == 0) {
+            continue;
+        }
+        ntri += s->count;
+        if (nr > 0 && run[nr - 1].cull == cull && run[nr - 1].first + run[nr - 1].count == s->first) {
+            run[nr - 1].count += s->count;
+        } else {
+            run[nr].first = s->first;
+            run[nr].count = s->count;
+            run[nr].cull = cull;
+            nr++;
+        }
+    }
+    gmesh[id].at = at;
+    gmesh[id].size = size;
+    gmesh[id].voff = at;
+    gmesh[id].ioff = at + vbytes;
+    gmesh[id].run = run;
+    gmesh[id].nruns = nr;
+    gmesh[id].ntri = ntri;
+    gmesh[id].kind = m->kind;
+    gmesh[id].freed = 0;
+    __sync_synchronize();
+    gmesh[id].live = 1;
+    mesh_count++;
+    mesh_bytes += size;
+    mesh_next = (id + 1) % MESH_MAX;
+    return id;
+}
+
+/* on the game's thread: drawn by no frame made from now on */
+void rd_gpu_mesh_free(int id) {
+    if (id < 0 || id >= MESH_MAX || !gmesh[id].live) {
+        return;
+    }
+    gmesh[id].live = 0;
+    gmesh[id].freed = presented + 1;    /* the frame being made, which may still draw it */
+    mesh_gone[ngone++] = (uint16_t)id;
+}
+
+uint32_t rd_gpu_mesh_room(void) {
+    uint32_t n = 0;
+    int i;
+    for (i = 0; i < nholes; i++) {
+        n += holes[i].hi - holes[i].lo;
+    }
+    return n;
+}
+
+/* on the render thread, as prepare reaches it: the group's draw, a batch of its own in its list's order */
+static void add_group(const RD_FRAME* f, const RD_GPU_DRAW* d, int list) {
+    const RD_GPU_GROUP* g = &d->g;
+    const float* m;
+    const GMESH* e;
+    const RD_STATE* s = &f->states[d->state];
+    TLDRAW* t;
+    BATCH* b;
+    if (g->mesh < 0 || g->mesh >= MESH_MAX || d->put >= f->nputs || ntl == RD_GPU_GROUPS || nbatches == MAX_BATCHES) {
+        return;
+    }
+    e = &gmesh[g->mesh];
+    if (e->run == NULL || e->nruns == 0) {
+        return;
+    }
+    m = f->puts[d->put].m;
+    t = &tl_draws[ntl++];
+    t->mw[0] = m[0], t->mw[1] = m[4], t->mw[2] = m[8], t->mw[3] = m[12];
+    t->mx[0] = m[1], t->mx[1] = m[5], t->mx[2] = m[9], t->mx[3] = m[13];
+    t->my[0] = m[2], t->my[1] = m[6], t->my[2] = m[10], t->my[3] = m[14];
+    /* RD_GPU_GROUP's face is A, R, G, B; nl_obj.c's lit colour: the face's R, G, B times the light, its A */
+    t->face[0] = g->face[1], t->face[1] = g->face[2], t->face[2] = g->face[3], t->face[3] = g->face[0];
+    t->light[0] = g->l[0], t->light[1] = g->l[1], t->light[2] = g->l[2], t->light[3] = g->ambient;
+    t->kind[0] = g->kind == RD_GPU_LIT, t->kind[1] = g->kind == RD_GPU_VTXCOL, t->kind[2] = s->use_alpha != 0;
+    t->kind[3] = 0.0f;
+    t->wide[0] = d->wide[0], t->wide[1] = d->wide[1], t->wide[2] = d->wide[2] * WIDE_STAGE_F, t->wide[3] = 0.0f;
+    t->voff = e->voff;
+    t->ioff = e->ioff;
+    t->run = e->run;
+    t->nruns = e->nruns;
+    b = &batches[nbatches++];
+    b->s = *s;
+    b->list = list;
+    b->first = 0;
+    b->count = 0;
+    b->clamp = b->offs = 0;
+    b->tl = (uint16_t)ntl;
+    b->tex = NULL;
+    perf.tl_groups++;
+    perf.tl_tris += (unsigned)e->ntri;
 }
 
 /* ---- the frame's vertices and batches ---- */
@@ -1113,7 +1431,7 @@ static void add_tri_raw(VBUF* o, const RD_FRAME* f, int list, const RD_TRI* t, c
         }
     }
     level = t->v[0].z == t->v[1].z && t->v[1].z == t->v[2].z;
-    if (b == NULL || b->list != list || !rd_same_state(&b->s, s)) {
+    if (b == NULL || b->tl != 0 || b->list != list || !rd_same_state(&b->s, s)) {
         if (*o->nb == o->bmax) {
             return;
         }
@@ -1123,6 +1441,7 @@ static void add_tri_raw(VBUF* o, const RD_FRAME* f, int list, const RD_TRI* t, c
         b->first = nv;
         b->count = 0;
         b->clamp = b->offs = 0;
+        b->tl = 0;
         b->tex = NULL;          /* tex_resolve, on the render thread */
     }
     b->clamp |= cl != no_clamp;
@@ -2396,15 +2715,29 @@ static void prepare(const VFRAME* v) {
         cut_run(trans_away ? 4 : 2, f, 0, 0);
     }
     wide_backdrop(f);
+    ntl = 0;
     for (l = 0; l < RD_TRANS; l++) {
+        int gk = 0;     /* the next of the frame's GPU models to look at: each drawn where its list's triangles end */
         for (i = 0; i < f->ntris[l]; i++) {
             const RD_TRI* t = &f->tris[l][i];
+            /* (another list's groups passed over: each list's come in its own order) */
+            while (gk < f->ngroups && (f->states[f->groups[gk].state].list != l || f->groups[gk].at <= i)) {
+                if (f->states[f->groups[gk].state].list == l) {
+                    add_group(f, &f->groups[gk], l);
+                }
+                gk++;
+            }
             if (i + 4 < f->ntris[l]) {
                 __builtin_prefetch(t + 4);
                 __builtin_prefetch(&vdepth[vbase[l] + (i + 4) * 3]);
             }
             if (tri_drawn(&f->states[t->state], t)) {
                 add_tri(f, l, i);
+            }
+        }
+        for (; gk < f->ngroups; gk++) {
+            if (f->states[f->groups[gk].state].list == l) {
+                add_group(f, &f->groups[gk], l);
             }
         }
     }
@@ -2436,7 +2769,7 @@ static void prepare(const VFRAME* v) {
             memcpy(verts + nverts, work_v, sizeof(VTX) * (size_t)work_nv);
             nverts += work_nv;
             k = 0;
-            if (base_b > 0 && batches[base_b - 1].list == work_b[0].list &&
+            if (base_b > 0 && batches[base_b - 1].tl == 0 && batches[base_b - 1].list == work_b[0].list &&
                 rd_same_state(&batches[base_b - 1].s, &work_b[0].s)) {
                 batches[base_b - 1].count += work_b[0].count;     /* its vertices follow on */
                 batches[base_b - 1].clamp |= work_b[0].clamp, batches[base_b - 1].offs |= work_b[0].offs;
@@ -2492,6 +2825,33 @@ static const char* const vs_src =
     " out float4 oPos : POSITION, out float2 vUV : TEXCOORD0, out float4 vBase : TEXCOORD1,"
     " out float4 vOffs : TEXCOORD2, out float vW : TEXCOORD3, out float4 vClamp : TEXCOORD4) {"
     " oPos = aPos; vUV = aUV; vBase = aBase; vOffs = aOffs; vW = aW; vClamp = aClamp; }";
+
+/* a model's vertex, turned, lit and put on the screen as nl_obj.c's transform, colour and screen and rd.c's widen do
+   it on the CPU, and as put_vtx makes the frame's own vertices: clip x and y from the game's pixels, w the vertex's
+   w (so u, v and the colours go over w), z the depth put_vtx gives a vertex of its 1/w (uNdc.z + uNdc.w * w: d
+   scaled by the frame's depth_scale, times w), and the fog's w */
+static const char* const vs_tl_fmt =
+    "uniform float4 uMx; uniform float4 uMy; uniform float4 uMw; uniform float4 uNdc;"
+    "uniform float4 uFace; uniform float4 uLight; uniform float4 uKind; uniform float4 uWide;"
+    "void main(float3 aPos, float2 aUV, float3 aNrm, float4 aCol,"
+    " out float4 oPos : POSITION, out float2 vUV : TEXCOORD0, out float4 vBase : TEXCOORD1,"
+    " out float4 vOffs : TEXCOORD2, out float vW : TEXCOORD3, out float4 vClamp : TEXCOORD4) {"
+    " float4 p = float4(aPos, 1.0);"
+    " float w = dot(uMw, p); float x = dot(uMx, p); float y = dot(uMy, p);"
+    /* widen: x + k (x - s0), s0 the world's x 0 on the screen at its depth, all of it times w */
+    " float d = w - uWide.y;"
+    " float k = clamp(d * %.9g, 0.0, %.9g) + clamp((d - %.9g) * %.9g, 0.0, %.9g);"
+    " if (uWide.x > 0.5 && d > 0.0) x += k * (x - 320.0 * w + uWide.z);"
+    " oPos = float4(x * uNdc.x + uNdc.y * w, w - y * 0.004166666667, uNdc.z + uNdc.w * w, w);"
+    " float4 c = uFace;"
+    " if (uKind.x > 0.5) c.rgb *= uLight.w + max(dot(uLight.xyz, aNrm), 0.0);"
+    " if (uKind.y > 0.5) c *= aCol.zyxw;"     /* the colour's bytes B, G, R, A */
+    " if (uKind.z < 0.5) c.a = 1.0;"
+    " vBase = saturate(c); vUV = aUV; vOffs = float4(0.0, 0.0, 0.0, 0.0); vW = w;"
+    " vClamp = float4(-16384.0, -16384.0, 16384.0, 16384.0); }";
+
+static GLuint vs_tl_shader;
+static char vs_tl_src[2048];        /* vs_tl_fmt with rd_list.h's WIDE_STAGE_ numbers */
 
 /* the colours' math in C4/C3/C1: half when MVC2_HALF=1 (the USSE does two halves where it does one float; the
    colours are 8 bits), else float; the texture coordinates and the fog's 1/w stay float */
@@ -3050,6 +3410,12 @@ static int make_programs(void) {
     uint64_t t0 = now_us();
     int i;
     vs_shader = compile(GL_CG_VERTEX_SHADER_EXT, 1, vsrc, 1);
+    {
+        const char* tsrc[1] = { vs_tl_src };
+        snprintf(vs_tl_src, sizeof vs_tl_src, vs_tl_fmt, (double)(WIDE_STAGE_MID / WIDE_STAGE_D0), (double)WIDE_STAGE_MID,
+                 (double)WIDE_STAGE_D1, (double)(WIDE_STAGE_FAR / (WIDE_STAGE_D2 - WIDE_STAGE_D1)), (double)WIDE_STAGE_FAR);
+        vs_tl_shader = compile(GL_CG_VERTEX_SHADER_EXT, 1, tsrc, 1);
+    }
     for (i = 0; i < P_FOG * 2; i++) {
         if (!make_program(P_GENERIC + i, 1)) {      /* the generic ones: compiled at the very first start only */
             return 0;
@@ -3224,6 +3590,163 @@ static void attribs(const VTX* base) {
     glVertexAttribPointer(5, 1, GL_FLOAT, GL_FALSE, sizeof(VTX), &base->fw);
 }
 
+/* ---- the GPU's models' draws ---- */
+
+
+enum { TU_MX, TU_MY, TU_MW, TU_NDC, TU_FACE, TU_LIGHT, TU_KIND, TU_WIDE, TU_N };
+static struct {
+    GLuint prog;
+    uint8_t failed;
+    GLint shade, fog, fog_color, misc, u[TU_N];
+    float last[5][4];       /* shade, fog, fog colour, misc, ndc */
+} progs_tl[PROGRAMS];
+static int tl_cull = -1;            /* the culling set: 0 none, 2 or 3 as a run's */
+static int tl_attribs_on;           /* the attributes point at a mesh: the frame's set again before its next batch */
+
+/* program key k's fragment shader (made: program_for found it) with the models' vertex shader */
+static int make_tl_program(int k) {
+    char defs[400];
+    const char* src[3];
+    GLuint fs, p;
+    GLint ok = 0;
+    int i;
+    static const char* const names[TU_N] = { "uMx", "uMy", "uMw", "uNdc", "uFace", "uLight", "uKind", "uWide" };
+    if (vs_tl_shader == 0) {
+        return 0;
+    }
+    program_source(k, defs, sizeof defs, src);
+    if ((fs = compile(GL_CG_FRAGMENT_SHADER_EXT, 3, src, 1)) == 0) {
+        return 0;
+    }
+    p = glCreateProgram();
+    glAttachShader(p, vs_tl_shader);
+    glAttachShader(p, fs);
+    glBindAttribLocation(p, 0, "aPos");
+    glBindAttribLocation(p, 1, "aUV");
+    glBindAttribLocation(p, 2, "aNrm");
+    glBindAttribLocation(p, 3, "aCol");
+    glLinkProgram(p);
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char log[512] = "";
+        glGetProgramInfoLog(p, sizeof log, NULL, log);
+        host_log("vgl: the models' program %d did not link: %s", k, log);
+        return 0;
+    }
+    glUseProgram(p);
+    cur.prog = -1;
+    glUniform1i(glGetUniformLocation(p, "uTex"), 0);
+    glUniform1i(glGetUniformLocation(p, "uPal"), 1);
+    glUniform1i(glGetUniformLocation(p, "uFogT"), 2);
+    progs_tl[k].prog = p;
+    progs_tl[k].shade = glGetUniformLocation(p, "uShade");
+    progs_tl[k].fog = glGetUniformLocation(p, "uFog");
+    progs_tl[k].fog_color = glGetUniformLocation(p, "uFogColor");
+    progs_tl[k].misc = glGetUniformLocation(p, "uMisc");
+    for (i = 0; i < TU_N; i++) {
+        progs_tl[k].u[i] = glGetUniformLocation(p, names[i]);
+    }
+    memset(progs_tl[k].last, 0xFF, sizeof progs_tl[k].last);
+    return 1;
+}
+
+static void tl_uniform(int k, int which, GLint loc, const float* v) {
+    if (loc >= 0 && memcmp(progs_tl[k].last[which], v, 16) != 0) {
+        memcpy(progs_tl[k].last[which], v, 16);
+        glUniform4fv(loc, 1, v);
+    }
+}
+
+/* the culling of a run: 2 drops a triangle of negative area on the game's screen (y down), counter-clockwise in
+   GL's (y up); 3 the clockwise ones; vitaGL culls only back faces */
+static void set_cull(int c) {
+    if (tl_cull_flip && c >= 2) {
+        c ^= 1;
+    }
+    if (c == tl_cull) {
+        return;
+    }
+    if (c == 0) {
+        glDisable(GL_CULL_FACE);
+    } else {
+        if (tl_cull <= 0) {
+            glEnable(GL_CULL_FACE);
+            glCullFace(GL_BACK);
+        }
+        glFrontFace(c == 2 ? GL_CW : GL_CCW);
+    }
+    tl_cull = c;
+}
+
+/* the frame's vertex attributes, after a model's */
+static void frame_attribs(void) {
+    if (vbo_on > 0 && verts == vring[vring_slot]) {
+        glBindBuffer(GL_ARRAY_BUFFER, vbo);
+        attribs(NULL);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+    } else {
+        attribs(verts);
+    }
+    tl_attribs_on = 0;
+}
+
+static void draw_tl(const BATCH* b, int k, const float* shade, const float* fg, const float* fc, const float* misc) {
+    const TLDRAW* t = &tl_draws[b->tl - 1];
+    const RD_STATE* s = &b->s;
+    float ndc[4];
+    int r;
+    if (progs_tl[k].prog == 0) {
+        if (progs_tl[k].failed || !make_tl_program(k)) {
+            progs_tl[k].failed = 1;
+            return;
+        }
+    }
+    if (cur.prog != -2 - k) {
+        cur.prog = -2 - k;
+        glUseProgram(progs_tl[k].prog);
+    }
+    ndc[0] = ndc_kx, ndc[1] = ndc_bx;
+    ndc[2] = depth_mode == 1 ? 2.0f * depth_scale : depth_mode == 2 ? 0.5f * depth_scale : depth_scale;
+    ndc[3] = depth_mode == 1 ? -1.0f : depth_mode == 2 ? 0.5f : 0.0f;
+    tl_uniform(k, 0, progs_tl[k].shade, shade);
+    tl_uniform(k, 1, progs_tl[k].fog, fg);
+    tl_uniform(k, 2, progs_tl[k].fog_color, fc);
+    tl_uniform(k, 3, progs_tl[k].misc, misc);
+    tl_uniform(k, 4, progs_tl[k].u[TU_NDC], ndc);
+    glUniform4fv(progs_tl[k].u[TU_MX], 1, t->mx);
+    glUniform4fv(progs_tl[k].u[TU_MY], 1, t->my);
+    glUniform4fv(progs_tl[k].u[TU_MW], 1, t->mw);
+    glUniform4fv(progs_tl[k].u[TU_FACE], 1, t->face);
+    glUniform4fv(progs_tl[k].u[TU_LIGHT], 1, t->light);
+    glUniform4fv(progs_tl[k].u[TU_KIND], 1, t->kind);
+    glUniform4fv(progs_tl[k].u[TU_WIDE], 1, t->wide);
+    if (b->tex != NULL) {
+        bind_tex(b->tex, s);
+    }
+    if (b->list == RD_OPAQUE) {
+        set_blend(0, 0, 0);
+        set_depth(s->depth, s->zwrite);
+    } else {
+        set_blend(1, s->src, s->dst);
+        set_depth(RD_GEQUAL, b->list == RD_PUNCH);
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, mesh_vbo);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, MESH_STRIDE, (const void*)(uintptr_t)t->voff);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, MESH_STRIDE, (const void*)(uintptr_t)(t->voff + 12));
+    glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, MESH_STRIDE, (const void*)(uintptr_t)(t->voff + 20));
+    glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, MESH_STRIDE, (const void*)(uintptr_t)(t->voff + 32));
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    tl_attribs_on = 1;
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh_ibo);
+    for (r = 0; r < t->nruns; r++) {
+        set_cull(t->run[r].cull);
+        glDrawElements(GL_TRIANGLES, t->run[r].count * 3, GL_UNSIGNED_SHORT,
+                       (const void*)(uintptr_t)(t->ioff + t->run[r].first * 6u));
+    }
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    set_cull(0);
+}
+
 static void draw_batch(const BATCH* b) {
     const RD_STATE* s = &b->s;
     int p = P_UNTEX;
@@ -3262,6 +3785,13 @@ static void draw_batch(const BATCH* b) {
     fc[0] = (fog.color >> 16 & 255) / 255.0f, fc[1] = (fog.color >> 8 & 255) / 255.0f;
     fc[2] = (fog.color & 255) / 255.0f, fc[3] = (fog.color >> 24) / 255.0f;
     misc[0] = b->list == RD_PUNCH;
+    if (b->tl != 0) {
+        draw_tl(b, p, shade, fg, fc, misc);
+        return;
+    }
+    if (tl_attribs_on) {
+        frame_attribs();
+    }
     use_program(p);
     set_uniform(p, 0, progs[p].shade, shade);
     set_uniform(p, 1, progs[p].fog, fg);
@@ -4188,6 +4718,22 @@ static int render_main(SceSize args, void* argp) {
         sceKernelSignalSema(sem_started, 1);
         return 0;
     }
+    {
+        /* the models the GPU turns and lights: the opaque and punch-through ones, none reaching the near plane (cut
+           there on the CPU) */
+        const char* e = getenv("MVC2_GPU_TL");
+        tl_cull_flip = getenv("MVC2_TL_CULLFLIP") != NULL && atoi(getenv("MVC2_TL_CULLFLIP")) != 0;
+        if (vs_tl_shader != 0 && mesh_pool_start()) {
+            rd_vgl_gpu_tl_ok = 1;
+            rd_gpu_tl_nearclip = 1;
+            rd_gpu_tl_trans = 0;
+            rd_gpu_tl = e == NULL || atoi(e) != 0;
+            host_log("vgl: models turned and lit by the GPU %s, their meshes in %u KB of GPU-mapped memory",
+                     rd_gpu_tl ? "on" : "off (MVC2_GPU_TL=0)", (unsigned)(mesh_pool_size >> 10));
+        } else {
+            host_log("vgl: models turned and lit by the game's thread (%s)", vs_tl_shader == 0 ? "no vertex shader" : "no pool");
+        }
+    }
     cut_thread_start();
     watchdog_start();
     glGenTextures(1, &pal_tex);
@@ -4347,6 +4893,7 @@ static int render_main(SceSize args, void* argp) {
         }
         t1 = now_us();
         vglSwapBuffers(dialog_on ? GL_TRUE : GL_FALSE);
+        drawn_no = v->frame_no;     /* its draws sent: the meshes freed before it go back three frames on */
         t2 = now_us();
         perf.swap_us += t2 - t1;
         {

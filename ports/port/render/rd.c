@@ -214,12 +214,7 @@ static struct {
    the middle as wide as the ends need (12%: the clock tower's right wall, 5760 behind, ended at x 738 with 9%,
    7 px short, its end seen through the translucent piece before it; 11.1% reaches), the far bands alone more (stage 1's mesas,
    9100 behind, ending at x 693 at the right wall: 16%, 70 px more; 13.5% left a pixel) */
-#define WIDE_STAGE_MID 0.12f
-#define WIDE_STAGE_FAR 0.04f
-#define WIDE_STAGE_D0 60.0f
-#define WIDE_STAGE_D1 7000.0f
-#define WIDE_STAGE_D2 9000.0f
-#define WIDE_STAGE_F 812.3573f  /* 320 / tan(43 / 2 degrees): fov_x's, and the players' plane's distance */
+/* (the WIDE_STAGE_ numbers in rd_list.h, where the Vita's back end widens the GPU's models the same way) */
 void host_wide_stage(int on, float xe, float ez) {
     wide_stage.on = on, wide_stage.xe = xe, wide_stage.ez = ez;
 }
@@ -366,6 +361,11 @@ __attribute__((section(".text.nlhot"))) int rd_gpu_group(int put, const RD_STATE
 #ifdef __3DS__
     rd_frame->seen[st] = 1;
 #endif
+#ifdef __vita__
+    d->wide[0] = wide_stage.on ? 1.0f : 0.0f;
+    d->wide[1] = wide_stage.ez;
+    d->wide[2] = wide_stage.xe;
+#endif
     d->at = rd_frame->ntris[s->list];
     if (deep) {
         d->g.faces = 1;
@@ -396,8 +396,8 @@ __attribute__((section(".text.nlhot"))) int rd_gpu_group(int put, const RD_STATE
     return 1;
 }
 
-#ifndef __3DS__
-/* only the 3DS's back end draws them */
+#if !defined(__3DS__) && !defined(__vita__)
+/* only the 3DS's and the Vita's back ends draw them */
 int rd_gpu_mesh_make(const NL_MESH* m) {
     (void)m;
     return -1;

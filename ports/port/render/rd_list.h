@@ -84,6 +84,14 @@ extern int rd_seen;
 #endif
 #define RD_CULL_VAL 0.02    /* FPU_CULL_VAL, as libnaomi sets it: a smaller triangle is culled when its state culls */
 
+/* rd.c's widening of a WIDE stage (see widen there) */
+#define WIDE_STAGE_MID 0.12f
+#define WIDE_STAGE_FAR 0.04f
+#define WIDE_STAGE_D0 60.0f
+#define WIDE_STAGE_D1 7000.0f
+#define WIDE_STAGE_D2 9000.0f
+#define WIDE_STAGE_F 812.3573f  /* 320 / tan(43 / 2 degrees): fov_x's, and the players' plane's distance */
+
 #define RD_GPU_PUTS 128
 #define RD_GPU_GROUPS 512
 
@@ -96,6 +104,9 @@ typedef struct {
     RD_GPU_GROUP g;
     uint16_t put, state;
     int at;                 /* its list's triangles before it */
+#ifdef __vita__
+    float wide[3];          /* rd.c's ASPECT_RATIO=WIDE stage widening as it was drawn: on, ez, xe */
+#endif
 } RD_GPU_DRAW;
 
 #ifdef __3DS__

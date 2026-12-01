@@ -77,8 +77,10 @@ static void where(char* buf, int n) {
 extern void rd_vgl_overlay_toggle(void);
 extern volatile int vita_prof_on;        /* vita_prof.c */
 extern int rd_vgl_overlay_shown(void);
+extern int rd_gpu_tl;                    /* render/rd.c: the models turned and lit by the GPU */
+extern int rd_vgl_gpu_tl_ok;             /* render/rd_vgl.c: its pool and shader made */
 
-enum { IT_LIFE, IT_CPU1, IT_GAUGE, IT_STAGE, IT_BOSS, IT_STAFF, IT_LOGO, IT_ATTRACT, IT_OVERLAY, IT_PROFILE, IT_RESTART, IT_CLOSE, ITEMS };
+enum { IT_LIFE, IT_CPU1, IT_GAUGE, IT_STAGE, IT_BOSS, IT_STAFF, IT_LOGO, IT_ATTRACT, IT_OVERLAY, IT_PROFILE, IT_GPU_TL, IT_RESTART, IT_CLOSE, ITEMS };
 
 static int open, sel;
 static unsigned prev;
@@ -126,6 +128,9 @@ static void line_of(int i, char* buf, int n) {
         break;
     case IT_PROFILE:
         snprintf(buf, n, "PROFILE THE GAME (LOG)  %s", on_off(vita_prof_on));
+        break;
+    case IT_GPU_TL:
+        snprintf(buf, n, "MODELS ON THE GPU       %s", rd_vgl_gpu_tl_ok ? on_off(rd_gpu_tl) : "N/A");
         break;
     case IT_RESTART:
         snprintf(buf, n, "RESTART THE GAME (TEST)");
@@ -220,6 +225,11 @@ static void act(int i, int dir) {
     case IT_PROFILE:
         vita_prof_on = !vita_prof_on;   /* mvc2.log's "prof:" line every 2 s while on */
         snprintf(note, sizeof note, vita_prof_on ? "PROFILE IN MVC2.LOG, EVERY 2 S" : "");
+        break;
+    case IT_GPU_TL:
+        if (rd_vgl_gpu_tl_ok) {
+            rd_gpu_tl = !rd_gpu_tl;     /* off: every model turned and lit by the game's thread, as before */
+        }
         break;
     case IT_RESTART:
         net_session_test_restart();     /* the AdHoc session's start of the program again, alone */
