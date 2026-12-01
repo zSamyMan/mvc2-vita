@@ -1,13 +1,15 @@
 /*
- * net_menu.c  The AdHoc rooms' menu (ports/MULTIPLAYER.md): VERSUS on a PS Vita handheld opens it (a PS TV keeps the
+ * net_menu.c  The rooms' menu (ports/MULTIPLAYER.md): VERSUS on a PS Vita handheld opens it (a PS TV keeps the
  * game's own Versus, two pads on one console). Drawn as the settings menu is (menu_gfx.h: the disc's marble, pills
  * and font), over the game, which waits on its thread meanwhile (the sound kept going here, a frame at a time).
  *
- *   ADHOC VERSUS   CREATE A ROOM / JOIN A ROOM / BACK
+ *   MULTIPLAYER    ADHOC: NEARBY PS VITA / WI-FI: SAME NETWORK / BACK (the link: net_link.h)
+ *   ADHOC VERSUS   CREATE A ROOM / JOIN A ROOM / BACK (WI-FI VERSUS the same)
  *   the rooms      the rooms nearby, the ones that can't be joined dimmed with why
  *   the room       waiting for a guest, joining, the two in it with their round trip
  *
- * The system's AdHoc dialog comes first, as the menu opens; leaving the menu leaves the room and closes AdHoc.
+ * AdHoc's system dialog comes once it is chosen; leaving the rooms (O on their first page) leaves the room and closes
+ * the link.
  */
 
 #include <stdint.h>
@@ -36,13 +38,15 @@ static void sound(int no) {
     }
 }
 
-enum { PG_MAIN, PG_LIST, PG_ROOM };
+enum { PG_LINK, PG_MAIN, PG_LIST, PG_ROOM };
+enum { L_ADHOC, L_WIFI, L_BACK, L_ITEMS };
 enum { M_CREATE, M_JOIN, M_BACK, M_ITEMS };
 enum { R_START, R_LEAVE };
 enum { ROWS_MAX = NR_ROOMS + 1 };
 
 typedef struct {
     int page, row;
+    int wifi;           /* the link chosen: 0 AdHoc, 1 UDP on the Wi-Fi network */
     int fade;           /* black over the menu: 255 to 0 as it opens, back as it closes */
     NR_VIEW view;
 } SHOWN;
@@ -75,9 +79,20 @@ static int rows_of(const SHOWN* s, ROW* r) {
         { "JOIN A ROOM", 0, MG_RGBA(150, 222, 255, 255), MG_RGBA(70, 120, 255, 255) },
         { "BACK", 0, MG_RGBA(255, 130, 105, 255), MG_RGBA(230, 20, 30, 255) },
     };
+    static const ROW link_rows[L_ITEMS] = {
+        { "ADHOC: NEARBY PS VITA", 0, MG_RGBA(170, 255, 205, 255), MG_RGBA(40, 200, 120, 255) },
+        { "WI-FI: SAME NETWORK", 0, MG_RGBA(150, 222, 255, 255), MG_RGBA(70, 120, 255, 255) },
+        { "BACK", 0, MG_RGBA(255, 130, 105, 255), MG_RGBA(230, 20, 30, 255) },
+    };
     const ROW back = { "BACK", 0, MG_RGBA(255, 130, 105, 255), MG_RGBA(230, 20, 30, 255) };
     int n = 0, i;
     const NR_VIEW* v = &s->view;
+    if (s->page == PG_LINK) {
+        for (i = 0; i < L_ITEMS; i++) {
+            r[n++] = link_rows[i];
+        }
+        return n;
+    }
     if (v->state == NR_DIALOG || v->state == NR_OFF) {
         return 0;
     }
@@ -127,8 +142,14 @@ static void row_box(int i, int n, float* x0, float* y0, float* x1, float* y1) {
 static const char* help_of(const SHOWN* s, const ROW* r, int n) {
     const NR_VIEW* v = &s->view;
     static char line[160];
+    if (s->page == PG_LINK) {
+        return s->row == L_ADHOC ? "Play with a PS Vita nearby, the two consoles linked directly (no Wi-Fi network)."
+               : s->row == L_WIFI ? "Play with a PS Vita on the same Wi-Fi network as this one (the router carries the "
+                                    "game). The online lobby comes next."
+                                  : "Return to the main menu.";
+    }
     if (v->state == NR_DIALOG || v->state == NR_OFF) {
-        return "Connecting the PS Vita to the consoles nearby...";
+        return s->wifi ? "Connecting to the Wi-Fi network..." : "Connecting the PS Vita to the consoles nearby...";
     }
     if (v->state == NR_FAILED) {
         return v->note;
@@ -149,7 +170,8 @@ static const char* help_of(const SHOWN* s, const ROW* r, int n) {
             }
             return line;
         }
-        return v->rooms == 0 ? "No rooms nearby yet: ask the other player to create one." : "Back to ADHOC VERSUS.";
+        return v->rooms == 0 ? "No rooms nearby yet: ask the other player to create one."
+                             : s->wifi ? "Back to WI-FI VERSUS." : "Back to ADHOC VERSUS.";
     }
     if (v->state == NR_PAIRED && v->host && s->row == R_START) {
         return "Start the Versus: both consoles start the game again with your memory card, then go to the fight.";
@@ -171,7 +193,8 @@ static const char* help_of(const SHOWN* s, const ROW* r, int n) {
 static void status_text(const SHOWN* s, char* big, int n) {
     const NR_VIEW* v = &s->view;
     big[0] = 0;
-    if (v->state == NR_DIALOG || v->state == NR_OFF) {
+    if (s->page == PG_LINK) {
+    } else if (v->state == NR_DIALOG || v->state == NR_OFF) {
         snprintf(big, n, "Connecting...");
     } else if (s->page == PG_ROOM) {
         if (v->state == NR_HOSTING) {
@@ -201,8 +224,9 @@ static void draw(void) {
     mg_begin();
     mg_cursor_at((unsigned)(s->page * 100 + s->row));
     mg_wallpaper();
-    mg_title("ADHOC", "VERSUS");
-    mg_header(s->page == PG_LIST ? "Pick a room to join." : s->page == PG_ROOM ? "Your room." : "Create a room or pick one.");
+    mg_title(s->page == PG_LINK ? "MULTI" : s->wifi ? "WI-FI" : "ADHOC", s->page == PG_LINK ? "PLAYER" : "VERSUS");
+    mg_header(s->page == PG_LINK ? "How to reach the other PS Vita." : s->page == PG_LIST ? "Pick a room to join."
+              : s->page == PG_ROOM ? "Your room." : "Create a room or pick one.");
     /* the round trip once two are in a room; the rooms heard otherwise */
     if (v->state == NR_PAIRED) {
         if (v->ping_ms >= 0) {
@@ -210,7 +234,7 @@ static void draw(void) {
         } else {
             snprintf(line, sizeof line, "Ping: ...");
         }
-    } else if (v->state != NR_DIALOG && v->state != NR_FAILED && v->state != NR_OFF) {
+    } else if (s->page != PG_LINK && v->state != NR_DIALOG && v->state != NR_FAILED && v->state != NR_OFF) {
         snprintf(line, sizeof line, "Rooms nearby: %d", v->rooms);
     } else {
         line[0] = 0;
@@ -252,13 +276,15 @@ static void draw(void) {
     /* what the chosen row does, and the last thing that went wrong */
     mg_fill(22, 440, 938, 530, MG_RGBA(8, 18, 85, 225), MG_RGBA(8, 14, 70, 235));
     mg_frame_rect(22, 440, 938, 530, 2, MG_RGBA(80, 120, 255, 255));
-    if (v->note[0] != 0 && v->state != NR_FAILED) {
+    if (v->note[0] != 0 && v->state != NR_FAILED && s->page != PG_LINK) {
         mg_text_wrapped(v->note, 42, 450, 876, 0.8f, 24, MG_RGBA(255, 230, 90, 255), 0, 0);
         mg_text_wrapped(help_of(s, r, n), 42, 476, 876, 0.8f, 24, WHITE, 0, 0);
     } else {
         int k = mg_text_wrapped(help_of(s, r, n), 42, 452, 876, 0.85f, 26, WHITE, 0, 0);
         if (k < 2) {
-            mg_text("Lobby: AdHoc, the PS Vita consoles nearby. Both need the same PRESET and ASPECT RATIO.", 42, 500,
+            mg_text(s->page == PG_LINK ? "Both consoles need the same version of the game, PRESET and ASPECT RATIO."
+                    : s->wifi ? "Lobby: the PS Vita consoles on this Wi-Fi network. Both need the same PRESET and ASPECT RATIO."
+                              : "Lobby: AdHoc, the PS Vita consoles nearby. Both need the same PRESET and ASPECT RATIO.", 42, 500,
                     0.7f, MG_LEFT, MG_RGBA(170, 190, 255, 255), MG_RGBA(170, 190, 255, 255), 0, 0, 0);
         }
     }
@@ -290,6 +316,14 @@ static void publish(void) {
     shown_at = next;
 }
 
+/* back to the links' page: the room left and the link closed */
+static void to_links(void) {
+    net_room_close();
+    memset(&cur.view, 0, sizeof cur.view);
+    cur.view.state = NR_OFF;
+    cur.page = PG_LINK, cur.row = cur.wifi ? L_WIFI : L_ADHOC;
+}
+
 /* a row taken (X, or a tap on the chosen one): 1 when the menu is done */
 static int take(const ROW* r, int n) {
     if (cur.row >= n) {
@@ -299,9 +333,23 @@ static int take(const ROW* r, int n) {
         sound(SE_CANCEL);   /* a room that can't be joined (its why on the help line): the game's cancel */
         return 0;
     }
+    if (cur.page == PG_LINK) {
+        if (cur.row == L_BACK) {
+            sound(SE_CANCEL);
+            return 1;
+        }
+        sound(SE_DECIDE);
+        cur.wifi = cur.row == L_WIFI;
+        cur.page = PG_MAIN, cur.row = 0;
+        cur.view.state = NR_DIALOG;
+        publish();
+        net_room_open(cur.wifi ? &net_link_udp : &net_link_adhoc);
+        return 0;
+    }
     if (cur.view.state == NR_FAILED) {
         sound(SE_CANCEL);
-        return 1;
+        to_links();
+        return 0;
     }
     sound(cur.page == PG_MAIN && cur.row == M_BACK ? SE_CANCEL
           : cur.page == PG_LIST && cur.row >= cur.view.rooms ? SE_CANCEL
@@ -314,7 +362,7 @@ static int take(const ROW* r, int n) {
         } else if (cur.row == M_JOIN) {
             cur.page = PG_LIST, cur.row = 0;
         } else {
-            return 1;
+            to_links();
         }
         break;
     case PG_LIST:
@@ -337,12 +385,17 @@ static int take(const ROW* r, int n) {
 
 /* O: a page back; 1 when the menu is done */
 static int back(void) {
+    if (cur.page == PG_LINK) {
+        sound(SE_CANCEL);
+        return 1;
+    }
     if (cur.view.state == NR_DIALOG) {
         return 0;
     }
     sound(SE_CANCEL);
     if (cur.view.state == NR_FAILED || cur.page == PG_MAIN) {
-        return 1;
+        to_links();
+        return 0;
     }
     if (cur.page == PG_ROOM) {
         net_room_leave();
@@ -369,13 +422,13 @@ int vita_net_rooms(void (*sound_fn)(unsigned char)) {
     host_log("net: the rooms' menu");
     prev = mg_buttons();
     memset(&cur, 0, sizeof cur);
-    cur.view.state = NR_DIALOG;
+    cur.view.state = NR_OFF;
+    cur.page = PG_LINK;
     cur.fade = 255;
     publish();
     publish();
     mg_load();
     rd_vgl_menu(draw, done);
-    net_room_open();
     while (!finished) {
         ROW r[ROWS_MAX];
         uint32_t now = mg_buttons(), press = now & ~prev;
@@ -395,14 +448,17 @@ int vita_net_rooms(void (*sound_fn)(unsigned char)) {
             repeat_at = frames + 24;
         }
         prev = now;
-        net_room_view(&cur.view);
+        if (cur.page != PG_LINK) {
+            net_room_view(&cur.view);
+        }
         /* the room's page while in one; out of it, back where it was asked from */
         in_room = cur.view.state == NR_HOSTING || cur.view.state == NR_JOINING || cur.view.state == NR_PAIRED ||
                   cur.view.state == NR_SYNC || cur.view.state == NR_GO;
         if (cur.view.state == NR_GO) {
             finished = 2;   /* the session on: the menu closes, the program starts again */
         }
-        if (in_room && cur.page != PG_ROOM) {
+        if (cur.page == PG_LINK) {
+        } else if (in_room && cur.page != PG_ROOM) {
             cur.page = PG_ROOM, cur.row = 0;
         } else if (!in_room && cur.page == PG_ROOM) {
             cur.page = was_room == NR_JOINING || was_room == NR_PAIRED ? PG_LIST : PG_MAIN;
@@ -414,7 +470,7 @@ int vita_net_rooms(void (*sound_fn)(unsigned char)) {
             cur.row = n > 0 ? n - 1 : 0;
         }
         if (finished) {
-        } else if (cur.view.state != NR_DIALOG) {
+        } else if (cur.view.state != NR_DIALOG || cur.page == PG_LINK) {
             if (mg_tapped(&tx, &ty)) {
                 int i;
                 for (i = 0; i < n; i++) {

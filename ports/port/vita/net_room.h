@@ -6,6 +6,8 @@
 #ifndef NET_ROOM_H
 #define NET_ROOM_H
 
+#include "net_link.h"
+
 /* NR_SYNC: the session's start under way (the host's card to the guest); NR_GO: the session on */
 enum { NR_OFF, NR_DIALOG, NR_IDLE, NR_HOSTING, NR_JOINING, NR_PAIRED, NR_FAILED, NR_SYNC, NR_GO };
 enum { NR_ROOMS = 6 };
@@ -26,7 +28,7 @@ typedef struct {
     int progress;       /* NR_SYNC: the card's share had, 0 to 100 */
 } NR_VIEW;
 
-void net_room_open(void);       /* the system's AdHoc dialog, then NR_IDLE (or NR_FAILED) */
+void net_room_open(const NET_LINK* link);  /* the link up (AdHoc: the system's dialog), then NR_IDLE (or NR_FAILED) */
 void net_room_close(void);      /* the room left, AdHoc closed; returns once the thread is done */
 void net_room_host(void);       /* NR_IDLE: a room made, NR_HOSTING until a guest is in */
 void net_room_join(int i);      /* NR_IDLE: the view's room i asked for, NR_JOINING until answered */

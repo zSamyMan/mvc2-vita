@@ -968,6 +968,14 @@ int main(int argc, char** argv) {
                 if (a0 - start - (present_ticks - presenting) > run_worst) {
                     run_worst = a0 - start - (present_ticks - presenting);
                 }
+                {
+                    /* the online plan's measures (vita_prof.c, vita_measure.c): the frame's own logic, the state */
+                    extern void vita_prof_frame(uint32_t run_us);
+                    extern void vita_measure_frame(void);
+                    vita_prof_frame((uint32_t)((a0 - start - (present_ticks - presenting)) * 1000000 /
+                                               SDL_GetPerformanceFrequency()));
+                    vita_measure_frame();
+                }
 #ifdef MVC2_VITAGL
                 if (vgl_on) {
                     Uint64 f = SDL_GetPerformanceFrequency();

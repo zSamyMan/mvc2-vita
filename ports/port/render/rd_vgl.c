@@ -459,7 +459,7 @@ int rd_vgl_overlay_shown(void) {
    waited for the GPU to finish the frame before: the render thread lost its overlap (GL 3 to 8.5 ms, 46 to 50 fps
    on stage 4 while the menu was open) */
 #define DM_W 304
-#define DM_H 184
+#define DM_H 208
 #define DM_GAP 6
 static GLuint dmenu_ring[2], dmenu_tex;
 static int dmenu_at;
@@ -467,11 +467,11 @@ static unsigned dmenu_wrote;    /* render_no of the last write */
 static uint32_t dmenu_px[DM_W * DM_H];
 
 static int dmenu_update(void) {
-    static char last[16][DBG_LINE_MAX];
+    static char last[18][DBG_LINE_MAX];
     static int last_n = -1, last_pick = -1;
-    char lines[16][DBG_LINE_MAX];
+    char lines[18][DBG_LINE_MAX];
     int n, pick, i, k;
-    dbg_menu_text(lines, 16, &n, &pick);
+    dbg_menu_text(lines, 18, &n, &pick);
     glActiveTexture(GL_TEXTURE0);
     if (dmenu_tex != 0 && (( n == last_n && pick == last_pick && memcmp(lines, last, sizeof lines) == 0) ||
                            render_no - dmenu_wrote < DM_GAP)) {

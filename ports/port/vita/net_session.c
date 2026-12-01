@@ -1,5 +1,6 @@
 /*
- * net_session.c  A Versus between two PS Vitas over AdHoc (net_session.h, ports/MULTIPLAYER.md).
+ * net_session.c  A Versus between two PS Vitas (net_session.h, ports/MULTIPLAYER.md), over whichever link the rooms
+ * found the other on (net_link.h: AdHoc, or UDP on the Wi-Fi network).
  *
  * The start: rather than the host's 32 MB of RAM and the port's own state (its textures' table, its open files, the
  * game's stack), both consoles start the game's program again at the same frame, from the same memory card (the
@@ -9,7 +10,7 @@
  * on by the frames), SECRET_FACTOR (the host's), the disc's reads (done at once, not on the reader thread, whose
  * finish depends on the memory card), the touch screen and the debug options (off).
  *
- * The frames: lockstep. Each console's controls for frame F are sent as it reads them at frame F - DELAY, the last
+ * The frames: lockstep. Each console's controls for frame F are sent as it reads them at frame F - delay, the last
  * NET_INPUTS frames in each packet, so a lost one costs nothing; a frame waits for the other's controls for it (5 s
  * at most: the other gone). The host plays as player 1, the guest as player 2. Until the game reaches VERSUS (on its
  * own: home_menu.c asks), its logos and title passed over (sys_mode.c asks host_net_fast).
@@ -35,7 +36,6 @@
 #include "net_room.h"
 #include "net_session.h"
 
-#define DELAY 2         /* frames between a control's reading and its frame */
 #define RING 256
 #define WAIT_US 5000000u
 #define RESEND_US 4000u     /* the last input packet sent again this often (the rooms' thread), RESENDS times */
@@ -49,6 +49,8 @@ void ADXT_Stop(void* adxt);
 void pdInitPeripheral(int32_t logic, void* recvbuf, void* sendbuf);  /* dc_shinobi.c */
 
 static volatile int state;              /* NS_* */
+static int delay = NET_DELAY_MIN;       /* frames between a control's reading and its frame: the host's pick, from
+                                           the round trip (net_room.c), the same on both */
 static int host;
 static uint32_t session, clock_base;
 static int session_unlock, own_unlock = -1;
@@ -111,8 +113,9 @@ const char* vita_net_card(void) {
 
 /* ---- the start and the end ---- */
 
-void net_session_begin(int as_host, uint32_t id, uint32_t clock, int unlock, const char* card_path) {
+void net_session_begin(int as_host, uint32_t id, uint32_t clock, int unlock, int frames_ahead, const char* card_path) {
     host = as_host;
+    delay = frames_ahead >= NET_DELAY_MIN && frames_ahead <= NET_DELAY_MAX ? frames_ahead : NET_DELAY_MIN;
     session = id;
     clock_base = clock;
     session_unlock = unlock;
@@ -120,8 +123,8 @@ void net_session_begin(int as_host, uint32_t id, uint32_t clock, int unlock, con
     restart_session = 1;
     __sync_synchronize();
     restart_req = 1;
-    host_log("net: the session %08X begins as the %s (clock %u, unlock %d)", (unsigned)id, as_host ? "host" : "guest",
-             (unsigned)clock, unlock);
+    host_log("net: the session %08X begins as the %s (clock %u, unlock %d, controls %d frames ahead)", (unsigned)id,
+             as_host ? "host" : "guest", (unsigned)clock, unlock, delay);
 }
 
 void net_session_end(const char* why) {
@@ -302,8 +305,8 @@ void net_session_packet(const void* buf, int len) {
         }
         their_seq = p->h.seq;
     }
-    if (p->frame - DELAY > their_latest || their_latest == 0) {
-        their_latest = p->frame - DELAY;
+    if (p->frame - delay > their_latest || their_latest == 0) {
+        their_latest = p->frame - delay;
     }
     their_at = sceKernelGetProcessTimeWide();
     for (i = 0; i < NET_INPUTS; i++) {
@@ -323,7 +326,7 @@ void net_session_packet(const void* buf, int len) {
     }
 }
 
-/* the frame's controls: ours sent DELAY frames ahead, the other's waited for; the host's player 1 */
+/* the frame's controls: ours sent delay frames ahead, the other's waited for; the host's player 1 */
 void vita_net_input(HOST_INPUT* in) {
     uint32_t f = frame, k = f % RING, at, len;
     uint16_t local = (uint16_t)in->player[0], other = 0, p1, p2;
@@ -339,10 +342,10 @@ void vita_net_input(HOST_INPUT* in) {
     if (f >= NET_INPUTS && their_hash_frame[(f - NET_INPUTS) % RING] == f - NET_INPUTS) {
         hash_compare(f - NET_INPUTS);
     }
-    /* ours for frame f + DELAY; the frames before DELAY have none, on both */
-    mine[(f + DELAY) % RING] = local;
-    send_inputs(f + DELAY);
-    if (f >= DELAY) {
+    /* ours for frame f + delay; the frames before delay have none, on both */
+    mine[(f + delay) % RING] = local;
+    send_inputs(f + delay);
+    if (f >= delay) {
         t0 = last_send = sceKernelGetProcessTimeWide();
         while (theirs_frame[k] != f) {
             uint64_t now = sceKernelGetProcessTimeWide();
@@ -351,7 +354,7 @@ void vita_net_input(HOST_INPUT* in) {
                 return;
             }
             if (now - last_send > RESEND_US) {
-                send_inputs(f + DELAY);     /* ours again, in case they were lost */
+                send_inputs(f + delay);     /* ours again, in case they were lost */
                 last_send = now;
             }
             sceKernelDelayThread(200);

@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define NET_MAGIC 0x4e32564du      /* "MV2N" */
-#define NET_VERSION 3
+#define NET_VERSION 4
 
 enum {
     P_BEACON = 1, P_JOIN, P_ACCEPT, P_REFUSE, P_PING, P_PONG, P_LEAVE,
@@ -39,8 +39,12 @@ typedef struct {
     uint32_t clock;     /* the host's time (seconds from 1970): the game's clock in the session, from it */
     uint8_t unlock;     /* the host's SECRET_FACTOR=UNLOCKED */
     uint8_t card;       /* a memory card follows (0: the host has none, a blank one) */
-    uint8_t pad[2];
+    uint8_t delay;      /* the frames between a control's reading and its frame (from the round trip) */
+    uint8_t pad;
 } NET_SESSION;
+
+#define NET_DELAY_MIN 2
+#define NET_DELAY_MAX 12
 
 typedef struct {
     NET_HEAD h;
@@ -60,7 +64,7 @@ typedef struct {
     uint32_t session;
 } NET_STEP;     /* P_READY, P_GO, P_GO_ACK */
 
-#define NET_INPUTS 8    /* each input packet's frames */
+#define NET_INPUTS 32   /* each input packet's frames: half a second, so a burst of losses costs nothing */
 
 typedef struct {
     NET_HEAD h;

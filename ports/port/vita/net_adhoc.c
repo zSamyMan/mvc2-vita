@@ -180,3 +180,50 @@ int net_adhoc_recv(SceNetEtherAddr* from, void* buf, int max, unsigned timeout_u
     }
     return rc < 0 ? rc : len;
 }
+
+/* ---- as a link of the rooms' (net_link.h) ---- */
+
+#include <stdio.h>
+
+#include "net_link.h"
+
+static int adhoc_open(const char** why) {
+    if (!net_adhoc_open()) {
+        *why = "Not connected: the AdHoc connection was cancelled or failed.";
+        return 0;
+    }
+    return 1;
+}
+
+static int adhoc_send(const NET_ADDR* to, const void* data, int len) {
+    SceNetEtherAddr mac;
+    if (to == NULL) {
+        return net_adhoc_send(NULL, data, len);
+    }
+    memcpy(mac.data, to->b, 6);
+    return net_adhoc_send(&mac, data, len);
+}
+
+static int adhoc_recv(NET_ADDR* from, void* buf, int max) {
+    SceNetEtherAddr mac;
+    int n = net_adhoc_recv(&mac, buf, max, 0);
+    if (n > 0) {
+        memset(from, 0, sizeof *from);
+        memcpy(from->b, mac.data, 6);
+    }
+    return n;
+}
+
+static const NET_ADDR* adhoc_self(void) {
+    static NET_ADDR a;
+    memset(&a, 0, sizeof a);
+    memcpy(a.b, self.data, 6);
+    return &a;
+}
+
+static void adhoc_format(const NET_ADDR* a, char* out, int n) {
+    snprintf(out, (size_t)n, "%02x:%02x:%02x:%02x:%02x:%02x", a->b[0], a->b[1], a->b[2], a->b[3], a->b[4], a->b[5]);
+}
+
+const NET_LINK net_link_adhoc = { "AdHoc", adhoc_open, net_adhoc_close, adhoc_send, adhoc_recv, adhoc_self,
+                                  adhoc_format };

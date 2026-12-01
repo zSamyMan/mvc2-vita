@@ -6,6 +6,8 @@
  */
 
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <psp2/kernel/processmgr.h>
@@ -40,10 +42,92 @@ uint32_t vita_prof_now(void) {
     return sceKernelGetProcessTimeLow();
 }
 
+/* the zones a frame's time is known by (as vita_prof_report adds them up), kept running: vita_prof_frame takes a
+   frame's share */
+static volatile uint32_t known_total;
+
 void vita_prof_add(int zone, uint32_t us) {
     if (zone >= 0 && zone < PZ_COUNT) {
         __sync_fetch_and_add(&zone_us[zone], us);   /* the disc's zones come from its reader too */
+        if (zone == PZ_NL_OBJ || zone == PZ_NL_SPRITE || zone == PZ_NL_STRIP || zone == PZ_GD_READ ||
+            zone == PZ_GD_OPEN || zone == PZ_GAME_SETUP) {
+            __sync_fetch_and_add(&known_total, us);
+        }
     }
+}
+
+/* each frame's own logic (main_sdl.c: the game's frame, the sound and the presenting aside, less the library's
+   drawing and the disc): what a frame run again by a rollback would cost, its drawing dropped (rd_discard). Kept a
+   frame at a time, so that the report gives the worst frames, not the mean alone */
+#define LOGIC_MOST 256
+static uint16_t logic_us[LOGIC_MOST];
+static int nlogic;
+static uint32_t known_at;
+
+/* and over the whole run, in 0.1 ms steps to 25 ms (the last step all above), for online_tests.txt */
+#define LOGIC_BINS 250
+static uint32_t logic_bins[LOGIC_BINS], logic_frames;
+static uint64_t logic_sum;
+
+void vita_prof_frame(uint32_t run_us) {
+    uint32_t k = known_total - known_at, l;
+    known_at += k;
+    if (!vita_prof_on) {
+        return;
+    }
+    l = run_us > k ? run_us - k : 0;
+    logic_bins[l / 100 < LOGIC_BINS ? l / 100 : LOGIC_BINS - 1]++;
+    logic_frames++;
+    logic_sum += l;
+    if (nlogic < LOGIC_MOST) {
+        logic_us[nlogic++] = (uint16_t)(l > 65535 ? 65535 : l);
+    }
+}
+
+/* the run's frames so far: mean, 50, 90, 99 and 99.9% under, the worst step */
+void vita_prof_logic_summary(char* out, int n) {
+    uint32_t want[4], at = 0;
+    double q[4] = { 0, 0, 0, 0 }, worst = 0;
+    int i, k = 0;
+    if (logic_frames == 0) {
+        snprintf(out, (size_t)n, "no frames timed (DEBUG_OPTIONS off?)");
+        return;
+    }
+    want[0] = logic_frames / 2, want[1] = logic_frames * 9 / 10, want[2] = logic_frames * 99 / 100;
+    want[3] = (uint32_t)((uint64_t)logic_frames * 999 / 1000);
+    for (i = 0; i < LOGIC_BINS; i++) {
+        at += logic_bins[i];
+        while (k < 4 && at > want[k]) {
+            q[k++] = (i + 1) * 0.1;
+        }
+        if (logic_bins[i]) {
+            worst = (i + 1) * 0.1;
+        }
+    }
+    snprintf(out, (size_t)n, "mean %.2f ms, half under %.1f, 90%% under %.1f, 99%% under %.1f, 99.9%% under %.1f, worst "
+             "under %.1f%s (%u frames)", logic_sum / 1000.0 / logic_frames, q[0], q[1], q[2], q[3], worst,
+             worst >= LOGIC_BINS * 0.1 ? " (or more)" : "", logic_frames);
+}
+
+static int us_cmp(const void* a, const void* b) {
+    return (int)*(const uint16_t*)a - (int)*(const uint16_t*)b;
+}
+
+static void logic_report(void) {
+    uint32_t sum = 0;
+    int i, n = nlogic;
+    if (n == 0) {
+        return;
+    }
+    qsort(logic_us, (size_t)n, sizeof logic_us[0], us_cmp);
+    for (i = 0; i < n; i++) {
+        sum += logic_us[i];
+    }
+    host_log("prof: the game's logic a frame (a frame run again by a rollback, its drawing dropped): mean %.2f ms, "
+             "half under %.2f, 90%% under %.2f, 99%% under %.2f, worst %.2f (%d frames)", sum / 1000.0 / n,
+             logic_us[n / 2] / 1000.0, logic_us[n * 9 / 10] / 1000.0, logic_us[n * 99 / 100] / 1000.0,
+             logic_us[n - 1] / 1000.0, n);
+    nlogic = 0;
 }
 
 /* the perf line's: the last frames' zones, a frame each; game_ms and sound_ms its own figures (the game's frame
@@ -67,9 +151,11 @@ void vita_prof_report(unsigned frames, double game_ms, double sound_ms) {
         }
         memset((void*)zone_us, 0, sizeof zone_us);  /* the first 2 s only partly timed: from the next */
         memset((void*)counts, 0, sizeof counts);
+        nlogic = 0;
         was_on = 1;
         return;
     }
+    logic_report();
     for (i = 0; i < PZ_COUNT; i++) {
         z[i] = __sync_fetch_and_and(&zone_us[i], 0) / 1000.0 / frames;
     }

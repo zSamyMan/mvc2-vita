@@ -181,10 +181,9 @@ static double backstop(double frames) {
     return frames;
 }
 
-void sdl_audio_frame(void) {
+/* a frame's samples out: to MVC2_WAV, then queued to the device at its mark */
+static void out_frame(const int16_t* s, int n) {
     static const int16_t quiet[2 * 4096];
-    const int16_t* s;
-    int n = snd_frame(&s);
     double frames, stretch;
     if (n > 0 && snd_enabled()) {
         wav_write(s, n);
@@ -216,3 +215,145 @@ void sdl_audio_frame(void) {
     queue(s, n, stretch);
     played++;
 }
+
+#ifdef __vita__
+/*
+ * The Vita: the sound's frame made on a thread of its own (core 2), as the 3DS's ctr_audio.c does. The game's thread
+ * prepares it after its frame (snd_prepare: the music mixed, the streams staged) and lets the thread make it (the
+ * emulated ARM7's driver and the AICA's channels, snd_frame) while it goes on with its next frame. Every sound call
+ * of the game's waits first for the frame under way (snd_sync), and the ones whose answer the game never reads
+ * (s3lIntr, s3lSetVolume, nlsndSeqRequest) wait for nothing: they are run on the thread right after the frame
+ * (snd_defer). Either way the driver sees the game's calls in the same order against its frames as when it ran on
+ * the game's thread: the game the same (the AdHoc and online sessions' lockstep depends on it), the game's thread
+ * freed of the driver's 2 to 3 ms a frame. MVC2_SNDTHREAD=0: on the game's thread, as before.
+ */
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
+
+#include "naomi_host.h"
+
+#define PENDING_MOST 32
+static int threaded = -1;
+static SceUID snd_thread = -1, go_sema = -1, done_sema = -1;
+static SceKernelLwMutexWork pending_lock;
+static volatile int busy, quit;
+static struct {
+    SND_WORK work;
+    int a, b;
+} pending[PENDING_MOST];
+static int npending;
+static uint64_t made_us, waited_us;
+static unsigned made_frames;
+
+static void wait_done(void) {
+    uint64_t t0;
+    if (!busy || sceKernelGetThreadId() == snd_thread) {
+        return;     /* none under way, or the thread's own calls (its pending work) */
+    }
+    t0 = sceKernelGetProcessTimeWide();
+    sceKernelWaitSema(done_sema, 1, NULL);
+    waited_us += sceKernelGetProcessTimeWide() - t0;
+}
+
+static int defer(SND_WORK work, int a, int b) {
+    int taken = 0;
+    sceKernelLockLwMutex(&pending_lock, 1, NULL);
+    if (busy && npending < PENDING_MOST) {
+        pending[npending].work = work, pending[npending].a = a, pending[npending].b = b;
+        npending++;
+        taken = 1;
+    }
+    sceKernelUnlockLwMutex(&pending_lock, 1);
+    return taken;
+}
+
+static int snd_main(SceSize args, void* argp) {
+    (void)args, (void)argp;
+    for (;;) {
+        const int16_t* smp;
+        uint64_t t0;
+        int n, i;
+        sceKernelWaitSema(go_sema, 1, NULL);
+        if (quit) {
+            break;
+        }
+        t0 = sceKernelGetProcessTimeWide();
+        n = snd_frame(&smp);
+        out_frame(smp, n);
+        sceKernelLockLwMutex(&pending_lock, 1, NULL);
+        for (i = 0; i < npending; i++) {
+            sceKernelUnlockLwMutex(&pending_lock, 1);
+            pending[i].work(pending[i].a, pending[i].b);
+            sceKernelLockLwMutex(&pending_lock, 1, NULL);
+        }
+        npending = 0;
+        made_us += sceKernelGetProcessTimeWide() - t0;
+        made_frames++;
+        busy = 0;
+        sceKernelUnlockLwMutex(&pending_lock, 1);
+        sceKernelSignalSema(done_sema, 1);
+    }
+    return 0;
+}
+
+static void thread_start(void) {
+    const char* e = getenv("MVC2_SNDTHREAD");
+    threaded = e == NULL || atoi(e) != 0;
+    if (!threaded) {
+        host_log("audio: the sound made on the game's thread (MVC2_SNDTHREAD=0)");
+        return;
+    }
+    sceKernelCreateLwMutex(&pending_lock, "snd_pending", 0, 0, NULL);
+    go_sema = sceKernelCreateSema("snd_go", 0, 0, 1, NULL);
+    done_sema = sceKernelCreateSema("snd_done", 0, 0, 1, NULL);
+    /* core 2, above the cutting thread there (the frame's sound must be done before the next one is asked) */
+    snd_thread = sceKernelCreateThread("snd_frame", snd_main, 150, 64 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
+    if (go_sema < 0 || done_sema < 0 || snd_thread < 0 || sceKernelStartThread(snd_thread, 0, NULL) < 0) {
+        host_log("audio: no sound thread (%08X): the sound made on the game's thread", (unsigned)snd_thread);
+        threaded = 0;
+        return;
+    }
+    {
+        extern void rd_vgl_watch_thread(const char* name, int id) __attribute__((weak));
+        if (rd_vgl_watch_thread) {
+            rd_vgl_watch_thread("SND", snd_thread);
+        }
+    }
+    snd_set_sync(wait_done);
+    snd_set_defer(defer);
+    host_log("audio: the sound made on a thread of its own (core 2)");
+}
+
+/* the game's thread, after its frame: the last frame's sound waited for, this one's prepared and handed over */
+void sdl_audio_frame(void) {
+    if (threaded < 0) {
+        thread_start();
+    }
+    if (!threaded) {
+        const int16_t* smp;
+        int n = snd_frame(&smp);
+        out_frame(smp, n);
+        return;
+    }
+    wait_done();
+    snd_prepare();
+    while (sceKernelPollSema(done_sema, 1) >= 0) {
+        /* none under way: an old signal no one waited for, gone */
+    }
+    busy = 1;
+    __sync_synchronize();
+    sceKernelSignalSema(go_sema, 1);
+    if (made_frames >= 600) {
+        host_log("audio: the sound thread %.2f ms a frame; the game's thread waited %.2f ms a frame for it",
+                 made_us / 1000.0 / made_frames, waited_us / 1000.0 / made_frames);
+        made_us = waited_us = 0;
+        made_frames = 0;
+    }
+}
+#else
+void sdl_audio_frame(void) {
+    const int16_t* smp;
+    int n = snd_frame(&smp);
+    out_frame(smp, n);
+}
+#endif

@@ -1,5 +1,6 @@
 /*
- * net_room.c  The AdHoc rooms (net_room.h, ports/MULTIPLAYER.md). Over net_adhoc's datagrams:
+ * net_room.c  The rooms (net_room.h, ports/MULTIPLAYER.md). Over a link's datagrams (net_link.h: AdHoc, or UDP on the
+ * Wi-Fi network, found by broadcast either way):
  *
  *   BEACON  the host's room, broadcast 4 times a second while it waits: its name, PRESET, ASPECT_RATIO and build
  *   JOIN    a guest asks a host, 4 times a second until answered (3 s at most)
@@ -29,7 +30,7 @@
 #include <psp2/system_param.h>
 
 #include "naomi_host.h"
-#include "net_adhoc.h"
+#include "net_link.h"
 #include "net_proto.h"
 #include "net_room.h"
 #include "net_session.h"
@@ -59,7 +60,7 @@ typedef struct {
 
 /* the rooms heard, by their hosts' addresses */
 typedef struct {
-    SceNetEtherAddr mac;
+    NET_ADDR mac;
     uint64_t heard;
     NR_ROOM room;
 } HEARD;
@@ -71,7 +72,7 @@ static volatile int cmd, cmd_arg, stop_req;
 static SceUID thread = -1;
 static uint32_t seq;
 /* the session's packets to the other console, from any thread */
-static SceNetEtherAddr session_peer;
+static NET_ADDR session_peer;
 static volatile int session_peer_set;
 
 static uint64_t now_us(void) {
@@ -113,13 +114,16 @@ static int valid(const void* buf, int len, int size) {
     return len >= size && h->magic == MAGIC && h->version == VERSION;
 }
 
-static int same(const SceNetEtherAddr* a, const SceNetEtherAddr* b) {
-    return memcmp(a->data, b->data, 6) == 0;
+static const NET_LINK* link = &net_link_adhoc;     /* the transport, as net_room_open was given */
+
+static int same(const NET_ADDR* a, const NET_ADDR* b) {
+    return net_addr_same(a, b);
 }
 
-static void log_mac(const char* what, const SceNetEtherAddr* a) {
-    host_log("net: %s %02x:%02x:%02x:%02x:%02x:%02x", what, a->data[0], a->data[1], a->data[2], a->data[3],
-             a->data[4], a->data[5]);
+static void log_mac(const char* what, const NET_ADDR* a) {
+    char s[32];
+    link->format(a, s, sizeof s);
+    host_log("net: %s %s", what, s);
 }
 
 static void set_state(int state, const char* note) {
@@ -153,7 +157,7 @@ static void rooms_update(uint64_t t) {
 }
 
 /* the view's room i's host (the view's order is heard's, with the empty ones left out) */
-static int room_mac(int i, SceNetEtherAddr* mac, char* name, int n) {
+static int room_mac(int i, NET_ADDR* mac, char* name, int n) {
     int k, at = 0, found = 0;
     pthread_mutex_lock(&lock);
     for (k = 0; k < NR_ROOMS && !found; k++) {
@@ -167,7 +171,7 @@ static int room_mac(int i, SceNetEtherAddr* mac, char* name, int n) {
     return found;
 }
 
-static void heard_room(const SceNetEtherAddr* from, const HELLO* p, int open, uint64_t t) {
+static void heard_room(const NET_ADDR* from, const HELLO* p, int open, uint64_t t) {
     int i, slot = -1;
     pthread_mutex_lock(&lock);
     for (i = 0; i < NR_ROOMS; i++) {
@@ -195,7 +199,7 @@ static void heard_room(const SceNetEtherAddr* from, const HELLO* p, int open, ui
 
 static struct {
     uint32_t id, clock;
-    int unlock, card;
+    int unlock, card, delay;
     uint8_t* bytes;                     /* the card, NET_CARD_BYTES */
     uint8_t have[NET_CARD_PIECES];      /* host: acked; guest: had */
     int count;                          /* of them */
@@ -231,14 +235,21 @@ static int sync_start_host(uint64_t t) {
     sync.id = sync.id != 0 ? sync.id : 1;
     sync.clock = (uint32_t)time(NULL);
     sync.unlock = host_unlock;
+    /* the frames between a control's reading and its frame, from the round trip (naoh-ac's rule: half of it, a frame
+       of room, the rest by frames): 2 on AdHoc and a quiet network, more over the internet */
+    {
+        int rtt = view.ping_ms >= 0 ? view.ping_ms : 20;
+        sync.delay = (rtt / 2 + 16) / 17 + 1;
+        sync.delay = sync.delay < NET_DELAY_MIN ? NET_DELAY_MIN : sync.delay > NET_DELAY_MAX ? NET_DELAY_MAX : sync.delay;
+    }
     f = fopen(card_path(1), "rb");
     sync.card = f != NULL && fread(sync.bytes, NET_CARD_BYTES, 1, f) == 1;
     if (f != NULL) {
         fclose(f);
     }
     sync.since = t;
-    host_log("net: the session %08X: the host's card %s, unlock %d", (unsigned)sync.id, sync.card ? "sent" : "none",
-             sync.unlock);
+    host_log("net: the session %08X: the host's card %s, unlock %d, controls %d frames ahead (round trip %d ms)",
+             (unsigned)sync.id, sync.card ? "sent" : "none", sync.unlock, sync.delay, view.ping_ms);
     return 1;
 }
 
@@ -261,29 +272,30 @@ static int sync_card_write(void) {
     return 1;
 }
 
-static void step_send(const SceNetEtherAddr* to, int type) {
+static void step_send(const NET_ADDR* to, int type) {
     NET_STEP p;
     head(&p.h, type);
     p.session = sync.id;
-    net_adhoc_send(to, &p, sizeof p);
+    link->send(to, &p, sizeof p);
 }
 
 static int net_main(SceSize args, void* argp) {
     static uint8_t buf[1536];
-    SceNetEtherAddr peer, from;
+    NET_ADDR peer, from;
     char why[48], peer_name[32] = "";
+    const char* fail = "Not connected.";
     uint64_t t, last_send = 0, last_peer = 0, asked_at = 0, window = 0, rtt_sum = 0, last_rooms = 0;
     unsigned rtt_n = 0;
     int state = NR_DIALOG, len;
     (void)args, (void)argp;
     memset(&peer, 0, sizeof peer);
     set_state(NR_DIALOG, "");
-    if (!net_adhoc_open()) {
-        set_state(NR_FAILED, "Not connected: the AdHoc connection was cancelled or failed.");
+    if (!link->open(&fail)) {
+        set_state(NR_FAILED, fail);
         while (!stop_req) {
             sceKernelDelayThread(10000);
         }
-        net_adhoc_close();
+        link->close();
         return 0;
     }
     state = NR_IDLE;
@@ -298,7 +310,7 @@ static int net_main(SceSize args, void* argp) {
                 HEAD h;
                 head(&h, P_LEAVE);
                 if (state == NR_PAIRED || state == NR_JOINING || state == NR_SYNC) {
-                    net_adhoc_send(&peer, &h, sizeof h);
+                    link->send(&peer, &h, sizeof h);
                 }
                 state = NR_IDLE;
                 sync_free();
@@ -326,7 +338,7 @@ static int net_main(SceSize args, void* argp) {
         if ((state == NR_HOSTING || state == NR_JOINING) && t - last_send > 250000) {
             HELLO p;
             hello(&p, state == NR_HOSTING ? P_BEACON : P_JOIN);
-            net_adhoc_send(state == NR_HOSTING ? NULL : &peer, &p, sizeof p);
+            link->send(state == NR_HOSTING ? NULL : &peer, &p, sizeof p);
             last_send = t;
         }
         if (state == NR_JOINING && t - asked_at > 3000000) {
@@ -341,7 +353,8 @@ static int net_main(SceSize args, void* argp) {
                 memset(&p, 0, sizeof p);
                 head(&p.h, P_SESSION);
                 p.session = sync.id, p.clock = sync.clock, p.unlock = (uint8_t)sync.unlock, p.card = (uint8_t)sync.card;
-                net_adhoc_send(&peer, &p, sizeof p);
+                p.delay = (uint8_t)sync.delay;
+                link->send(&peer, &p, sizeof p);
                 sync.last_session = t;
             }
             if (!sync.ready && sync.card && t - sync.last_send > 20000) {
@@ -356,7 +369,7 @@ static int net_main(SceSize args, void* argp) {
                     head(&pc.h, P_CARD);
                     pc.session = sync.id, pc.piece = (uint16_t)k, pc.pad = 0;
                     memcpy(pc.data, sync.bytes + k * NET_CARD_PIECE, NET_CARD_PIECE);
-                    net_adhoc_send(&peer, &pc, sizeof pc);
+                    link->send(&peer, &pc, sizeof pc);
                     sent++;
                 }
                 sync.last_send = t;
@@ -373,7 +386,7 @@ static int net_main(SceSize args, void* argp) {
         if (state == NR_SYNC && t - sync.since > 10000000) {
             HEAD h;
             head(&h, P_LEAVE);
-            net_adhoc_send(&peer, &h, sizeof h);
+            link->send(&peer, &h, sizeof h);
             state = NR_IDLE;
             sync_free();
             set_state(NR_IDLE, "The two consoles could not be synchronised.");
@@ -383,7 +396,7 @@ static int net_main(SceSize args, void* argp) {
                 PING p;
                 head(&p.h, P_PING);
                 p.sent = t;
-                net_adhoc_send(&peer, &p, sizeof p);
+                link->send(&peer, &p, sizeof p);
                 last_send = t;
             }
             if (t - window > 1000000) {
@@ -408,12 +421,12 @@ static int net_main(SceSize args, void* argp) {
         if (state == NR_GO) {
             net_session_tick(t);
         }
-        len = net_adhoc_recv(&from, buf, sizeof buf, 0);
+        len = link->recv(&from, buf, sizeof buf);
         if (len <= 0) {
             sceKernelDelayThread(1000);
             continue;
         }
-        if (!valid(buf, len, sizeof(HEAD)) || same(&from, net_adhoc_self())) {
+        if (!valid(buf, len, sizeof(HEAD)) || same(&from, link->self())) {
             continue;
         }
         switch (((HEAD*)buf)->type) {
@@ -429,7 +442,7 @@ static int net_main(SceSize args, void* argp) {
                 if (state == NR_PAIRED && same(&from, &peer)) {
                     HEAD a;     /* the ACCEPT lost: again */
                     head(&a, P_ACCEPT);
-                    net_adhoc_send(&from, &a, sizeof a);
+                    link->send(&from, &a, sizeof a);
                     break;
                 }
                 mismatch(p, why, sizeof why);
@@ -440,12 +453,12 @@ static int net_main(SceSize args, void* argp) {
                     REFUSAL r;
                     head(&r.h, P_REFUSE);
                     snprintf(r.reason, sizeof r.reason, "%s", why);
-                    net_adhoc_send(&from, &r, sizeof r);
+                    link->send(&from, &r, sizeof r);
                     host_log("net: %.31s refused: %s", p->name, why);
                 } else {
                     HEAD a;
                     head(&a, P_ACCEPT);
-                    net_adhoc_send(&from, &a, sizeof a);
+                    link->send(&from, &a, sizeof a);
                     peer = from;
                     snprintf(peer_name, sizeof peer_name, "%s", p->name);
                     state = NR_PAIRED;
@@ -481,7 +494,7 @@ static int net_main(SceSize args, void* argp) {
         case P_PING:
             if (state == NR_PAIRED && same(&from, &peer) && valid(buf, len, sizeof(PING))) {
                 ((PING*)buf)->h.type = P_PONG;
-                net_adhoc_send(&from, buf, sizeof(PING));
+                link->send(&from, buf, sizeof(PING));
                 last_peer = t;
             }
             break;
@@ -505,6 +518,7 @@ static int net_main(SceSize args, void* argp) {
                     break;
                 }
                 sync.id = p->session, sync.clock = p->clock, sync.unlock = p->unlock, sync.card = p->card;
+                sync.delay = p->delay >= NET_DELAY_MIN && p->delay <= NET_DELAY_MAX ? p->delay : NET_DELAY_MIN;
                 sync.since = t;
                 if (!sync.card) {
                     sync.ready = sync_card_write();
@@ -512,8 +526,8 @@ static int net_main(SceSize args, void* argp) {
                 state = NR_SYNC;
                 set_state(NR_SYNC, "");
                 sync_progress();
-                host_log("net: the session %08X from the host: card %d, unlock %d", (unsigned)sync.id, sync.card,
-                         sync.unlock);
+                host_log("net: the session %08X from the host: card %d, unlock %d, controls %d frames ahead",
+                         (unsigned)sync.id, sync.card, sync.unlock, sync.delay);
             }
             break;
         case P_CARD:
@@ -534,7 +548,7 @@ static int net_main(SceSize args, void* argp) {
                 }
                 head(&a.h, P_CARD_ACK);
                 a.session = sync.id, a.piece = p->piece, a.pad = 0;
-                net_adhoc_send(&from, &a, sizeof a);
+                link->send(&from, &a, sizeof a);
             }
             break;
         case P_CARD_ACK:
@@ -566,7 +580,7 @@ static int net_main(SceSize args, void* argp) {
                     set_state(NR_GO, "");
                     session_peer = from;
                     session_peer_set = 1;
-                    net_session_begin(0, sync.id, sync.clock, sync.unlock, card_path(0));
+                    net_session_begin(0, sync.id, sync.clock, sync.unlock, sync.delay, card_path(0));
                 }
             }
             break;
@@ -578,7 +592,7 @@ static int net_main(SceSize args, void* argp) {
                 set_state(NR_GO, "");
                 session_peer = from;
                 session_peer_set = 1;
-                net_session_begin(1, sync.id, sync.clock, sync.unlock, NULL);
+                net_session_begin(1, sync.id, sync.clock, sync.unlock, sync.delay, NULL);
             }
             break;
         case P_INPUT:
@@ -601,17 +615,18 @@ static int net_main(SceSize args, void* argp) {
     if (state == NR_PAIRED || state == NR_JOINING || state == NR_SYNC) {
         HEAD h;
         head(&h, P_LEAVE);
-        net_adhoc_send(&peer, &h, sizeof h);
+        link->send(&peer, &h, sizeof h);
     }
     sync_free();
-    net_adhoc_close();
+    link->close();
     return 0;
 }
 
-void net_room_open(void) {
+void net_room_open(const NET_LINK* l) {
     if (thread >= 0) {
         return;
     }
+    link = l != NULL ? l : &net_link_adhoc;
     memset(&view, 0, sizeof view);
     memset(heard, 0, sizeof heard);
     view.ping_ms = -1;
@@ -653,7 +668,7 @@ void net_room_close(void) {
 }
 
 int net_room_send(const void* data, int len) {
-    return session_peer_set ? net_adhoc_send(&session_peer, data, len) : -1;
+    return session_peer_set ? link->send(&session_peer, data, len) : -1;
 }
 
 void net_room_start(void) {
