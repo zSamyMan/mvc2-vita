@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define NET_MAGIC 0x4e32564du      /* "MV2N" */
-#define NET_VERSION 6
+#define NET_VERSION 7
 
 enum {
     P_BEACON = 1, P_JOIN, P_ACCEPT, P_REFUSE, P_PING, P_PONG, P_LEAVE,
@@ -75,6 +75,9 @@ typedef struct {
     uint32_t hash_frame, hash;      /* the state's hash at a frame's start (hash_frame ~0: none yet) */
     uint32_t sub[NET_SUBS];         /* that hash's part of the game's data and bss in NET_SUBS pieces, each hashed:
                                        a desync's log names the pieces that differ */
+    uint32_t t_send;                /* the sender's clock as it sent this (microseconds, wrapping) */
+    uint32_t t_echo, t_hold;        /* the other's last t_send had, and how long ago (the round trip: now - t_echo -
+                                       t_hold; 0, 0 before one) */
 } NET_INPUT;
 
 #endif

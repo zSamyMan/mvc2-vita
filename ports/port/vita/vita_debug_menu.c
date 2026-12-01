@@ -275,9 +275,9 @@ static void act(int i, int dir) {
         snprintf(note, sizeof note, "MEASURING: 10 S, SEE MVC2.LOG");
         break;
     case IT_ROLLBACK:
-        /* in a fight, alone: 8 runs 3 s apart, the game stopping a third of a second at each */
+        /* in a fight, alone: 12 runs 3 s apart, the game stopping about half a second at each */
         vita_state_test_start();
-        snprintf(note, sizeof note, "ROLLBACK TEST: 25 S, SEE MVC2.LOG");
+        snprintf(note, sizeof note, "ROLLBACK TEST: 40 S, SEE MVC2.LOG");
         break;
     case IT_NETTEST:
         if (net_stun_start()) {

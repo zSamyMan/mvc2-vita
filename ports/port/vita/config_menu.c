@@ -1384,6 +1384,10 @@ void mg_pill(int lime, float x0, float y0, float x1, float y1, unsigned c) {
     pill(lime ? &PILL_LIME : &PILL_SLATE, x0, y0, x1, y1, c);
 }
 
+void mg_arrows(float l, float r, float cy) {
+    arrows(l, r, cy);
+}
+
 void mg_choice_pill(int chosen, float x0, float y0, float x1, float y1) {
     choice_pill(chosen, x0, y0, x1, y1);
 }
@@ -1413,8 +1417,8 @@ void mg_text(const char* s, float x, float y, float scale, int align, unsigned t
 }
 
 /* on the render thread outside the menus (rd_vgl.c, the fight's netcode frames): s centred at x, its top at y, in
-   the fight's yellow (PRESS START's), the font's texture made the first time (a menu's done frees it, made again
-   after) */
+   white (the settings' values' white to grey, for clarity), the font's texture made the first time (a menu's done
+   frees it, made again after) */
 void mg_hud_text(const char* s, float x, float y, float scale) {
     if (pics[T_FONT].tex == 0) {
         if (pics[T_FONT].px == NULL) {
@@ -1422,7 +1426,7 @@ void mg_hud_text(const char* s, float x, float y, float scale) {
         }
         pics[T_FONT].tex = rd_vgl_2d_texture(pics[T_FONT].px, pics[T_FONT].w, pics[T_FONT].h, 1);
     }
-    text(s, x, y, scale, CENTRE, RGBA(255, 245, 120, 255), RGBA(255, 140, 0, 255), RGBA(20, 10, 40, 255), 2.0f, 1);
+    text(s, x, y, scale, CENTRE, RGBA(255, 255, 255, 255), RGBA(200, 205, 225, 255), RGBA(10, 10, 30, 255), 2.0f, 1);
 }
 
 float mg_text_width(const char* s, float scale) {

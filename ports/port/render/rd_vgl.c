@@ -80,7 +80,7 @@ typedef struct {
     int shot;                   /* a picture of it wanted, rd_soft's of it already taken (MVC2_SHOT_SOFT) */
     int early;                  /* its depths and translucent list's steps begun on the cutting thread as it was handed
                                    over (job 5), while the frame before is drawn: prepare waits for them */
-    char hud[32];               /* the netcode's frames between the hyper gauges (net_session.c), "" for none */
+    char hud[48];               /* the netcode's frames between the hyper gauges (net_session.c), "" for none */
 } VFRAME;
 
 const char* vita_net_hud_text(void) __attribute__((weak));     /* net_session.c */

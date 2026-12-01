@@ -646,6 +646,15 @@ void host_wide_shift(int side) {
     wide_dx = off ? 0.0f : side * host_wide_x;
 }
 
+/* ef12.c's fight words (the hits, DANGER, GREAT...): toward their side's edge of the wide screen, WORDS_INSET of the
+   game's pixels short of it, so they don't touch the screen's edge */
+#define WORDS_INSET 30.0f
+
+void host_wide_shift_in(int side) {
+    float d = host_wide_x - WORDS_INSET;
+    wide_dx = side * (d > 0.0f ? d : 0.0f);
+}
+
 static void shift_x(float* to_screen, float dx) {
     int i;
     for (i = 0; i < 4; i++) {

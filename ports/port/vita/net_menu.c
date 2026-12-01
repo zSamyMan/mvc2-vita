@@ -75,6 +75,7 @@ typedef struct {
     int off;            /* shown dimmed, not taken */
     unsigned top, bottom;
     int id;             /* the page's L_* / M_*; a room's index on the rooms' page */
+    const char* value;  /* a box's: its value at the right, between arrows when chosen (the settings menu's way) */
 } ROW;
 
 /* the ONLINE boxes, kept while the game runs */
@@ -113,10 +114,10 @@ static int rows_of(const SHOWN* s, ROW* r) {
         r[n++] = create;
         r[n++] = join;
         if (s->wifi == 2) {
-            ROW net = { s->rollback ? "NETCODE: ROLLBACK" : "NETCODE: DELAY", 0, MG_RGBA(255, 222, 120, 255),
-                        MG_RGBA(255, 120, 30, 255), M_NETCODE };
-            ROW fr = { s->frames_shown ? "SHOW FRAMES: ON" : "SHOW FRAMES: OFF", 0, MG_RGBA(235, 190, 255, 255),
-                       MG_RGBA(160, 70, 255, 255), M_FRAMES };
+            ROW net = { "NETCODE", 0, MG_RGBA(255, 222, 120, 255), MG_RGBA(255, 120, 30, 255), M_NETCODE,
+                        s->rollback ? "ROLLBACK" : "DELAY" };
+            ROW fr = { "SHOW FRAMES", 0, MG_RGBA(235, 190, 255, 255), MG_RGBA(160, 70, 255, 255), M_FRAMES,
+                       s->frames_shown ? "ON" : "OFF" };
             r[n++] = net;
             r[n++] = fr;
         }
@@ -179,8 +180,8 @@ static const char* help_of(const SHOWN* s, const ROW* r, int n) {
                                                 "and extras are used."
                                               : "See the rooms open nearby and join one. The host's characters and "
                                                 "extras are used.")
-               : id == M_NETCODE ? (s->rollback ? "Rollback (in development): this build still plays with delay; the "
-                                                  "debug menu's ROLLBACK TEST checks its engine. The host's is used."
+               : id == M_NETCODE ? (s->rollback ? "Rollback: late controls are guessed and the frames put right when "
+                                                  "they come, instead of the game waiting. The host's choice is used."
                                                 : "Delay-based netcode: the controls wait a few frames for the other "
                                                   "console's. The host's choice is used.")
                : id == M_FRAMES ? "Show the netcode's frames (delay, rollback) between the two hyper gauges in the "
@@ -298,6 +299,19 @@ static void draw(void) {
             continue;
         }
         mg_choice_pill(chosen, x0, y0, x1, y1);
+        if (r[i].value != NULL) {
+            /* a box, as the settings menu's rows: its name at the left, its value at the right (kept in place),
+               the yellow arrows 26 pixels either side of the value when chosen */
+            float vs = sc, right = x1 - 30, vx = right - 26, left = vx - mg_text_width(r[i].value, vs) - 26;
+            mg_text(r[i].label, x0 + 34, cy - MG_GLYPH * sc * 0.5f - 1, sc, MG_LEFT, r[i].top, r[i].bottom, EDGE, 2.0f,
+                    1);
+            mg_text(r[i].value, vx, cy - MG_GLYPH * vs * 0.5f - 1, vs, MG_RIGHT, WHITE, MG_RGBA(200, 205, 225, 255),
+                    MG_RGBA(20, 22, 50, 255), 2.0f, 1);
+            if (chosen) {
+                mg_arrows(left, right, cy);
+            }
+            continue;
+        }
         /* the cursor is the pill's blink: the text keeps its colours */
         mg_text(r[i].label, (x0 + x1) * 0.5f, cy - MG_GLYPH * sc * 0.5f - 1, sc, MG_CENTRE, r[i].top, r[i].bottom, EDGE,
                 2.0f, 1);

@@ -8,6 +8,7 @@ extern Float obj_scale_max( VEC3 *scale ) ;
 
 extern void scr_2d_matrix_set( void ) ;
 extern int sprintf( char *s, const char *fmt, ... ) ;
+extern void host_wide_shift_in( int side ) ;	/* the port's: drawn moved toward the wide screen's left ( -1 ) or right ( 1 ), short of its edge; 0 ends it */
 
 /* one object of a word, in the 2D camera: colour (0 keeps the object's own), the number place it
    shows (or -1 for the fixed object), the scale to draw at, the fixed object, and the x it moves on by */
@@ -782,6 +783,9 @@ void ef12_disp( PLAYER_WORK *ew )
 	nlGetMatrix( &ew->obj_mtx ) ;
 	nlPopMatrix( 1 ) ;
 	scr_2d_matrix_set() ;
+	/* the port's WIDE: this kind's words (the hits, DANGER, GREAT...) toward their side's edge of the wide screen,
+	   short of it; the other front works drawn here (READY, FIGHT, the WINS) stay where they are */
+	if( ew->work_func == ef12_main ) host_wide_shift_in( ew->pl_no ? 1 : -1 ) ;
 	nlPushMatrix( 0 ) ;
 	for( i = 0 ; i < 2 ; i ++ ){
 		nlLoadMatrix( &ew->obj_mtx ) ;
@@ -811,6 +815,7 @@ void ef12_disp( PLAYER_WORK *ew )
 		}
 	}
 	nlPopMatrix( 1 ) ;
+	host_wide_shift_in( 0 ) ;
 }
 
 /****************************************************************/

@@ -19,6 +19,7 @@ void mg_done(void);
 unsigned mg_blink(void);    /* the chosen pill's green's colour (its alpha blinking as the game's cursor) */
 void mg_cursor_at(unsigned key);    /* the cursor's place: its blink from whole when it changes */
 void mg_choice_pill(int chosen, float x0, float y0, float x1, float y1);  /* slate, the blinking green over */
+void mg_arrows(float l, float r, float cy);    /* a chosen value's yellow arrows, their points at l and r */
 void mg_fade(int a);        /* black over everything, alpha 0 to 255 (last) */
 void mg_title(const char* l1, const char* l2);
 void mg_header(const char* s);

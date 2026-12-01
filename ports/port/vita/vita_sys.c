@@ -557,6 +557,10 @@ static int env_n;
 static void debug_tools_on(void) {
     setenv("MVC2_SHOT_SOFT", "1", 1);   /* each capture with the software renderer's picture of its frame */
     if (log_fd < 0) {
+        /* the last run's log kept beside this one's (mvc2_prev.log): a session's not lost to the next start. At the
+           boot, before the game: two directory changes */
+        sceIoRemove(VITA_DATA_DIR "mvc2_prev.log");
+        sceIoRename(VITA_DATA_DIR "mvc2.log", VITA_DATA_DIR "mvc2_prev.log");
         log_fd = sceIoOpen(VITA_DATA_DIR "mvc2.log", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
         /* what the front end writes to stderr itself (SDL's errors) */
         if (freopen(VITA_DATA_DIR "stderr.txt", "w", stderr) != NULL) {
