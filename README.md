@@ -23,6 +23,8 @@ decompilation's own toolchain, tests and documentation live in there.
 2. Download `mvc2dc.vpk` from the Releases page and install `mvc2dc.vpk` with VitaShell.
 3. Put the USA image of the disc (`.chd`, `.gdi`, `.cue`,
    or an `.iso` of track 3), in `ux0:data/mvc_2/disc/`. An image is unpacked into that folder at the first start. (Takes about 2 minutes)
+4. *(Optional, for trophies)* Install the [NoTrpDrm](https://github.com/Rinnegatamante/NoTrpDrm) plugin to unlock
+   the port's trophies. Without it the game still works, but you won't be able to unlock achievements.
 
 ### Unpacking on a computer instead (optional)
 
