@@ -264,6 +264,63 @@ static inline __attribute__((always_inline)) void transform(const XFORM* g, cons
     }
 }
 
+#ifdef __vita__
+/* transform's work for 4 vertices side by side (NEON), a group without vertex colours: each sum in the same order as
+   transform's, each product rounded before its add as the VFP's multiply-adds round it, so the same floats; the
+   colour's bytes as nl_float_byte makes them */
+static inline float32x4_t sum4(float32x4_t x, float32x4_t y, float32x4_t z, const float* m) {
+    return vaddq_f32(vmlaq_n_f32(vmlaq_n_f32(vmulq_n_f32(x, m[0]), y, m[4]), z, m[8]), vdupq_n_f32(m[12]));
+}
+
+static inline uint32x4_t byte4(float32x4_t f) {
+    return vminq_u32(vcvtq_u32_f32(vmlaq_f32(vdupq_n_f32(0.5f), f, vdupq_n_f32(255.0f))), vdupq_n_u32(255));
+}
+
+static void transform4(const XFORM* g, const uint8_t* const* r, OVTX* const* o) {
+    float32x4_t a0 = vld1q_f32((const float*)r[0]), a1 = vld1q_f32((const float*)r[1]);
+    float32x4_t a2 = vld1q_f32((const float*)r[2]), a3 = vld1q_f32((const float*)r[3]);
+    float32x4_t b0 = vld1q_f32((const float*)(r[0] + 16)), b1 = vld1q_f32((const float*)(r[1] + 16));
+    float32x4_t b2 = vld1q_f32((const float*)(r[2] + 16)), b3 = vld1q_f32((const float*)(r[3] + 16));
+    float32x4x2_t t01 = vtrnq_f32(a0, a1), t23 = vtrnq_f32(a2, a3);
+    float32x4x2_t u01 = vtrnq_f32(b0, b1), u23 = vtrnq_f32(b2, b3);
+    /* x y z nx, then ny nz u v, each across the 4 */
+    float32x4_t X = vcombine_f32(vget_low_f32(t01.val[0]), vget_low_f32(t23.val[0]));
+    float32x4_t Y = vcombine_f32(vget_low_f32(t01.val[1]), vget_low_f32(t23.val[1]));
+    float32x4_t Z = vcombine_f32(vget_high_f32(t01.val[0]), vget_high_f32(t23.val[0]));
+    float32x4_t NX = vcombine_f32(vget_high_f32(t01.val[1]), vget_high_f32(t23.val[1]));
+    float32x4_t NY = vcombine_f32(vget_low_f32(u01.val[0]), vget_low_f32(u23.val[0]));
+    float32x4_t NZ = vcombine_f32(vget_low_f32(u01.val[1]), vget_low_f32(u23.val[1]));
+    float32x4_t U = vcombine_f32(vget_high_f32(u01.val[0]), vget_high_f32(u23.val[0]));
+    float32x4_t V = vcombine_f32(vget_high_f32(u01.val[1]), vget_high_f32(u23.val[1]));
+    float w[4], x[4], y[4], u[4], v[4], in[4];
+    uint32_t argb[4];
+    int j;
+    vst1q_f32(w, sum4(X, Y, Z, g->m));
+    vst1q_f32(x, sum4(X, Y, Z, g->m + 1));
+    vst1q_f32(y, sum4(X, Y, Z, g->m + 2));
+    vst1q_f32(u, U);
+    vst1q_f32(v, V);
+    if (g->lit) {
+        float32x4_t d = vmlaq_n_f32(vmlaq_n_f32(vmulq_n_f32(NX, g->l.x), NY, g->l.y), NZ, g->l.z);
+        float32x4_t i = vaddq_f32(vdupq_n_f32(g->ambient), vmaxq_f32(d, vdupq_n_f32(0.0f)));
+        uint32x4_t c = vorrq_u32(vshlq_n_u32(byte4(vmulq_n_f32(i, g->face[1])), 16),
+                                 vorrq_u32(vshlq_n_u32(byte4(vmulq_n_f32(i, g->face[2])), 8),
+                                           byte4(vmulq_n_f32(i, g->face[3]))));
+        vst1q_f32(in, i);
+        vst1q_u32(argb, vorrq_u32(c, vdupq_n_u32(g->face_argb & 0xFF000000u)));
+    } else {
+        vst1q_f32(in, vdupq_n_f32(1.0f));
+        vst1q_u32(argb, vdupq_n_u32(g->face_argb));
+    }
+    for (j = 0; j < 4; j++) {
+        o[j]->w = w[j], o[j]->x = x[j], o[j]->y = y[j];
+        o[j]->u = u[j], o[j]->v = v[j];
+        o[j]->i = in[j];
+        o[j]->argb = argb[j];
+    }
+}
+#endif
+
 /* OBJ_WIDE_EDGE's model (a bar that ran off the 4:3's sides): its vertices past them pushed out by what the wide
    screen shows more, the rest (a ring on the bar, its middle) left as they are */
 static int wide_edge;
@@ -376,7 +433,12 @@ static void group_add(int zone, uint32_t a, uint32_t b) {
 #endif
 /* the Vita's: a sampled group's adds to the frame's lists (rd_strip) timed apart from its vertices' work */
 #ifdef __vita__
-#define LIST_TIMED(call) do { uint32_t l0_ = GROUP_NOW(); call; GROUP_ADD(PZ_NLG_LIST, l0_, GROUP_NOW()); } while (0)
+/* half the sampled groups time their adds (counted twice), the other half their whole CPU work (counted twice):
+   the adds' reads would swell the work's time */
+static int list_timing;
+#define LIST_TIMED(call) do { uint32_t l0_ = list_timing ? GROUP_NOW() : 0u; call; \
+                               if (list_timing) { uint32_t l1_ = GROUP_NOW(); GROUP_ADD(PZ_NLG_LIST, l0_, l1_); \
+                                                  GROUP_ADD(PZ_NLG_LIST, l0_, l1_); } } while (0)
 #else
 #define LIST_TIMED(call) call
 #endif
@@ -439,14 +501,48 @@ static __attribute__((noinline)) const uint8_t* primitive(GROUP* g, const XFORM*
     if (n > MAX_VTX) {
         n = MAX_VTX;
     }
+#ifdef __vita__
+    {
+        /* the records and the cache's first, then the rest transformed 4 at a time (vertex colours: one by one) */
+        static int need[MAX_VTX];
+        int nn = 0, j;
+        for (k = 0; k < n; k++) {
+            int full = word(p) & 1;
+            const CVTX* c;
+            __builtin_prefetch(p + 256);
+            rec[k] = record(&p);
+            c = full ? NULL : cache_find(rec[k]);
+            cached[k] = c != NULL;
+            GROUP_COUNT(VC_CPU_CACHED, c != NULL);
+            if (c != NULL) {
+                sv[k] = c->s;
+                ov[k].w = c->w;
+            } else {
+                need[nn++] = k;
+            }
+        }
+        j = 0;
+        if (!x->vtxcol) {
+            for (; j + 4 <= nn; j += 4) {
+                const uint8_t* r4[4] = { rec[need[j]], rec[need[j + 1]], rec[need[j + 2]], rec[need[j + 3]] };
+                OVTX* o4[4] = { &ov[need[j]], &ov[need[j + 1]], &ov[need[j + 2]], &ov[need[j + 3]] };
+                transform4(x, r4, o4);
+            }
+        }
+        for (; j < nn; j++) {
+            transform(x, rec[need[j]], &ov[need[j]]);
+        }
+        for (k = 0; k < n; k++) {
+            front &= ov[k].w >= near_w;
+        }
+    }
+#else
     for (k = 0; k < n; k++) {
         int full = word(p) & 1;
         const CVTX* c;
-        __builtin_prefetch(p + 256);
         rec[k] = record(&p);
         c = full ? NULL : cache_find(rec[k]);
         cached[k] = c != NULL;
-        GROUP_COUNT(VC_CPU_CACHED, c != NULL);
         if (c != NULL) {
             sv[k] = c->s;
             ov[k].w = c->w;
@@ -455,6 +551,7 @@ static __attribute__((noinline)) const uint8_t* primitive(GROUP* g, const XFORM*
         }
         front &= ov[k].w >= near_w;
     }
+#endif
     if (front && n >= 3) {
         /* all in front: each vertex to the screen once */
         for (k = 0; k < n; k++) {
@@ -1237,6 +1334,7 @@ static void draw(const int* obj, const float* model, const float* toscreen, floa
         t0 = GROUP_NOW();
 #elif defined(__vita__)
         group_on = vita_prof_on && ++group_seq % GROUP_N == 0;
+        list_timing = group_on && (group_seq / GROUP_N) % 2 != 0;
         t0 = GROUP_NOW();
         GROUP_COUNT(VC_GROUPS, 1);
 #endif
@@ -1324,7 +1422,15 @@ static void draw(const int* obj, const float* model, const float* toscreen, floa
             }
             prim = primitive(&g, &x, head, prim + 4);
         }
+#ifdef __vita__
+        if (group_on && !list_timing) {
+            uint32_t t1 = GROUP_NOW();
+            GROUP_ADD(PZ_NLG_HERE, t0, t1);
+            GROUP_ADD(PZ_NLG_HERE, t0, t1);
+        }
+#else
         GROUP_ADD(PZ_NLG_HERE, t0, GROUP_NOW());
+#endif
         p = end;
     }
 }
