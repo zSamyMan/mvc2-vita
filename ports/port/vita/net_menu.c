@@ -62,8 +62,6 @@ static SHOWN cur;               /* the game's thread's */
 
 #define WHITE MG_RGBA(255, 255, 255, 255)
 #define EDGE MG_RGBA(20, 20, 45, 255)
-#define YELLOW_T MG_RGBA(255, 245, 90, 255)
-#define YELLOW_B MG_RGBA(255, 150, 0, 255)
 
 /* ---- the rows of each page ---- */
 
@@ -144,11 +142,11 @@ static const char* help_of(const SHOWN* s, const ROW* r, int n) {
     const NR_VIEW* v = &s->view;
     static char line[160];
     if (s->page == PG_LINK) {
-        return s->row == L_ADHOC ? "Play with a PS Vita nearby, the two consoles linked directly (no Wi-Fi network)."
+        return s->row == L_ADHOC ? "Play with a console nearby through Adhoc."
                : s->row == L_WIFI ? "Play with a PS Vita on the same Wi-Fi network as this one (the router carries the "
                                     "game)."
-               : s->row == L_ONLINE ? "Play with a PS Vita anywhere over the internet: rooms on a public lobby, the "
-                                      "consoles linked directly when they can be."
+               : s->row == L_ONLINE ? "Play with anyone around the world over the internet, rooms are exposed in a "
+                                      "public lobby with P2P used when possible."
                                     : "Return to the main menu.";
     }
     if (v->state == NR_DIALOG || v->state == NR_OFF) {
@@ -161,8 +159,10 @@ static const char* help_of(const SHOWN* s, const ROW* r, int n) {
     if (s->page == PG_MAIN) {
         return s->row == M_CREATE ? "Open a room and wait for a guest. You play as the host: the Versus uses your "
                                     "characters and extras."
-               : s->row == M_JOIN ? "See the rooms open nearby and join one. The host's characters and extras are "
-                                    "used."
+               : s->row == M_JOIN ? (s->wifi == 2 ? "See the rooms open in the lobby and join one. The host's "
+                                                    "characters and extras are used."
+                                                  : "See the rooms open nearby and join one. The host's characters and "
+                                                    "extras are used.")
                                   : "Return to the main menu.";
     }
     if (s->page == PG_LIST) {
@@ -277,22 +277,24 @@ static void draw(void) {
             continue;
         }
         mg_choice_pill(chosen, x0, y0, x1, y1);
-        mg_text(r[i].label, (x0 + x1) * 0.5f, cy - MG_GLYPH * sc * 0.5f - 1, sc, MG_CENTRE, chosen ? YELLOW_T : r[i].top,
-                chosen ? YELLOW_B : r[i].bottom, EDGE, 2.0f, 1);
+        /* the cursor is the pill's blink: the text keeps its colours */
+        mg_text(r[i].label, (x0 + x1) * 0.5f, cy - MG_GLYPH * sc * 0.5f - 1, sc, MG_CENTRE, r[i].top, r[i].bottom, EDGE,
+                2.0f, 1);
     }
     /* what the chosen row does, and the last thing that went wrong */
     mg_fill(22, 440, 938, 530, MG_RGBA(8, 18, 85, 225), MG_RGBA(8, 14, 70, 235));
     mg_frame_rect(22, 440, 938, 530, 2, MG_RGBA(80, 120, 255, 255));
     if (v->note[0] != 0 && v->state != NR_FAILED && s->page != PG_LINK) {
-        mg_text_wrapped(v->note, 42, 450, 876, 0.8f, 24, MG_RGBA(255, 230, 90, 255), 0, 0);
-        mg_text_wrapped(help_of(s, r, n), 42, 476, 876, 0.8f, 24, WHITE, 0, 0);
+        int k = mg_text_wrapped(v->note, 42, 448, 876, 0.75f, 21, MG_RGBA(255, 230, 90, 255), 0, 0);
+        if (k < 3) {
+            mg_text_wrapped(help_of(s, r, n), 42, 450 + k * 21, 876, 0.75f, 21, WHITE, 0, 0);
+        }
     } else {
         int k = mg_text_wrapped(help_of(s, r, n), 42, 452, 876, 0.85f, 26, WHITE, 0, 0);
         if (k < 2) {
             /* under the help's one line, wrapped within the box (one line, two at most, to its bottom) */
             mg_text_wrapped(s->page == PG_LINK ? "Both consoles need the same version of the game, PRESET and ASPECT RATIO."
-                            : s->wifi == 2 ? "Lobby: the PS Vita consoles online. Both need the same version, PRESET "
-                                             "and ASPECT RATIO."
+                            : s->wifi == 2 ? "Lobby: both consoles need the same version, PRESET and ASPECT RATIO."
                             : s->wifi ? "Lobby: the PS Vita consoles on this Wi-Fi network. Both need the same PRESET "
                                         "and ASPECT RATIO."
                                       : "Lobby: AdHoc, the PS Vita consoles nearby. Both need the same PRESET and "

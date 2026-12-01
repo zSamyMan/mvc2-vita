@@ -147,6 +147,7 @@ static int beacon_next;
 static SceUID lobby_thread = -1;
 static volatile int lobby_quit, lobby_up, lobby_failed;
 static char lobby_why[96];
+static unsigned msgs_in, msgs_out, rooms_in;    /* the log's: the lobby's traffic, a report's */
 
 static uint64_t now_us(void) {
     return sceKernelGetProcessTimeWide();
@@ -382,6 +383,7 @@ static void room_heard(const char* id, const uint8_t* m, unsigned len) {
     if (len == 0) {     /* cleared: the room closed */
         if (i < PEERS && peers[i].way == W_NONE) {
             peers[i].used = 0;
+            host_log("online: the room of %.8s... left the lobby", id);
         }
         return;
     }
@@ -391,10 +393,14 @@ static void room_heard(const char* id, const uint8_t* m, unsigned len) {
     if (i == PEERS) {
         i = peer_for(id, m + 8);
         if (i < 0) {
+            host_log("online: a room in the lobby (%.8s...), no slot left for it", id);
             return;
         }
         peers[i].is_room = 1;
+        host_log("online: a room in the lobby: %.8s..., \"%.31s\"", id,
+                 len - 40 >= sizeof(NET_HEAD) + 72 ? (const char*)m + 40 + sizeof(NET_HEAD) + 56 : "");
     }
+    rooms_in++;
     memcpy(peers[i].hello, m + 40, len - 40);
     peers[i].hello_len = (int)(len - 40);
     peers[i].seen = now_us();
@@ -407,6 +413,7 @@ static void on_message(const char* topic, const uint8_t* m, unsigned len) {
     int slot, n;
     uint8_t key[32];
     pthread_mutex_lock(&lock);
+    msgs_in++;
     if (strncmp(topic, ROOT "/rooms/", sizeof ROOT "/rooms/" - 1) == 0) {
         room_heard(topic + sizeof ROOT "/rooms/" - 1, m, len);
         pthread_mutex_unlock(&lock);
@@ -533,6 +540,7 @@ static int lobby_main(SceSize args, void* argp) {
             continue;
         }
         pthread_mutex_lock(&lock);
+        t = now_us();   /* under the lock, as the beacons' stamp is made: an earlier t would wrap t - hosting_at */
         /* the host's room: published while net_room beacons, refreshed, cleared once they stop */
         if (hosting_len > 0 && t - hosting_at < HOSTING_US && (!room_published || t - room_published_at > ROOM_REFRESH_US)) {
             uint8_t m[8 + 32 + HELLO_MOST];
@@ -543,12 +551,16 @@ static int lobby_main(SceSize args, void* argp) {
             memcpy(m + 40, hosting_hello, (size_t)hosting_len);
             snprintf(topic, sizeof topic, ROOT "/rooms/%s", my_id);
             out_put(topic, m, 40 + hosting_len, 1);
+            if (!room_published) {
+                host_log("online: this console's room put in the lobby (%s)", topic);
+            }
             room_published = 1, room_published_at = t;
         } else if (room_published && t - hosting_at >= HOSTING_US) {
             char topic[96];
             snprintf(topic, sizeof topic, ROOT "/rooms/%s", my_id);
             out_put(topic, "", 0, 1);
             room_published = 0;
+            host_log("online: this console's room taken out of the lobby");
         }
         /* the session's controls through the relay, a frame apart */
         for (i = 0; i < PEERS; i++) {
@@ -574,10 +586,29 @@ static int lobby_main(SceSize args, void* argp) {
             out_tail++;
             pthread_mutex_unlock(&lock);
             if (!mqtt_publish(o.topic, o.data, (unsigned)o.len, o.retain != 0)) {
+                host_log("online: a message to the lobby not sent: %s", mqtt_error());
                 break;
             }
+            msgs_out++;
         }
-        mqtt_poll(on_message);
+        if (!mqtt_poll(on_message)) {
+            host_log("online: the lobby's connection lost: %s", mqtt_error());
+        }
+        {
+            static uint64_t report_at;
+            if (t - report_at > 10000000ull) {
+                int listed = 0;
+                pthread_mutex_lock(&lock);
+                for (i = 0; i < PEERS; i++) {
+                    listed += peers[i].used && peers[i].is_room;
+                }
+                host_log("online: lobby: %u messages in (%u of rooms), %u out in 10 s; %d rooms listed%s", msgs_in,
+                         rooms_in, msgs_out, listed, room_published ? "; this console's room in it" : "");
+                msgs_in = msgs_out = rooms_in = 0;
+                pthread_mutex_unlock(&lock);
+                report_at = t;
+            }
+        }
         sceKernelDelayThread(4000);
     }
     if (mqtt_is_open()) {
@@ -852,9 +883,12 @@ static int online_recv(NET_ADDR* from, void* buf, int max) {
     uint8_t pkt[DGRAM_MOST];
     SceNetSockaddrIn a;
     unsigned alen;
-    uint64_t t = now_us();
+    uint64_t t;
     int n, i;
     pthread_mutex_lock(&lock);
+    /* the time read under the lock: the lobby's thread stamps a room's seen (and a peer's times) under it, and a
+       stamp later than t made t - seen wrap round to a huge age, every room dropped as stale the moment it came */
+    t = now_us();
     tick(t);
     /* the relay's packets */
     if (in_tail != in_head) {

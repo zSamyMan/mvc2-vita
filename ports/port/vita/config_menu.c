@@ -863,7 +863,7 @@ static void page_setup(void) {
         }
         choice_pill(chosen, g.x0, g.y0, g.x1, g.y1);
         text(label, g.label_x, cy - GLYPH * g.label_scale * 0.5f - 1.0f, g.label_scale, i < OPTIONS ? LEFT : CENTRE,
-             chosen ? RGBA(255, 245, 90, 255) : label_top[i], chosen ? RGBA(255, 150, 0, 255) : label_bottom[i],
+             label_top[i], label_bottom[i],     /* the cursor is the pill's blink: the text keeps its colours */
              RGBA(20, 20, 45, 255), 2.0f, 1);
         if (i < OPTIONS) {
             text(options[i].values[m.value[i]], g.value_x, cy - GLYPH * g.value_scale * 0.5f - 1.0f, g.value_scale,
@@ -967,12 +967,10 @@ static void page_controls(void) {
     /* BACK and START GAME */
     choice_pill(m.row == P1_BACK, p->back_x0, p->buttons_y0, p->back_x0 + 190, p->buttons_y0 + 48);
     text("BACK", p->back_x0 + 95, p->buttons_y0 + 11, 1.15f, CENTRE,
-         m.row == P1_BACK ? RGBA(255, 245, 90, 255) : RGBA(170, 190, 255, 255),
-         m.row == P1_BACK ? RGBA(255, 150, 0, 255) : RGBA(80, 90, 230, 255), RGBA(20, 20, 45, 255), 2.0f, 1);
+         RGBA(170, 190, 255, 255), RGBA(80, 90, 230, 255), RGBA(20, 20, 45, 255), 2.0f, 1);
     choice_pill(m.row == P1_START, p->start_x0, p->buttons_y0, p->start_x0 + 234, p->buttons_y0 + 48);
     text("START GAME", p->start_x0 + 117, p->buttons_y0 + 13, 1.0f, CENTRE,
-         m.row == P1_START ? RGBA(255, 245, 90, 255) : RGBA(255, 120, 100, 255),
-         m.row == P1_START ? RGBA(255, 150, 0, 255) : RGBA(225, 20, 30, 255), RGBA(20, 20, 45, 255), 2.0f, 1);
+         RGBA(255, 120, 100, 255), RGBA(225, 20, 30, 255), RGBA(20, 20, 45, 255), 2.0f, 1);
 }
 
 static void menu_draw(void) {

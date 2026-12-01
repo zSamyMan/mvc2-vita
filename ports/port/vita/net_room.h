@@ -24,7 +24,8 @@ typedef struct {
     NR_ROOM room[NR_ROOMS];
     char self[32], peer[32];
     int ping_ms;        /* NR_PAIRED: the last second's round trip, -1 before one */
-    char note[64];      /* the last thing that went wrong, for the menu to show ("" for none) */
+    char note[128];     /* the last thing that went wrong, for the menu to show ("" for none; 64 cut the online
+                           lobby's longer ones short) */
     int progress;       /* NR_SYNC: the card's share had, 0 to 100 */
 } NR_VIEW;
 
