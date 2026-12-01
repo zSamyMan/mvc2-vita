@@ -79,6 +79,7 @@ extern volatile int vita_prof_on;        /* vita_prof.c */
 extern int rd_vgl_overlay_shown(void);
 extern int rd_gpu_tl;                    /* render/rd.c: the models turned and lit by the GPU */
 extern int rd_vgl_gpu_tl_ok;             /* render/rd_vgl.c: its pool and shader made */
+extern int rd_vgl_tl_mode;               /* render/rd_vgl.c: 1 the GPU's vertex shader, 2 expanded on the render thread */
 
 enum { IT_LIFE, IT_CPU1, IT_GAUGE, IT_STAGE, IT_BOSS, IT_STAFF, IT_LOGO, IT_ATTRACT, IT_OVERLAY, IT_PROFILE, IT_GPU_TL, IT_RESTART, IT_CLOSE, ITEMS };
 
@@ -130,7 +131,8 @@ static void line_of(int i, char* buf, int n) {
         snprintf(buf, n, "PROFILE THE GAME (LOG)  %s", on_off(vita_prof_on));
         break;
     case IT_GPU_TL:
-        snprintf(buf, n, "MODELS ON THE GPU       %s", rd_vgl_gpu_tl_ok ? on_off(rd_gpu_tl) : "N/A");
+        snprintf(buf, n, "MODELS ON THE GPU  %s", !rd_vgl_gpu_tl_ok ? "     N/A" : !rd_gpu_tl ? "     OFF" :
+                                                  rd_vgl_tl_mode == 2 ? "EXPANDED" : "      ON");
         break;
     case IT_RESTART:
         snprintf(buf, n, "RESTART THE GAME (TEST)");
@@ -228,7 +230,15 @@ static void act(int i, int dir) {
         break;
     case IT_GPU_TL:
         if (rd_vgl_gpu_tl_ok) {
-            rd_gpu_tl = !rd_gpu_tl;     /* off: every model turned and lit by the game's thread, as before */
+            /* ON, EXPANDED (their meshes made into plain triangles on the render thread: a test), OFF (every model
+               turned and lit by the game's thread, as before) */
+            if (!rd_gpu_tl) {
+                rd_gpu_tl = 1, rd_vgl_tl_mode = 1;
+            } else if (rd_vgl_tl_mode == 1) {
+                rd_vgl_tl_mode = 2;
+            } else {
+                rd_gpu_tl = 0, rd_vgl_tl_mode = 1;
+            }
         }
         break;
     case IT_RESTART:

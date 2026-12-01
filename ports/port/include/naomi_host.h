@@ -26,7 +26,9 @@ static inline void* host_ram_ptr(const void* p) {
     uintptr_t a = (uintptr_t)p;
     return (void*)(a - 0x0C000000u < NAOMI_RAM_SIZE ? a - 0x0C000000u + NAOMI_RAM_BASE : a);
 }
-void vita_relocate_file(void* data, size_t size);  /* port/vita/vita_sys.c: a model file's pointers */
+void vita_relocate_file(void* data, size_t size);
+void nl_obj_ram_written(const void* p, size_t n);
+void nl_obj_gpu_setup(void);    /* port/nl/nl_obj.c: the GPU's mesh table made at the start */    /* port/nl/nl_obj.c: the game's RAM written by a disc read */  /* port/vita/vita_sys.c: a model file's pointers */
 #else
 #define host_ram_ptr(p) ((void*)(p))
 #endif

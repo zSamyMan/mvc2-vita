@@ -87,10 +87,10 @@ void vita_prof_report(unsigned frames, double game_ms, double sound_ms) {
         }
         host_log("prof: models %.2f ms = sphere test %.2f, state %.2f, mesh find/check %.2f, to the GPU %.2f, on the CPU "
                  "%.2f (of it the lists' adds %.2f), the rest %.2f | groups a frame %.0f: %.0f culled, %.0f GPU, %.0f CPU (translucent %.0f, light %.0f, "
-                 "no mesh %.0f, wide edge %.0f) | CPU %.0f triangles, %.0f vertices (%.0f from the cache)",
+                 "no mesh %.0f, wide edge %.0f, near or off the guard band %.0f) | CPU %.0f triangles, %.0f vertices (%.0f from the cache)",
                  z[PZ_NL_OBJ], z[PZ_NLG_CULL], z[PZ_NLG_STATE], z[PZ_NLG_FIND], z[PZ_NLG_PUT], z[PZ_NLG_HERE],
                  z[PZ_NLG_LIST], z[PZ_NL_OBJ] - parts > 0 ? z[PZ_NL_OBJ] - parts : 0.0, c[VC_GROUPS], c[VC_CULLED], c[VC_GPU], c[VC_CPU],
-                 c[VC_REJ_TRANS], c[VC_REJ_LIGHT], c[VC_REJ_MESH], c[VC_REJ_EDGE], c[VC_CPU_TRIS], c[VC_CPU_VERTS],
+                 c[VC_REJ_TRANS], c[VC_REJ_LIGHT], c[VC_REJ_MESH], c[VC_REJ_EDGE], c[VC_REJ_NEAR], c[VC_CPU_TRIS], c[VC_CPU_VERTS],
                  c[VC_CPU_CACHED]);
     }
 }

@@ -1457,6 +1457,7 @@ static void read_sectors(GDFS gd, Sint32 nsct, void* buf) {
         gd->first = NULL;
     }
     gd->next = (char*)buf + want;
+    nl_obj_ram_written(buf, want);     /* the GPU's meshes of models that lay there let go (nl_obj.c) */
     if (gd->first != NULL && gd->pos < gd->size && gd->pos + (long)want >= gd->size) {
         vita_relocate_file(gd->first, (size_t)gd->size);
     }

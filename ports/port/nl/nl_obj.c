@@ -10,6 +10,7 @@
  */
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <malloc.h>
@@ -1042,16 +1043,153 @@ static inline __attribute__((always_inline)) uint32_t mesh_slot(const uint8_t* p
     return h;
 }
 
+#ifdef __vita__
+#define MESH_STABLE 8           /* frames a group's records must stay the same before its mesh is made */
+#define MESH_FRAME_TRIS 4096    /* the triangles made into meshes a frame, about (the last one may pass it) */
+static uint32_t mesh_made_tris; /* this frame's, put back to 0 by each model put's first draw of a new frame */
+static uint32_t mesh_made_frame;
+#endif
+
+/* the game's RAM written by a disc read (dc_gd.c, on whichever thread read it): a mesh is kept by its group's address,
+   and a stage's model file read where the last one lay put other groups there; one the same size with the same
+   bounding sphere kept the old mesh until its check came round (a stage's first frames drawn with the last one's
+   vertices). The ranges are taken on the game's thread at the next model's draw: the meshes of the groups in them
+   let go; and for MESH_VERIFY frames after any read every mesh is checked whole at each draw, for what the game
+   unpacks from what it read */
+#define RAM_WRITES 32
+#define MESH_VERIFY 60
+static struct {
+    uintptr_t lo, hi;
+} ram_w[RAM_WRITES];
+static volatile unsigned ram_w_head, ram_w_tail, ram_w_lock;
+static volatile int ram_w_all;
+static uint32_t mesh_verify_until;
+
+void nl_obj_ram_written(const void* p, size_t n) {
+    unsigned h;
+    while (__sync_lock_test_and_set(&ram_w_lock, 1)) {
+    }
+    h = ram_w_head;
+    if (h - ram_w_tail >= RAM_WRITES) {
+        ram_w_all = 1;
+    } else {
+        ram_w[h % RAM_WRITES].lo = (uintptr_t)p;
+        ram_w[h % RAM_WRITES].hi = (uintptr_t)p + n;
+        __sync_synchronize();
+        ram_w_head = h + 1;
+    }
+    __sync_lock_release(&ram_w_lock);
+}
+
+static void mesh_drop(MESH* e);
+static void mesh_clear(void);
+static void mesh_told(const uint8_t* p, uint32_t len, const char* why);
+
+/* on the game's thread */
+static void ram_w_take(void) {
+    unsigned t = ram_w_tail;
+    if (t == ram_w_head && !ram_w_all) {
+        return;
+    }
+    mesh_verify_until = host_frame() + MESH_VERIFY;
+    if (ram_w_all) {
+        static int told;
+        ram_w_all = 0;
+        ram_w_tail = ram_w_head;
+        if (meshes != NULL) {
+            if (told++ < 16) {
+                host_log("models: over %d disc reads since the last look, at frame %u: every mesh let go", RAM_WRITES,
+                         host_frame());
+            }
+            mesh_clear();
+        }
+        return;
+    }
+    for (; t != ram_w_head; t++) {
+        uintptr_t lo = ram_w[t % RAM_WRITES].lo, hi = ram_w[t % RAM_WRITES].hi;
+        int k;
+        for (k = 0; meshes != NULL && k < MESH_SLOTS; k++) {
+            MESH* e = &meshes[k];
+            uintptr_t g = (uintptr_t)e->group;
+            if (e->group != NULL && e->len != 0 && g < hi && g + 80 + e->len > lo) {
+                if (e->id >= 0) {
+                    mesh_told(e->group, e->len, "the disc read over it");
+                    mesh_drop(e);
+                }
+                e->len = 0;     /* made again from scratch (its slot kept: the table's probes run through it) */
+                e->kind &= 15;  /* new records: their changes counted from 0 */
+            }
+        }
+    }
+    __sync_synchronize();
+    ram_w_tail = t;
+}
+
+/* MVC2_MESHLOG=1 (and the first 24 regardless): a group that lost its mesh, and why */
+static __attribute__((noinline, cold)) void mesh_told(const uint8_t* p, uint32_t len, const char* why) {
+    static int told, all = -1;
+    if (all < 0) {
+        all = getenv("MVC2_MESHLOG") != NULL && atoi(getenv("MVC2_MESHLOG")) != 0;
+    }
+    if (all || told < 24) {
+        told++;
+        host_log("models: group %p (%u bytes of records) back to the CPU at frame %u: %s", (const void*)p, len,
+                 host_frame(), why);
+    }
+}
+
+/* a group whose records changed (since its mesh was made, or while it waited for one): drawn here, its mesh let go,
+   and waited for again as a new one, MESH_STABLE frames the same; after MESH_CHANGES changes (the game animates it)
+   drawn here from then on. A stage's groups the game still writes in its first frames after the load are not lost
+   to the GPU for good. Kept in kind's top bits (MESH is two cache lines, full). NULL */
+#define MESH_CHANGES 3
+static __attribute__((noinline, cold)) MESH* mesh_changed(MESH* e, const uint8_t* p, uint32_t len, uint32_t f,
+                                                         const char* why) {
+    char line[128];
+    int n = (e->kind >> 4) + 1;
+#ifndef __vita__
+    n = MESH_CHANGES;   /* the 3DS's: drawn here from the first change */
+#endif
+    if (e->id >= 0) {
+        mesh_drop(e);
+    }
+    e->kind = (uint8_t)((e->kind & 15) | (n > 15 ? 15 : n) << 4);
+    e->turn = 0;
+    if (n >= MESH_CHANGES) {
+        e->retry = 0;
+        snprintf(line, sizeof line, "%s (%d times): the CPU draws it from now on", why, n);
+    } else {
+        e->sum = mesh_sum(p, len);
+        e->retry = f + 1;
+        snprintf(line, sizeof line, "%s (%d times): waited for again", why, n);
+    }
+    mesh_told(p, len, line);
+    return NULL;
+}
+
 /* the mesh of the group at p, made or made again as needed: NULL to draw it here. A make the renderer has no
    room for is tried again in a later frame, never again in this one. sides: its planes kept, if it may be drawn in
    two passes. */
 static MESH* mesh_find(const uint8_t* p, int kind, int sides) {
     uint32_t len = word(p + 76), head = mesh_hash(p + 16, 16), n = mesh_slice(len), off, f = host_frame();
     MESH* e = &meshes[mesh_slot(p)];
+#ifdef __vita__
+    if (mesh_made_frame != f) {
+        mesh_made_frame = f;
+        mesh_made_tris = 0;
+    }
+#endif
     NL_MESH m;
     int k;
-    if (e->group == p && e->len == len && e->kind == kind && e->head == head) {
+    if (e->group == p && e->len == len && (e->kind & 15) == kind && e->head == head) {
         if (e->id >= 0 && mesh_check == 0) {
+            e->used = f;
+            return e;
+        }
+        if (e->id >= 0 && f < mesh_verify_until) {
+            if (mesh_sum(p, len) != e->sum) {
+                return mesh_changed(e, p, len, f, "its records changed after its mesh was made");
+            }
             e->used = f;
             return e;
         }
@@ -1061,9 +1199,7 @@ static MESH* mesh_find(const uint8_t* p, int kind, int sides) {
             e->turn++;
             if (off + n >= len) {
                 if (e->run != e->sum) {
-                    mesh_drop(e);
-                    e->retry = 0;
-                    return NULL;
+                    return mesh_changed(e, p, len, f, "its records changed after its mesh was made");
                 }
                 e->turn = 0;
                 e->run = len;
@@ -1075,9 +1211,20 @@ static MESH* mesh_find(const uint8_t* p, int kind, int sides) {
             return NULL;
         }
         if (mesh_sum(p, len) != e->sum) {
-            e->retry = 0;
+            return mesh_changed(e, p, len, f, "its records changed while it waited for a mesh");
+        }
+#ifdef __vita__
+        /* the same for MESH_STABLE frames in a row before its mesh is made (turn counts them while it has none): a
+           group the game animates now and then is caught here, not after its mesh is drawn stale; and a few made a
+           frame, so that a stage's first frames don't make them all at once */
+        if (++e->turn < MESH_STABLE || mesh_made_tris > MESH_FRAME_TRIS) {
+            if (e->turn >= MESH_STABLE) {
+                e->turn = MESH_STABLE - 1;
+            }
+            e->retry = f + 1;
             return NULL;
         }
+#endif
     } else {
         if (e->group == NULL) {
             if (nmeshes == MESH_SLOTS * 3 / 4) {
@@ -1087,11 +1234,13 @@ static MESH* mesh_find(const uint8_t* p, int kind, int sides) {
             nmeshes++;
             e->group = p;
         } else if (e->id >= 0) {
+            mesh_told(p, len, e->head != head ? "its bounding sphere moved" : "it changed");
             mesh_drop(e);
         }
         e->id = -1;
+        e->turn = 0;
         e->len = len;
-        e->kind = (uint8_t)kind;
+        e->kind = (uint8_t)((e->kind & 0xF0) | kind);     /* its changes counted on (a fresh slot is 0) */
         e->head = head;
         e->used = f;
         e->retry = f + 1;
@@ -1105,6 +1254,9 @@ static MESH* mesh_find(const uint8_t* p, int kind, int sides) {
         e->retry = 0;
         return NULL;
     }
+#ifdef __vita__
+    mesh_made_tris += (uint32_t)m.ntri;
+#endif
     if ((k = rd_gpu_mesh_make(&m)) < 0) {
         e->retry = f + 1;
         mesh_full = f;
@@ -1130,24 +1282,76 @@ static int finite_bits(float f) {
 }
 
 
-/* the mesh table, made on first use: 0 if there is no room for it */
+/* the mesh table, made at the start (nl_obj_gpu_setup, from rd_vgl_init) or on first use: 0 if there is no room for it,
+   tried again 2 s on (it was made at a fight's first stage draw, and one start with the heap full then had every
+   model drawn by the CPU for the whole run, silently) */
 static __attribute__((noinline, cold)) int gpu_setup(void) {
-    static int failed;
+    static uint32_t failed_at;
+    static int told;
+    uint32_t f = host_frame();
     if (mesh_check < 0) {
         const char* c = getenv("MVC2_MESH_CHECK");
+#ifdef __vita__
+        /* whole at each draw: a group the game changes after its mesh was made (stage 4 animates one now and then)
+           is drawn here from that very frame, never once from a stale mesh (a 16th a draw left up to 16 frames) */
+        mesh_check = c == NULL ? 1 : atoi(c) < 0 ? 0 : atoi(c) > 255 ? 255 : atoi(c);
+#else
         mesh_check = c == NULL ? 64 : atoi(c) < 0 ? 0 : atoi(c) > 255 ? 255 : atoi(c);
+#endif
     }
     if (meshes == NULL) {
-        if (failed || (meshes_at = host_try_calloc(MESH_SLOTS + 1, sizeof *meshes)) == NULL ||
+        if (failed_at != 0 && f - failed_at < 120) {
+            return 0;
+        }
+        if ((meshes_at = host_try_calloc(MESH_SLOTS + 1, sizeof *meshes)) == NULL ||
             (making = host_try_malloc(sizeof *making)) == NULL) {
             free(meshes_at);
             meshes_at = NULL;
-            failed = 1;
+            failed_at = f != 0 ? f : 1;
+            if (told++ < 8) {
+                host_log("models: no memory for the GPU's mesh table (%u KB): the CPU draws every model for now",
+                         (unsigned)(((MESH_SLOTS + 1) * sizeof *meshes + sizeof *making) >> 10));
+            }
             return 0;
         }
+        host_log("models: the GPU's mesh table made (%u KB)",
+                 (unsigned)(((MESH_SLOTS + 1) * sizeof *meshes + sizeof *making) >> 10));
         meshes = (MESH*)(((uintptr_t)meshes_at + sizeof *meshes - 1) & ~(uintptr_t)(sizeof *meshes - 1));
     }
     return 1;
+}
+
+#ifdef __vita__
+/* the mesh's bounding box's corners all in front of the near plane and on the screen within a guard band of 3.5
+   screens each way (rd_vgl.c cuts the CPU's triangles to 4: the GXM does not clip, and a corner projected millions
+   of pixels off, a hair in front of the near plane, came out as a triangle across the screen; the half screen
+   less leaves room for the WIDE stage's widening, 16% at most) */
+#define GUARD_X0 (-3.5f * 640.0f)
+#define GUARD_X1 (4.5f * 640.0f)
+#define GUARD_Y0 (-3.5f * 480.0f)
+#define GUARD_Y1 (4.5f * 480.0f)
+static int mesh_in_guard(const float* m, const MESH* e) {
+    int k;
+    for (k = 0; k < 8; k++) {
+        float x = k & 1 ? e->hi[0] : e->lo[0], y = k & 2 ? e->hi[1] : e->lo[1], z = k & 4 ? e->hi[2] : e->lo[2];
+        float w = x * m[0] + y * m[4] + z * m[8] + m[12], rw, sx, sy;
+        if (!(w >= near_w)) {
+            return 0;
+        }
+        rw = 1.0f / w;
+        sx = (x * m[1] + y * m[5] + z * m[9] + m[13]) * rw;
+        sy = (x * m[2] + y * m[6] + z * m[10] + m[14]) * rw;
+        if (!(sx > GUARD_X0 && sx < GUARD_X1 && sy > GUARD_Y0 && sy < GUARD_Y1)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+#endif
+
+/* the mesh table made now, at the start, while the heap has room (rd_vgl_init) */
+void nl_obj_gpu_setup(void) {
+    gpu_setup();
 }
 
 /* the group at p for the GPU to draw: 0 to draw it here, as a lit one whose light isn't finite (a model scaled to 0) */
@@ -1160,6 +1364,7 @@ static int gpu_group(const uint8_t* p, const GROUP* g) {
     if (rd_gpu_tl_stage_only && !rd_stage_draw) {
         return 0;
     }
+    ram_w_take();
     if ((mesh_check < 0 || meshes == NULL) && !gpu_setup()) {
         return 0;
     }
@@ -1179,6 +1384,12 @@ static int gpu_group(const uint8_t* p, const GROUP* g) {
     }
     t1 = GROUP_NOW();
     GROUP_ADD(PZ_NLG_FIND, t0, t1);
+#ifdef __vita__
+    if (!mesh_in_guard(m, e)) {
+        GROUP_COUNT(VC_REJ_NEAR, 1);
+        return 0;
+    }
+#endif
     if (gpu_put == -1 && (gpu_put = rd_gpu_put(m, near_w)) < 0) {
         gpu_put = -2;
         return 0;

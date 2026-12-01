@@ -187,6 +187,9 @@ static PERF perf;
 static uint32_t mesh_pool_size = 4u << 20;
 static unsigned mesh_count, mesh_full;
 int rd_vgl_gpu_tl_ok;               /* the pool and the shader made: rd_gpu_tl may be turned on (the debug menu) */
+int rd_vgl_tl_mode = 1;             /* see add_group_expanded */
+static unsigned tl_lost;            /* groups the frames sent that were not drawn (no mesh, no room): logged */
+static unsigned tl_races, tl_race_frame;   /* frames whose depth_scale the next frame's had changed by their draws */
 static volatile uint64_t game_wait_us;
 static uint64_t report_us;
 /* the slowest single GL step of the window over 20 ms, and what it was */
@@ -257,8 +260,12 @@ static void perf_report(int now) {
     memset(cut_stats, 0, sizeof cut_stats);
     if (rd_vgl_gpu_tl_ok) {
         host_log("vgl: models on the GPU: %.1f groups, %u tris a frame%s; %u meshes in %u KB of %u KB, %u not made for "
-                 "want of room", (double)perf.tl_groups / n, perf.tl_tris / n, rd_gpu_tl ? "" : " (off)", mesh_count,
-                 (unsigned)((mesh_pool_size - rd_gpu_mesh_room()) >> 10), (unsigned)(mesh_pool_size >> 10), mesh_full);
+                 "want of room; %u groups not drawn; %u frames' depth scale changed under their draws", (double)perf.tl_groups / n, perf.tl_tris / n,
+                 !rd_gpu_tl ? " (off)" : rd_vgl_tl_mode == 2 ? " (expanded here)" : "", mesh_count,
+                 (unsigned)((mesh_pool_size - rd_gpu_mesh_room()) >> 10), (unsigned)(mesh_pool_size >> 10), mesh_full,
+                 tl_lost, tl_races);
+        tl_lost = 0;
+        tl_races = 0;
     }
     host_log("vgl: prepare's parts a frame (worst): depth %.2f (%.1f), opaque %.2f (%.1f), translucent cuts %.2f (%.1f), "
              "translucent add %.2f (%.1f)", perf.part_us[0] / 1000.0 / n, perf.part_worst[0] / 1000.0,
@@ -783,6 +790,10 @@ static int depth_room(int n) {
    triangles). vdepth holds 1/w (0 where it is not drawn); the power of two is applied as a vertex is made (exactly
    the same: a multiply by a power of two does not round), not in a pass of its own */
 static float depth_scale = 1.0f;
+/* the frame's, kept by prepare for the GPU's models' draws after it: by then the cutting thread may already be making
+   the next frame's depths (job 5, at its hand-over), depth_scale with them; read there, a model was drawn at twice or
+   half its depth for a frame whenever the next one's nearest 1/w crossed a power of two (a flicker) */
+static float tl_depth_scale = 1.0f;
 
 /* the triangles g0..g1-1 counted through the lists (the background's three corners last), their 1/w in vdepth; their
    largest 1/w */
@@ -959,14 +970,16 @@ static void pool_give(uint32_t lo, uint32_t hi) {
     }
 }
 
-/* the freed meshes no frame left may draw: the render thread has sent three frames' draws after the frame each was
-   let go in (vitaGL keeps a frame's memory three frames; the GPU is a frame or two behind the render thread) */
+/* the freed meshes no frame left may draw: the render thread has sent MESH_HOLD frames' draws after the frame each
+   was let go in (vitaGL keeps up to 4 frames in flight; a mesh's memory written again sooner could still be read by
+   the GPU for an older frame: its vertices another's for that frame) */
+#define MESH_HOLD 6
 static void mesh_release(void) {
     unsigned done = drawn_no;
     int i, n = 0;
     for (i = 0; i < ngone; i++) {
         GMESH* g = &gmesh[mesh_gone[i]];
-        if ((int)(done - g->freed) < 3) {
+        if ((int)(done - g->freed) < MESH_HOLD) {
             mesh_gone[n++] = mesh_gone[i];
         } else {
             pool_give(g->at, g->at + g->size);
@@ -1071,7 +1084,7 @@ int rd_gpu_mesh_make(const NL_MESH* m) {
     }
     for (i = 0; i < m->nspan; i++) {
         const NL_MSPAN* s = &m->span[i];
-        uint8_t cull = s->cull >= 2 ? s->cull : 0;
+        uint8_t cull = s->cull;     /* 1 (tiny ones) culls nothing on the GPU; tl_expand drops those as rd_strip does */
         if (s->count == 0) {
             continue;
         }
@@ -1121,6 +1134,129 @@ uint32_t rd_gpu_mesh_room(void) {
     return n;
 }
 
+/* the debug menu's MODELS ON THE GPU: 0 off (the game's thread draws them), 1 the GPU turns and lights them, 2 their
+   meshes expanded here into the frame's own triangles (tl_expand), as nl_obj.c's CPU path makes them: a test, which
+   keeps the meshes and their order and leaves out only the vertex shader and its draws */
+
+/* nl_port.h's, here without its types */
+static inline uint32_t tl_byte(float f) {
+    union {
+        float f;
+        int32_t i;
+    } u = { f };
+    if ((u.i > 0 && u.i < 0x3F800000) || (u.i & 0x7FFFFFFF) > 0x7F800000) {
+        return (uint32_t)(int)(f * 255.0f + 0.5f);
+    }
+    return u.i > 0 ? 255 : 0;
+}
+
+/* group d's triangles into out (room of them) as nl_obj.c's CPU path makes them: its transform, colour and screen,
+   rd.c's widen and rd_strip's culling, the same sums in the same order (the GPU's groups reach no near plane, so
+   none is cut). The reference the GPU's draw must match: rd_soft's picture of the frame (MVC2_SHOT_SOFT), and the
+   debug menu's EXPANDED. Its count; -1 for a group with no mesh */
+static int tl_expand(const RD_FRAME* f, const RD_GPU_DRAW* d, RD_TRI* out, int room) {
+    const RD_GPU_GROUP* g = &d->g;
+    const GMESH* e;
+    const float* m;
+    const uint8_t* vb;
+    const uint16_t* ib;
+    uint32_t face_a = tl_byte(g->face[0]) << 24;
+    int face_one = g->face[0] == 1.0f && g->face[1] == 1.0f && g->face[2] == 1.0f && g->face[3] == 1.0f;
+    int r, n = 0;
+    if (g->mesh < 0 || g->mesh >= MESH_MAX || d->put >= f->nputs || (e = &gmesh[g->mesh])->run == NULL) {
+        return -1;
+    }
+    m = f->puts[d->put].m;
+    vb = mesh_pool + e->voff;
+    ib = (const uint16_t*)(mesh_pool + e->ioff);
+    for (r = 0; r < e->nruns; r++) {
+        const MRUN* run = &e->run[r];
+        int t;
+        for (t = run->first; t < run->first + run->count && n < room; t++) {
+            RD_TRI* o = &out[n];
+            double area;
+            int k;
+            for (k = 0; k < 3; k++) {
+                float q[9], w, X, Y, rw;
+                uint32_t argb;
+                RD_VTX* v = &o->v[k];
+                memcpy(q, vb + (size_t)ib[3 * t + k] * MESH_STRIDE, sizeof q);
+                w = q[0] * m[0] + q[1] * m[4] + q[2] * m[8] + m[12];
+                X = q[0] * m[1] + q[1] * m[5] + q[2] * m[9] + m[13];
+                Y = q[0] * m[2] + q[1] * m[6] + q[2] * m[10] + m[14];
+                if (g->kind == RD_GPU_VTXCOL) {
+                    uint32_t col;
+                    memcpy(&col, &q[8], 4);
+                    argb = face_one ? col : tl_byte(g->face[0] * (col >> 24) / 255.0f) << 24 |
+                                            tl_byte(g->face[1] * (col >> 16 & 255) / 255.0f) << 16 |
+                                            tl_byte(g->face[2] * (col >> 8 & 255) / 255.0f) << 8 |
+                                            tl_byte(g->face[3] * (col & 255) / 255.0f);
+                } else if (g->kind == RD_GPU_LIT) {
+                    float dd = q[5] * g->l[0] + q[6] * g->l[1] + q[7] * g->l[2];
+                    float i = g->ambient + (dd > 0.0f ? dd : 0.0f);
+                    argb = face_a | tl_byte(g->face[1] * i) << 16 | tl_byte(g->face[2] * i) << 8 | tl_byte(g->face[3] * i);
+                } else {
+                    argb = g->face_argb;
+                }
+                rw = 1.0f / w;
+                v->x = X * rw;
+                v->y = Y * rw;
+                v->z = rw;
+                v->u = q[3];
+                v->v = q[4];
+                v->base = argb;
+                v->offset = 0;
+                if (d->wide[0] != 0.0f && rw > 0.0f && rw < 3.0e38f) {
+                    float dz = 1.0f / rw - d->wide[1];
+                    if (dz > 0.0f) {
+                        float s0 = 320.0f - WIDE_STAGE_F * d->wide[2] * rw;
+                        float kk = dz < WIDE_STAGE_D0 ? WIDE_STAGE_MID / WIDE_STAGE_D0 * dz : WIDE_STAGE_MID;
+                        if (dz > WIDE_STAGE_D1) {
+                            kk += dz < WIDE_STAGE_D2 ? WIDE_STAGE_FAR / (WIDE_STAGE_D2 - WIDE_STAGE_D1) * (dz - WIDE_STAGE_D1)
+                                                     : WIDE_STAGE_FAR;
+                        }
+                        v->x = v->x + kk * (v->x - s0);
+                    }
+                }
+            }
+            if (run->cull != 0) {
+                area = ((double)o->v[1].x - o->v[0].x) * ((double)o->v[2].y - o->v[0].y) -
+                       ((double)o->v[1].y - o->v[0].y) * ((double)o->v[2].x - o->v[0].x);
+                if ((run->cull == 2 && area < 0) || (run->cull == 3 && area > 0) || fabs(area) < RD_CULL_VAL) {
+                    continue;
+                }
+            }
+            o->state = d->state;
+            o->share = 0;
+            o->stays = 1;
+            n++;
+        }
+    }
+    return n;
+}
+
+static void add_tri_v(VBUF* o, const RD_FRAME* f, int list, const RD_TRI* t, const float* d);
+/* expanded groups' triangles, made a group at a time */
+#define TL_EXPAND_MOST 4096
+static RD_TRI* tl_tris;
+
+/* group d's triangles added to the frame's (the debug menu's EXPANDED) */
+static void add_group_expanded(const RD_FRAME* f, const RD_GPU_DRAW* d, int list) {
+    int n, k;
+    if (tl_tris == NULL && (tl_tris = malloc(TL_EXPAND_MOST * sizeof *tl_tris)) == NULL) {
+        return;
+    }
+    n = tl_expand(f, d, tl_tris, TL_EXPAND_MOST);
+    for (k = 0; k < n; k++) {
+        float dz[3] = { tl_tris[k].v[0].z, tl_tris[k].v[1].z, tl_tris[k].v[2].z };
+        add_tri_v(&vb_main, f, list, &tl_tris[k], dz);
+    }
+    if (n > 0) {
+        perf.tl_groups++;
+        perf.tl_tris += (unsigned)n;
+    }
+}
+
 /* on the render thread, as prepare reaches it: the group's draw, a batch of its own in its list's order */
 static void add_group(const RD_FRAME* f, const RD_GPU_DRAW* d, int list) {
     const RD_GPU_GROUP* g = &d->g;
@@ -1129,11 +1265,17 @@ static void add_group(const RD_FRAME* f, const RD_GPU_DRAW* d, int list) {
     const RD_STATE* s = &f->states[d->state];
     TLDRAW* t;
     BATCH* b;
+    if (rd_vgl_tl_mode == 2) {
+        add_group_expanded(f, d, list);
+        return;
+    }
     if (g->mesh < 0 || g->mesh >= MESH_MAX || d->put >= f->nputs || ntl == RD_GPU_GROUPS || nbatches == MAX_BATCHES) {
+        tl_lost++;
         return;
     }
     e = &gmesh[g->mesh];
     if (e->run == NULL || e->nruns == 0) {
+        tl_lost++;
         return;
     }
     m = f->puts[d->put].m;
@@ -2669,6 +2811,7 @@ static void prepare(const VFRAME* v) {
         depth_table(f);
     }
     q1 = now_us();
+    tl_depth_scale = depth_scale;
     /* the background: three corners of a plane, the fourth made from them; its colours and depth not over w */
     {
         const RD_VTX* bg = f->background;
@@ -3660,6 +3803,7 @@ static void tl_uniform(int k, int which, GLint loc, const float* v) {
 /* the culling of a run: 2 drops a triangle of negative area on the game's screen (y down), counter-clockwise in
    GL's (y up); 3 the clockwise ones; vitaGL culls only back faces */
 static void set_cull(int c) {
+    c = c >= 2 ? c : 0;
     if (tl_cull_flip && c >= 2) {
         c ^= 1;
     }
@@ -3709,7 +3853,11 @@ static void draw_tl(const BATCH* b, int k, const float* shade, const float* fg, 
     /* d a little farther (2^-18 of it) than the CPU's for the same vertex: the GPU's w and division round their own
        way, and what the game lays on a model at its very depth (a translucent piece, drawn by the CPU) passes its
        GEQUAL test as it does on the console */
-    ndc[2] = depth_scale * (1.0f - 1.0f / 262144.0f);
+    if (depth_scale != tl_depth_scale && tl_race_frame != render_no) {
+        tl_race_frame = render_no;
+        tl_races++;     /* the frames that drew their models at a wrong depth before tl_depth_scale */
+    }
+    ndc[2] = tl_depth_scale * (1.0f - 1.0f / 262144.0f);
     ndc[2] = depth_mode == 1 ? 2.0f * ndc[2] : depth_mode == 2 ? 0.5f * ndc[2] : ndc[2];
     ndc[3] = depth_mode == 1 ? -1.0f : depth_mode == 2 ? 0.5f : 0.0f;
     tl_uniform(k, 0, progs_tl[k].shade, shade);
@@ -4414,6 +4562,9 @@ static void draw_frame(void) {
         b.s = plain;
         b.list = RD_OPAQUE;
         b.count = 6;
+        /* its own six below: not the frame's attributes, which draw_batch would set again were the frame before's
+           last batch a GPU model's (the background then drawn from the frame's first six vertices) */
+        tl_attribs_on = 0;
         attribs(background);
         {
             static const uint8_t order[6] = { 0, 1, 2, 2, 1, 3 };
@@ -4902,7 +5053,7 @@ static int render_main(SceSize args, void* argp) {
         }
         t1 = now_us();
         vglSwapBuffers(dialog_on ? GL_TRUE : GL_FALSE);
-        drawn_no = v->frame_no;     /* its draws sent: the meshes freed before it go back three frames on */
+        drawn_no = v->frame_no;     /* its draws sent: the meshes freed before it go back MESH_HOLD frames on */
         t2 = now_us();
         perf.swap_us += t2 - t1;
         {
@@ -4999,6 +5150,9 @@ int rd_vgl_init(void) {
         return 0;
     }
     sceKernelWaitSema(sem_started, 1, NULL);
+    if (started_ok && rd_vgl_gpu_tl_ok) {
+        nl_obj_gpu_setup();
+    }
     return started_ok;
 }
 
@@ -5046,6 +5200,61 @@ static void debug_keys(void) {
     held = now;
 }
 
+/* rd_soft's picture of frame f with its GPU groups' triangles (tl_expand) in its opaque and punch-through lists where
+   the groups were sent: the reference the GPU's drawing is compared with */
+static void soft_with_groups(RD_FRAME* f) {
+    RD_TRI* keep[RD_LISTS];
+    int nkeep[RD_LISTS], l;
+    RD_TRI* made[RD_LISTS] = { NULL, NULL, NULL };
+    unsigned added = 0, lost = 0;
+    for (l = 0; l < RD_TRANS; l++) {
+        int count = 0, k, i = 0, n = 0, room;
+        keep[l] = f->tris[l];
+        nkeep[l] = f->ntris[l];
+        for (k = 0; k < f->ngroups; k++) {
+            if (f->states[f->groups[k].state].list == l && f->groups[k].g.mesh >= 0 && f->groups[k].g.mesh < MESH_MAX) {
+                count += gmesh[f->groups[k].g.mesh].ntri;
+            }
+        }
+        if (count == 0) {
+            continue;
+        }
+        room = f->ntris[l] + count;
+        if ((made[l] = malloc((size_t)room * sizeof(RD_TRI))) == NULL) {
+            host_log("vgl: no memory for the soft picture's %d model triangles", count);
+            continue;
+        }
+        for (k = 0; k <= f->ngroups; k++) {
+            const RD_GPU_DRAW* d = k < f->ngroups ? &f->groups[k] : NULL;
+            int upto = d != NULL ? d->at : f->ntris[l], got;
+            if (d != NULL && f->states[d->state].list != l) {
+                continue;
+            }
+            for (; i < upto && i < f->ntris[l]; i++) {
+                made[l][n++] = f->tris[l][i];
+            }
+            if (d != NULL) {
+                got = tl_expand(f, d, &made[l][n], room - n);
+                if (got < 0) {
+                    lost++;
+                } else {
+                    n += got;
+                    added += (unsigned)got;
+                }
+            }
+        }
+        f->tris[l] = made[l];
+        f->ntris[l] = n;
+    }
+    rd_end_frame(soft_px, RD_WIDTH);    /* the textures, palette and fog as the GPU will see them */
+    for (l = 0; l < RD_TRANS; l++) {
+        f->tris[l] = keep[l];
+        f->ntris[l] = nkeep[l];
+        free(made[l]);
+    }
+    host_log("vgl: the soft picture has the GPU's %d groups as %u triangles (%u without a mesh)", f->ngroups, added, lost);
+}
+
 void rd_vgl_present(void) {
     VFRAME* v = vf[fill];
     RD_FRAME* f = v->f;
@@ -5072,7 +5281,7 @@ void rd_vgl_present(void) {
             soft_px = malloc(RD_WIDTH * RD_HEIGHT * 4);
         }
         if (soft_px != NULL) {
-            rd_end_frame(soft_px, RD_WIDTH);    /* the textures, palette and fog as the GPU will see them */
+            soft_with_groups(f);                /* the GPU's models in its lists, as the CPU would have made them */
             soft_no = presented + 1;
             soft_busy = 1;
             v->shot = 1;
