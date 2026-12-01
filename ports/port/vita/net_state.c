@@ -30,6 +30,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 
@@ -278,8 +279,8 @@ static uint32_t span_size(void) {
     return (uint32_t)(s->data_end - s->data) + (uint32_t)(s->bss_end - s->bss);
 }
 
-/* a big copy with the reads asked for ahead (the A9's own prefetch is weak: ~110 MB/s cold without, ~430 with) */
-static void copy_fast(void* dst, const void* src, size_t n) {
+/* the big copies of a save and a restore: the fastest of these, timed once on this console (vita_state_live) */
+static void copy_pf256(void* dst, const void* src, size_t n) {
     const uint8_t* s = src;
     uint8_t* d = dst;
     while (n >= 256) {
@@ -293,18 +294,133 @@ static void copy_fast(void* dst, const void* src, size_t n) {
     memcpy(d, s, n);
 }
 
+/* 64 bytes at a time through the NEON registers, the reads asked for 1 KB ahead (the A9's own prefetch is weak) */
+static void copy_neon(void* dst, const void* src, size_t n) {
+    const uint8_t* s = src;
+    uint8_t* d = dst;
+    while (n >= 64) {
+        __asm__ volatile("pld [%0, #1024]\n"
+                         "vld1.8 {d0-d3}, [%0]!\n"
+                         "vld1.8 {d4-d7}, [%0]!\n"
+                         "vst1.8 {d0-d3}, [%1]!\n"
+                         "vst1.8 {d4-d7}, [%1]!\n"
+                         : "+r"(s), "+r"(d)
+                         :
+                         : "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "memory");
+        n -= 64;
+    }
+    memcpy(d, s, n);
+}
+
+static void copy_libc(void* dst, const void* src, size_t n) {
+    memcpy(dst, src, n);
+}
+
+static void copy_clib(void* dst, const void* src, size_t n) {
+    sceClibMemcpy(dst, src, (SceSize)n);
+}
+
+static void (*copy_fast)(void* dst, const void* src, size_t n) = copy_pf256;
+
+/* each way timed copying the game's bss into a buffer (3 times, the best kept); the fastest used from then on */
+static void copy_pick(void) {
+    static const struct {
+        void (*fn)(void*, const void*, size_t);
+        const char* name;
+    } ways[] = { { copy_libc, "memcpy" }, { copy_pf256, "prefetch 256" }, { copy_neon, "NEON 1 KB ahead" },
+                 { copy_clib, "sceClibMemcpy" } };
+    static int picked;
+    const HOST_SPAN* sp = &dc_program.span;
+    size_t n = 512 * 1024;
+    uint8_t* buf;
+    uint64_t best = ~0ull;
+    unsigned i, r;
+    char line[160];
+    int at = 0;
+    if (picked || (size_t)(sp->bss_end - sp->bss) < n || (buf = malloc(n)) == NULL) {
+        return;
+    }
+    picked = 1;
+    for (i = 0; i < sizeof ways / sizeof ways[0]; i++) {
+        uint64_t most = ~0ull;
+        for (r = 0; r < 3; r++) {
+            uint64_t t0 = sceKernelGetProcessTimeWide(), t;
+            ways[i].fn(buf, sp->bss, n);
+            t = sceKernelGetProcessTimeWide() - t0;
+            most = t < most ? t : most;
+        }
+        at += snprintf(line + at, sizeof line - (size_t)at, "%s%s %.2f ms", i ? ", " : "", ways[i].name, most / 1000.0);
+        if (most < best) {
+            best = most;
+            copy_fast = ways[i].fn;
+        }
+    }
+    free(buf);
+    for (i = 0; i < sizeof ways / sizeof ways[0]; i++) {
+        if (ways[i].fn == copy_fast) {
+            host_log("state: 512 KB copied by %s; %s used", line, ways[i].name);
+        }
+    }
+}
+
+/* the game's bss buffers a frame of a fight never depends on, left out of a save (their offsets, for this game's
+   bss of 0x11E774 bytes: any other size and the whole is saved): the memory card's work (vms_*), the peripherals'
+   buffers (the port's controllers don't use them), the common textures' work (nlInitCommonTexture ignores it), the
+   intro's pictures (at02_xpic), the disc's file system work and ADX's (the port's own do the work). 840 of the
+   1366 KB: a save is a third of the copy */
+#define GAME_DATA_SIZE 0x37314u
+#define GAME_BSS_SIZE 0x11E774u
+static const struct {
+    uint32_t from, to;
+} bss_skip[] = {
+    { 0x3A30u, 0x1AB34u }, { 0x1ADB0u, 0x32DF0u }, { 0x36568u, 0x6B8A8u }, { 0xAA1D4u, 0xEA1D4u }, { 0xF1AA0u, 0x11E744u },
+};
+static int skip_ok = -1;
+
+/* the copy of the spans' saved parts, either way (to: the buffer, laid out as the whole) */
+static void span_parts(uint8_t* buf, int to_buf) {
+    const HOST_SPAN* s = &dc_program.span;
+    size_t nd = (size_t)(s->data_end - s->data), nb = (size_t)(s->bss_end - s->bss), at = 0;
+    unsigned k;
+    if (skip_ok < 0) {
+        skip_ok = nd == GAME_DATA_SIZE && nb == GAME_BSS_SIZE;
+        host_log("state: a save %s", skip_ok ? "leaves out the game's buffers no fight depends on (840 KB)"
+                                            : "takes the whole of the game's data and bss (not the sizes expected)");
+    }
+    if (to_buf) {
+        copy_fast(buf, s->data, nd);
+    } else {
+        copy_fast(s->data, buf, nd);
+    }
+    for (k = 0; k <= (skip_ok ? sizeof bss_skip / sizeof bss_skip[0] : 0); k++) {
+        size_t end = skip_ok && k < sizeof bss_skip / sizeof bss_skip[0] ? bss_skip[k].from : nb;
+        if (end > at) {
+            if (to_buf) {
+                copy_fast(buf + nd + at, s->bss + at, end - at);
+            } else {
+                copy_fast(s->bss + at, buf + nd + at, end - at);
+            }
+        }
+        if (skip_ok && k < sizeof bss_skip / sizeof bss_skip[0]) {
+            at = bss_skip[k].to;
+        }
+    }
+}
+
 static void span_save(uint8_t* out) {
+    span_parts(out, 1);
+}
+
+static void span_load(const uint8_t* in) {
+    span_parts((uint8_t*)in, 0);
+}
+
+/* the whole, for the test's comparison */
+static void span_copy_all(uint8_t* out) {
     const HOST_SPAN* s = &dc_program.span;
     size_t nd = (size_t)(s->data_end - s->data);
     copy_fast(out, s->data, nd);
     copy_fast(out + nd, s->bss, (size_t)(s->bss_end - s->bss));
-}
-
-static void span_load(const uint8_t* in) {
-    const HOST_SPAN* s = &dc_program.span;
-    size_t nd = (size_t)(s->data_end - s->data);
-    copy_fast(s->data, in, nd);
-    copy_fast(s->bss, in + nd, (size_t)(s->bss_end - s->bss));
 }
 
 static uint32_t block_hash(const uint32_t* p) {
@@ -526,7 +642,7 @@ void vita_state_frame(HOST_INPUT* in) {
         unsigned i, changed = 0, fresh = 0, ram_bad = 0, first_bad = 0;
         int bad;
         t0 = sceKernelGetProcessTimeWide();
-        span_save(span_a);
+        span_copy_all(span_a);
         regions_save(reg_a);
         ram_hash_all(ram_hash_a);
         for (i = 0; i < RAM_BLOCKS; i++) {
@@ -618,7 +734,8 @@ void vita_state_frame(HOST_INPUT* in) {
    found changing since: each frame 32 blocks hashed in turn (16 of the RAM's top 2 MB, where they were, 16 of all
    of it) and one changed outside the set joins it, once no frame is saved. */
 
-static uint8_t *live_span, *live_reg, *live_ram, *live_in_set;
+static uint8_t *live_span, *live_reg, *live_ram, *live_in_set, *live_seen;
+#define RAM_LIVE_MOST 192   /* blocks (KB) at most in the set */
 static int32_t* live_at;
 static uint32_t* live_hash;
 static THREAD_STATE live_thread;
@@ -654,8 +771,8 @@ static int live_grow(void) {
 }
 
 static void live_free(void) {
-    free(live_span), free(live_reg), free(live_ram), free(live_in_set), free(live_at), free(live_hash);
-    live_span = live_reg = live_ram = live_in_set = NULL;
+    free(live_span), free(live_reg), free(live_ram), free(live_in_set), free(live_at), free(live_hash), free(live_seen);
+    live_span = live_reg = live_ram = live_in_set = live_seen = NULL;
     live_at = NULL;
     live_hash = NULL;
     live_set = live_room = 0;
@@ -677,12 +794,14 @@ int vita_state_live(int on) {
         return 1;
     }
     regions_find();
+    copy_pick();
     live_span = malloc(span_size());
     live_reg = malloc(regions_bytes);
     live_in_set = calloc(RAM_BLOCKS, 1);
     live_at = malloc(RAM_BLOCKS * 4);
     live_hash = calloc(RAM_BLOCKS, 4);
-    if (!live_span || !live_reg || !live_in_set || !live_at || !live_hash) {
+    live_seen = calloc(RAM_BLOCKS, 1);
+    if (!live_span || !live_reg || !live_in_set || !live_at || !live_hash || !live_seen) {
         host_log("state: no memory for the rollback's save");
         live_free();
         return 0;
@@ -746,7 +865,7 @@ void vita_state_live_release(void) {
     live_valid = 0;
     if (live_on && live_new > 0) {
         unsigned before = live_set;
-        if (live_set + live_new <= 2048 && live_grow()) {
+        if (live_grow()) {
             host_log("state: the rollback's RAM set grew to %u KB (%u KB found changing)", live_set, live_set - before);
         }
     }
@@ -774,8 +893,14 @@ void vita_state_live_sample(void) {
         }
         h = block_hash((const uint32_t*)(uintptr_t)(NAOMI_RAM_BASE + i * RAM_BLOCK)) | 1u;
         if (live_hash[i] != 0 && h != live_hash[i] && !live_in_set[i]) {
-            live_in_set[i] = 2;     /* joins once no frame is saved */
-            live_new++;
+            /* a block a load fills changes once: only one seen changing at 3 looks in a row (the fight's work, every
+               frame) joins, once no frame is saved, the set kept to RAM_LIVE_MOST */
+            if (++live_seen[i] >= 3 && live_set + live_new < RAM_LIVE_MOST) {
+                live_in_set[i] = 2;
+                live_new++;
+            }
+        } else if (h == live_hash[i]) {
+            live_seen[i] = 0;
         }
         live_hash[i] = h;
     }

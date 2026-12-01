@@ -1416,17 +1416,27 @@ void mg_text(const char* s, float x, float y, float scale, int align, unsigned t
     text(s, x, y, scale, align, top, bottom, edge, e, bold);
 }
 
-/* on the render thread outside the menus (rd_vgl.c, the fight's netcode frames): s centred at x, its top at y, in
+/* on the render thread outside the menus (rd_vgl.c, the fight's netcode frames): s centred at x and cy, at most width
+   wide, in
    white (the settings' values' white to grey, for clarity), the font's texture made the first time (a menu's done
    frees it, made again after) */
-void mg_hud_text(const char* s, float x, float y, float scale) {
+void mg_hud_text(const char* s, float x, float cy, float scale, float width) {
+    float w;
     if (pics[T_FONT].tex == 0) {
         if (pics[T_FONT].px == NULL) {
             return;
         }
         pics[T_FONT].tex = rd_vgl_2d_texture(pics[T_FONT].px, pics[T_FONT].w, pics[T_FONT].h, 1);
     }
-    text(s, x, y, scale, CENTRE, RGBA(255, 255, 255, 255), RGBA(200, 205, 225, 255), RGBA(10, 10, 30, 255), 2.0f, 1);
+    /* the font at half its size (each screen pixel two of its texels: sharp, as the menus' small lines), smaller only
+       when it would not fit width; on whole pixels, a thin outline, no bold pass (doubled strokes blur this small) */
+    w = text_width(s, 1.0f);
+    if (w * scale > width && w > 0) {
+        scale = width / w;
+    }
+    x = (float)(int)(x - text_width(s, scale) * 0.5f + 0.5f);
+    cy = (float)(int)(cy - GLYPH * scale * 0.5f + 0.5f);
+    text(s, x, cy, scale, LEFT, RGBA(255, 255, 255, 255), RGBA(215, 220, 235, 255), RGBA(0, 0, 0, 200), 1.0f, 0);
 }
 
 float mg_text_width(const char* s, float scale) {

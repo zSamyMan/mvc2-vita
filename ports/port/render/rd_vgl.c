@@ -84,7 +84,7 @@ typedef struct {
 } VFRAME;
 
 const char* vita_net_hud_text(void) __attribute__((weak));     /* net_session.c */
-void mg_hud_text(const char* s, float x, float y, float scale);  /* config_menu.c: the disc's font, outside menus */
+void mg_hud_text(const char* s, float x, float cy, float scale, float width);    /* config_menu.c: outside menus */
 
 static VFRAME* vf[2];
 static int fill;                /* the game's: vf[fill] is rd_frame */
@@ -5004,8 +5004,13 @@ static int render_main(SceSize args, void* argp) {
         want |= __sync_fetch_and_and(&requests, 0);
         draw_frame();
         if (v->hud[0] != 0) {
-            /* centred between the hyper gauges, on their row */
-            mg_hud_text(v->hud, SCREEN_W * 0.5f, SCREEN_H - 36.0f, 0.78f);
+            /* WIDE: centred between the hyper gauges (moved to the corners), on their row, as small as fits the gap
+               (230 pixels). The 4:3 views leave the gauges almost touching in the middle: just above them there */
+            if (view_w > 900.0f) {
+                mg_hud_text(v->hud, view_x0 + view_w * 0.5f, SCREEN_H - 22.0f, 0.5f, 230.0f);
+            } else {
+                mg_hud_text(v->hud, view_x0 + view_w * 0.5f, SCREEN_H - 50.0f, 0.5f, view_w * 0.4f);
+            }
         }
         td = now_us();
         last_draw_us = td - tp;

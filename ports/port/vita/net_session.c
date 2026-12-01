@@ -67,8 +67,10 @@ static int conn_lost;                   /* the session ended by the other consol
 /* the netcode: the ONLINE boxes (net_menu.c) and the session's (the host's choice) */
 static int want_rollback, want_frames;
 static int rollback, frames_shown;
-static uint32_t rb_recent, rb_recent_at;        /* the most frames a rollback put right lately, for the screen */
+static uint32_t rb_recent, rb_recent_at;        /* the most frames run on guesses lately, for the screen */
 static int rb_pending;                  /* rollback (below): a frame saved, its guesses not all confirmed */
+static float ahead_avg;                 /* the time sync's (below) */
+static uint32_t sync_at, sync_stalls;
 static uint32_t frame;                  /* the next frame's number (below) */
 int vita_state_live(int on);            /* net_state.c: the rollback's save made, or let go */
 
@@ -96,7 +98,14 @@ int host_hud_drawn(void);   /* nl_obj.c: the fight's gauges drawn in this frame 
    fight (NULL: none) */
 const char* vita_net_hud_text(void) {
     static char text[48];
-    if (state != NS_VERSUS || !frames_shown || !host_hud_drawn()) {
+    static unsigned seen_at;
+    if (state != NS_VERSUS || !frames_shown) {
+        return NULL;
+    }
+    /* while the fight's gauges are drawn (kept 10 frames past the last that drew them: no flicker) */
+    if (host_hud_drawn()) {
+        seen_at = host_frame();
+    } else if (host_frame() - seen_at > 10) {
         return NULL;
     }
     /* the ping: the round trip, as games show it, changed on screen at most 4 times a second */
@@ -112,11 +121,11 @@ const char* vita_net_hud_text(void) {
             snprintf(ping, sizeof ping, "%ums", (unsigned)ping_shown_ms);
         }
         if (rollback) {
-            /* the most frames put right in the last second */
+            /* the most frames run on guesses in the last second */
             unsigned rb = frame - rb_recent_at <= 60 ? rb_recent : 0;
-            snprintf(text, sizeof text, "PING %s   DELAY %d   ROLLBACK %u", ping, delay, rb);
+            snprintf(text, sizeof text, "PING %s  DELAY %d  ROLLBACK %u", ping, delay, rb);
         } else {
-            snprintf(text, sizeof text, "PING %s    DELAY %d", ping, delay);
+            snprintf(text, sizeof text, "PING %s  DELAY %d", ping, delay);
         }
     }
     return text;
@@ -282,6 +291,7 @@ void vita_net_before_frame(void) {
     }
     restart_req = 0;
     rb_pending = 0, rb_recent = rb_recent_at = 0;
+    ahead_avg = 0.0f, sync_at = 0, sync_stalls = 0;
     if (!restart_session && conn_lost && state == NS_VERSUS) {
         lost_screen();
     }
@@ -559,7 +569,7 @@ void net_session_packet(const void* buf, int len) {
    and unheard, on what came (and still guessing for what has not). At most ROLL_MAX frames are guessed: past them, the
    frame waits as lockstep does. The delay stays the round trip's (the hybrid: guesses only for the late packets) ---- */
 
-#define ROLL_MAX 2
+#define ROLL_MAX 5
 
 void naomi_run_frame(void);
 int vita_state_live_save(void);
@@ -627,10 +637,7 @@ static void rb_check(HOST_INPUT* in, uint32_t f) {
         rb_load_us += t1 - t0;
         rb_resim_us += t - t1;
         rb_fix_most = t - t0 > rb_fix_most ? t - t0 : rb_fix_most;
-        if (f - from >= rb_recent || frame - rb_recent_at > 60) {
-            rb_recent = f - from;
-            rb_recent_at = frame;
-        }
+
     }
     if (rb_known >= f) {
         rb_pending = 0;
@@ -672,6 +679,36 @@ static int wait_for(uint32_t j, uint32_t f) {
     return 1;
 }
 
+/* ---- the two consoles kept level in time: lockstep leaves the one ahead at the very edge of its controls' arrival
+   (it waits until they come, then runs on as soon as they do), so the least delay on the network makes it wait (or,
+   with rollback, guess) again, while the other has twice the room. Where the other console is now, from its latest
+   frame, the time since that packet came and half the round trip: when this one is a frame ahead of it on average,
+   it gives up one frame (waits a vertical blank), at most once in SYNC_EVERY frames, so both have the same room ---- */
+
+#define SYNC_EVERY 20
+
+static void time_sync(uint32_t f) {
+    uint64_t now;
+    float there, ahead;
+    if (their_at == 0 || rtt_us == 0 || f < (uint32_t)delay + 30u || their_latest == 0) {
+        ahead_avg = 0.0f;
+        return;
+    }
+    now = sceKernelGetProcessTimeWide();
+    there = (float)their_latest + ((float)(now - their_at) + rtt_us * 0.5f) / 16683.0f;
+    ahead = (float)f - there;
+    if (ahead > 30.0f || ahead < -30.0f) {
+        return;     /* a gap in the packets: not a measure */
+    }
+    ahead_avg += (ahead - ahead_avg) * 0.1f;
+    if (ahead_avg > 1.0f && f - sync_at >= SYNC_EVERY) {
+        sceDisplayWaitVblankStart();
+        sync_at = f;
+        sync_stalls++;
+        ahead_avg -= 1.0f;
+    }
+}
+
 /* the frame's controls: ours sent delay frames ahead, the other's waited for (or guessed, with rollback); the host's
    player 1 */
 void vita_net_input(HOST_INPUT* in) {
@@ -684,6 +721,7 @@ void vita_net_input(HOST_INPUT* in) {
     /* ours for frame f + delay; the frames before delay have none, on both */
     mine[(f + delay) % RING] = local;
     send_inputs(f + delay);
+    time_sync(f);
     /* guesses only in a fight (its gauges drawn the frame before), with the rollback's save ready */
     rb_ok = rollback && state == NS_VERSUS && host_hud_drawn();
     for (;;) {
@@ -719,6 +757,11 @@ void vita_net_input(HOST_INPUT* in) {
         if (rb_ok && f - rb_p0 < ROLL_MAX) {
             other = other_for(f);
             pred[k] = other;
+            /* the screen's: the most frames run on guesses lately (what a late packet would roll back) */
+            if (f - rb_known + 1 >= rb_recent || frame - rb_recent_at > 60) {
+                rb_recent = f - rb_known + 1;
+                rb_recent_at = frame;
+            }
             break;
         }
         rb_waits++;
@@ -748,10 +791,13 @@ void vita_net_input(HOST_INPUT* in) {
     in->test = 0;
     if (f != 0 && f % REPORT_FRAMES == 0) {
         host_log("net: link at frame %u: %u packets had, %u lost (%.1f%%), the longest gap between them %.1f ms; round "
-                 "trip %.1f ms (%.1f to %.1f); %u waits over 1 ms, %.1f ms in all, the worst %.1f ms; %u desyncs",
+                 "trip %.1f ms (%.1f to %.1f); %u waits over 1 ms, %.1f ms in all, the worst %.1f ms; %u desyncs; %u "
+                 "frames given up to keep level (%.2f ahead)",
                  (unsigned)f, (unsigned)got, (unsigned)lost, got + lost ? lost * 100.0 / (got + lost) : 0.0,
                  gap_most_us / 1000.0, rtt_us / 1000.0, rtt_least / 1000.0, rtt_most / 1000.0, (unsigned)waits,
-                 wait_total_us / 1000.0, wait_worst_us / 1000.0, (unsigned)desyncs);
+                 wait_total_us / 1000.0, wait_worst_us / 1000.0, (unsigned)desyncs, (unsigned)sync_stalls,
+                 (double)ahead_avg);
+        sync_stalls = 0;
         if (rollback) {
             host_log("net: rollback at frame %u: %u saves (%.2f ms on average, the most %.2f), %u put right (%u frames run "
                      "again, the most %u at once; back %.2f ms and again %.2f ms on average, the worst fix %.2f ms), %u "
