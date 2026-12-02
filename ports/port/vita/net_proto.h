@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define NET_MAGIC 0x4e32564du      /* "MV2N" */
-#define NET_VERSION 8
+#define NET_VERSION 9
 
 enum {
     P_BEACON = 1, P_JOIN, P_ACCEPT, P_REFUSE, P_PING, P_PONG, P_LEAVE,
@@ -80,6 +80,7 @@ typedef struct {
                                        t_hold; 0, 0 before one) */
     int16_t ahead_q8;               /* how far ahead of the other the sender sees itself, in 256ths of a frame */
     uint16_t pad;
+    uint32_t now_frame;             /* the frame the sender was at (its delay may change: frame is not that + delay) */
 } NET_INPUT;
 
 #endif

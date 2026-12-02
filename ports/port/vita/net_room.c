@@ -624,7 +624,7 @@ static int net_main(SceSize args, void* argp) {
                     set_state(NR_GO, "");
                     session_peer = from;
                     session_peer_set = 1;
-                    net_session_netcode(sync.rollback & 1, link == &net_link_online);
+                    net_session_netcode(sync.rollback, link == &net_link_online);
                     net_session_begin(0, sync.id, sync.clock, sync.unlock, sync.delay, card_path(0));
                 }
             }
@@ -637,7 +637,7 @@ static int net_main(SceSize args, void* argp) {
                 set_state(NR_GO, "");
                 session_peer = from;
                 session_peer_set = 1;
-                net_session_netcode(sync.rollback & 1, link == &net_link_online);
+                net_session_netcode(sync.rollback, link == &net_link_online);
                 net_session_begin(1, sync.id, sync.clock, sync.unlock, sync.delay, NULL);
             }
             break;

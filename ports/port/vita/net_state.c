@@ -732,22 +732,22 @@ void vita_state_frame(HOST_INPUT* in) {
     }
 }
 
-/* ---- the session's rollback (net_session.c): the frames run on a guess saved, each, in a ring of SNAPS; put
-   back when the other's controls come and differ, the frames since run again (each saved anew on the way).
+/* ---- the session's rollback (net_session.c): the frames run on a guess saved in a ring of SNAPS; put back when
+   the other's controls come and differ, the frames since run again (the first still on a guess saved anew).
 
-   A save is small: only the game's data and bss blocks (256 bytes) seen changing, and the RAM's (1 KB), not the
-   whole. The spans' set: each frame a sixteenth of the game's data and bss hashed by blocks (the spans in 16 frames,
-   from the session's start: the select and the fight's intro have it whole before the fight), a block that changed
-   joins at once. The RAM's: its fight work (the test's), and a block seen changing at 3 looks in a row (a load fills
-   a block once). A set that grows waits for no frame to be saved (the ring's places change).
+   A save holds the game's data and bss whole but for the buffers no fight depends on (bss_skip), packed (about
+   550 KB), and the RAM's set of blocks: its fight work (the test's) and the blocks seen changing at 3 looks in a row
+   (a load fills a block once). The RAM's set grows once no frame is saved (the ring's places change). Both copies
+   go in runs worked out once (the spans' parts; the set's runs), not block by block.
 
    Its side effects put right too: a texture the game reloaded in the frames taken back is reloaded as it was
    (nlCommonTextureReloadA's journal), and a sound request in a frame run again is heard only if it was not heard
    in that frame before (the game never reads the driver back: nlsndSeqRequest). ---- */
 
-#define SNAPS 8
-#define SPAN_BLOCK 256
+#define SNAPS 10
 #define RAM_LIVE_MOST 192           /* blocks (KB) at most in the RAM's set */
+#define PARTS 8
+#define RUNS 64
 
 typedef struct {
     uint32_t frame;
@@ -759,18 +759,23 @@ typedef struct {
 static SNAP snaps[SNAPS];
 static int live_on;
 
-/* the spans' set */
-static uint32_t span_blocks;                    /* the spans' blocks, data then bss */
-static uint8_t* span_in;                        /* 1 in the set, 2 found (joins once nothing is saved) */
-static int32_t* span_at;                        /* its place in a save, -1 out */
-static uint32_t* span_hash;
-static unsigned span_set, span_new, span_look;
-/* the RAM's */
+/* the spans' parts saved: where (in the game's memory), how long, packed one after the other */
+static struct {
+    uint8_t* at;
+    uint32_t len;
+} parts[PARTS];
+static int nparts;
+static uint32_t parts_bytes;
+
+/* the RAM's set */
 static uint8_t *live_in_set, *live_seen;
-static int32_t* live_at;
 static uint32_t* live_hash;
 static unsigned live_set, live_new, sample_top, sample_all;
-static unsigned snap_span_room, snap_ram_room;  /* blocks each save has room for */
+static struct {
+    uint32_t first, n;      /* blocks */
+} runs[RUNS];
+static int nruns;
+static unsigned snap_ram_room;
 
 static const struct {
     uint32_t from, to;
@@ -779,30 +784,24 @@ static const struct {
     { 0x8CEEB000u, 0x8CEEC000u },
 };
 
-static uint8_t* span_block_ptr(uint32_t b) {
-    const HOST_SPAN* s = &dc_program.span;
-    uint32_t o = b * SPAN_BLOCK, nd = (uint32_t)(s->data_end - s->data);
-    return o < nd ? (uint8_t*)s->data + o : (uint8_t*)s->bss + (o - nd);
-}
-
-/* a block that is never saved: past a span's end (its tail), or in a buffer no fight depends on */
-static int span_block_skipped(uint32_t b) {
-    const HOST_SPAN* s = &dc_program.span;
-    uint32_t o = b * SPAN_BLOCK, nd = (uint32_t)(s->data_end - s->data), nb = (uint32_t)(s->bss_end - s->bss);
-    unsigned k;
-    if (o < nd) {
-        return o + SPAN_BLOCK > nd;
-    }
-    o -= nd;
-    if (o + SPAN_BLOCK > nb) {
-        return 1;
-    }
-    for (k = 0; skip_ok && k < sizeof bss_skip / sizeof bss_skip[0]; k++) {
-        if (o + SPAN_BLOCK > bss_skip[k].from && o < bss_skip[k].to) {
-            return 1;
+static void parts_find(void) {
+    const HOST_SPAN* sp = &dc_program.span;
+    uint32_t nd = (uint32_t)(sp->data_end - sp->data), nb = (uint32_t)(sp->bss_end - sp->bss), at = 0;
+    unsigned k, n = skip_ok ? sizeof bss_skip / sizeof bss_skip[0] : 0;
+    nparts = 0, parts_bytes = 0;
+    parts[nparts].at = (uint8_t*)sp->data, parts[nparts++].len = nd;
+    for (k = 0; k <= n && nparts < PARTS; k++) {
+        uint32_t end = k < n ? bss_skip[k].from : nb;
+        if (end > at) {
+            parts[nparts].at = (uint8_t*)sp->bss + at, parts[nparts++].len = end - at;
+        }
+        if (k < n) {
+            at = bss_skip[k].to;
         }
     }
-    return 0;
+    for (k = 0; k < (unsigned)nparts; k++) {
+        parts_bytes += parts[k].len;
+    }
 }
 
 static void snaps_invalidate(void) {
@@ -812,42 +811,37 @@ static void snaps_invalidate(void) {
     }
 }
 
-/* the sets' new blocks in, the places made again, the saves grown (all of them invalid then): 0 without room */
+/* the RAM's set's new blocks in, its runs worked out again, the saves grown (all invalid then): 0 without room */
 static int sets_grow(void) {
-    unsigned i, k, ns = 0, nr = 0;
-    for (i = 0; i < span_blocks; i++) {
-        ns += span_in[i] != 0;
-    }
+    unsigned i, nr = 0;
     for (i = 0; i < RAM_BLOCKS; i++) {
-        nr += live_in_set[i] != 0;
+        live_in_set[i] = live_in_set[i] ? 1 : 0;
+        nr += live_in_set[i];
     }
-    if (ns > snap_span_room || nr > snap_ram_room) {
-        unsigned rs = ns + 256, rr = nr + 16;
-        for (i = 0; i < SNAPS; i++) {
-            uint8_t* a = realloc(snaps[i].span, (size_t)rs * SPAN_BLOCK);
-            uint8_t* b;
-            if (a == NULL) {
-                return 0;
+    nruns = 0;
+    for (i = 0; i < RAM_BLOCKS && nruns < RUNS; i++) {
+        if (live_in_set[i]) {
+            unsigned j = i;
+            while (j < RAM_BLOCKS && live_in_set[j]) {
+                j++;
             }
-            snaps[i].span = a;
-            b = realloc(snaps[i].ram, (size_t)rr * RAM_BLOCK);
+            runs[nruns].first = i, runs[nruns++].n = j - i;
+            i = j;
+        }
+    }
+    if (nr > snap_ram_room) {
+        unsigned rr = nr + 16;
+        for (i = 0; i < SNAPS; i++) {
+            uint8_t* b = realloc(snaps[i].ram, (size_t)rr * RAM_BLOCK);
             if (b == NULL) {
                 return 0;
             }
             snaps[i].ram = b;
         }
-        snap_span_room = rs, snap_ram_room = rr;
+        snap_ram_room = rr;
     }
-    for (i = 0, k = 0; i < span_blocks; i++) {
-        span_at[i] = span_in[i] ? (int32_t)k++ : -1;
-        span_in[i] = span_in[i] ? 1 : 0;
-    }
-    for (i = 0, k = 0; i < RAM_BLOCKS; i++) {
-        live_at[i] = live_in_set[i] ? (int32_t)k++ : -1;
-        live_in_set[i] = live_in_set[i] ? 1 : 0;
-    }
-    span_set = ns, live_set = nr;
-    span_new = live_new = 0;
+    live_set = nr;
+    live_new = 0;
     snaps_invalidate();
     return 1;
 }
@@ -858,21 +852,20 @@ static void live_free(void) {
         free(snaps[i].span), free(snaps[i].ram), free(snaps[i].reg), free(snaps[i].th.stack);
         memset(&snaps[i], 0, sizeof snaps[i]);
     }
-    free(span_in), free(span_at), free(span_hash), free(live_in_set), free(live_seen), free(live_at), free(live_hash);
-    span_in = live_in_set = live_seen = NULL;
-    span_at = live_at = NULL;
-    span_hash = live_hash = NULL;
-    span_set = live_set = snap_span_room = snap_ram_room = 0;
+    free(live_in_set), free(live_seen), free(live_hash);
+    live_in_set = live_seen = NULL;
+    live_hash = NULL;
+    live_set = snap_ram_room = 0;
+    nruns = 0;
     live_on = 0;
 }
 
-/* the rollback on for a session (its sets, its ring, the game thread's registers kept at each frame's end), or off */
+/* the rollback on for a session (its ring, the game thread's registers kept at each frame's end), or off */
 int vita_state_live(int on) {
     unsigned i, k;
     if (!on) {
         if (live_on) {
-            host_log("state: the rollback's sets at the end: the game's data and bss %u KB, the RAM %u KB",
-                     span_set * SPAN_BLOCK / 1024, live_set);
+            host_log("state: the rollback's RAM set at the end: %u KB", live_set);
         }
         always_ctx = 0, want_ctx = 0;
         live_free();
@@ -884,22 +877,20 @@ int vita_state_live(int on) {
     regions_find();
     copy_pick();
     skip_check();
-    span_blocks = span_size() / SPAN_BLOCK + 1;
-    span_in = calloc(span_blocks, 1);
-    span_at = malloc(span_blocks * 4);
-    span_hash = calloc(span_blocks, 4);
+    parts_find();
     live_in_set = calloc(RAM_BLOCKS, 1);
     live_seen = calloc(RAM_BLOCKS, 1);
-    live_at = malloc(RAM_BLOCKS * 4);
     live_hash = calloc(RAM_BLOCKS, 4);
-    if (!span_in || !span_at || !span_hash || !live_in_set || !live_seen || !live_at || !live_hash) {
+    if (!live_in_set || !live_seen || !live_hash) {
         host_log("state: no memory for the rollback's sets");
         live_free();
         return 0;
     }
     for (i = 0; i < SNAPS; i++) {
         snaps[i].reg = malloc(regions_bytes);
-        if (snaps[i].reg == NULL) {
+        snaps[i].span = malloc(parts_bytes);
+        if (snaps[i].reg == NULL || snaps[i].span == NULL) {
+            host_log("state: no memory for the rollback's %d saves (%u KB each)", SNAPS, (unsigned)(parts_bytes >> 10));
             live_free();
             return 0;
         }
@@ -913,12 +904,12 @@ int vita_state_live(int on) {
         live_free();
         return 0;
     }
-    span_look = sample_top = sample_all = 0;
+    sample_top = sample_all = 0;
     live_on = 1;
     have_ctx = 0;
     always_ctx = 1, want_ctx = 1;
-    host_log("state: the rollback on: a ring of %d saves; the game's data and bss learned by blocks, the RAM's set %u KB",
-             SNAPS, live_set);
+    host_log("state: the rollback on: a ring of %d saves, each the game's data and bss in %d parts (%u KB) and the "
+             "RAM's set (%u KB)", SNAPS, nparts, (unsigned)(parts_bytes >> 10), live_set);
     return 1;
 }
 
@@ -927,37 +918,32 @@ static SNAP* snap_of(uint32_t frame) {
     return s->valid && s->frame == frame ? s : NULL;
 }
 
-/* frame (about to run) saved: the sets' blocks, the port's, the game thread's registers and stack from the last
-   frame's end; 0 if it can't be */
+int vita_state_live_has(uint32_t frame) {
+    return snap_of(frame) != NULL;
+}
+
+void vita_state_live_forget(uint32_t frame) {
+    SNAP* s = snap_of(frame);
+    if (s != NULL) {
+        s->valid = 0;
+    }
+}
+
+/* frame (about to run) saved: the game thread's registers and stack from the last frame's end; 0 if it can't be */
 int vita_state_live_save(uint32_t frame) {
     const uint8_t* ram = (const uint8_t*)(uintptr_t)NAOMI_RAM_BASE;
     SNAP* s = &snaps[frame % SNAPS];
-    unsigned i;
+    uint8_t* o;
+    int k;
     if (!live_on || !thread_keep(&s->th)) {
         return 0;
     }
-    for (i = 0; i < span_blocks; i++) {
-        /* runs of blocks in one copy */
-        if (span_at[i] >= 0) {
-            unsigned j = i + 1;
-            while (j < span_blocks && span_at[j] == span_at[j - 1] + 1 &&
-                   span_block_ptr(j) == span_block_ptr(j - 1) + SPAN_BLOCK) {
-                j++;
-            }
-            copy_fast(s->span + (size_t)span_at[i] * SPAN_BLOCK, span_block_ptr(i), (size_t)(j - i) * SPAN_BLOCK);
-            i = j - 1;
-        }
+    for (k = 0, o = s->span; k < nparts; o += parts[k].len, k++) {
+        copy_fast(o, parts[k].at, parts[k].len);
     }
     regions_save(s->reg);
-    for (i = 0; i < RAM_BLOCKS; i++) {
-        if (live_at[i] >= 0) {
-            unsigned j = i + 1;
-            while (j < RAM_BLOCKS && live_at[j] == live_at[j - 1] + 1) {
-                j++;
-            }
-            copy_fast(s->ram + (size_t)live_at[i] * RAM_BLOCK, ram + (size_t)i * RAM_BLOCK, (size_t)(j - i) * RAM_BLOCK);
-            i = j - 1;
-        }
+    for (k = 0, o = s->ram; k < nruns; o += runs[k].n * RAM_BLOCK, k++) {
+        copy_fast(o, ram + (size_t)runs[k].first * RAM_BLOCK, (size_t)runs[k].n * RAM_BLOCK);
     }
     s->frame = frame;
     s->valid = 1;
@@ -969,32 +955,17 @@ static void tex_undo(uint32_t frame);
 /* frame's save put back (the game thread's own when it is woken for the next frame): 0 without one */
 int vita_state_live_load(uint32_t frame) {
     SNAP* s = snap_of(frame);
-    unsigned i;
+    uint8_t* o;
+    int k;
     if (s == NULL) {
         return 0;
     }
-    for (i = 0; i < span_blocks; i++) {
-        if (span_at[i] >= 0) {
-            unsigned j = i + 1;
-            while (j < span_blocks && span_at[j] == span_at[j - 1] + 1 &&
-                   span_block_ptr(j) == span_block_ptr(j - 1) + SPAN_BLOCK) {
-                j++;
-            }
-            copy_fast(span_block_ptr(i), s->span + (size_t)span_at[i] * SPAN_BLOCK, (size_t)(j - i) * SPAN_BLOCK);
-            i = j - 1;
-        }
+    for (k = 0, o = s->span; k < nparts; o += parts[k].len, k++) {
+        copy_fast(parts[k].at, o, parts[k].len);
     }
     regions_load(s->reg);
-    for (i = 0; i < RAM_BLOCKS; i++) {
-        if (live_at[i] >= 0) {
-            unsigned j = i + 1;
-            while (j < RAM_BLOCKS && live_at[j] == live_at[j - 1] + 1) {
-                j++;
-            }
-            copy_fast((void*)(uintptr_t)(NAOMI_RAM_BASE + i * RAM_BLOCK), s->ram + (size_t)live_at[i] * RAM_BLOCK,
-                      (size_t)(j - i) * RAM_BLOCK);
-            i = j - 1;
-        }
+    for (k = 0, o = s->ram; k < nruns; o += runs[k].n * RAM_BLOCK, k++) {
+        copy_fast((void*)(uintptr_t)(NAOMI_RAM_BASE + runs[k].first * RAM_BLOCK), o, (size_t)runs[k].n * RAM_BLOCK);
     }
     /* the board's frame count is back to the saved frame's: the reloads made in the frames after it undone */
     tex_undo(host_frame() + 1);
@@ -1003,13 +974,12 @@ int vita_state_live_load(uint32_t frame) {
     return 1;
 }
 
-/* no frame on a guess any more: the sets' new blocks may join now */
+/* no frame on a guess any more: the RAM's new blocks may join now */
 void vita_state_live_release(void) {
-    if (live_on && (span_new > 0 || live_new > 0)) {
-        unsigned a = span_set, b = live_set;
-        if (sets_grow() && (span_set - a) * SPAN_BLOCK / 1024 + (live_set - b) >= 16) {
-            host_log("state: the rollback's sets now: the game's data and bss %u KB, the RAM %u KB",
-                     span_set * SPAN_BLOCK / 1024, live_set);
+    if (live_on && live_new > 0) {
+        unsigned b = live_set;
+        if (sets_grow() && live_set - b >= 8) {
+            host_log("state: the rollback's RAM set now %u KB", live_set);
         }
     }
 }
@@ -1023,24 +993,12 @@ void vita_state_live_resim(int on) {
     resim_set(on);
 }
 
-/* each frame run on its own (not again): a sixteenth of the spans' blocks and 32 of the RAM's looked at; pending
-   says a frame is on a guess (the sets wait to grow) */
+/* each frame run on its own (not again): 32 of the RAM's blocks looked at; pending says a frame is on a guess (the
+   set waits to grow) */
 void vita_state_live_sample(int pending) {
-    unsigned k, per = span_blocks / 16 + 1;
+    unsigned k;
     if (!live_on) {
         return;
-    }
-    for (k = 0; k < per; k++, span_look = (span_look + 1) % span_blocks) {
-        uint32_t h;
-        if (span_in[span_look] || span_block_skipped(span_look)) {
-            continue;
-        }
-        h = block_hash((const uint32_t*)(const void*)span_block_ptr(span_look)) | 1u;
-        if (span_hash[span_look] != 0 && h != span_hash[span_look]) {
-            span_in[span_look] = 2;
-            span_new++;
-        }
-        span_hash[span_look] = h;
     }
     for (k = 0; k < 32; k++) {
         unsigned i;
@@ -1066,6 +1024,18 @@ void vita_state_live_sample(int pending) {
     if (!pending) {
         vita_state_live_release();
     }
+}
+
+/* the game's bss offsets a save leaves out (net_session.c's hash leaves them out too, both the same) */
+int vita_state_bss_skipped(uint32_t off) {
+    unsigned k;
+    skip_check();
+    for (k = 0; skip_ok && k < sizeof bss_skip / sizeof bss_skip[0]; k++) {
+        if (off >= bss_skip[k].from && off < bss_skip[k].to) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /* ---- the textures the game reloads (nl_tex.c calls in): a journal of the frames that may be taken back ---- */
