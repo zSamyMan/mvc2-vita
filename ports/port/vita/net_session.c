@@ -161,6 +161,12 @@ static uint64_t last_pkt_us;
 
 /* the link, for the log: the other's packets (lost by their numbers), its latest frame, our waits */
 static volatile uint32_t their_seq, their_latest, got, lost;
+static volatile uint32_t their_top;     /* the latest frame the other's controls came for */
+static volatile int their_cur = NET_DELAY_MIN, their_ask;      /* its delay now, and the one it asks of this one */
+static int my_ask, ask_need, ask_prev;  /* out of a fight: the delay asked of the other (the worst need of this window
+                                           and the last, ASK_WINDOW frames each) */
+static uint32_t ask_at;
+#define ASK_WINDOW 600
 static volatile uint64_t their_at;
 static volatile uint32_t gap_most_us;   /* the longest the other's packets stopped coming, this report's */
 static uint32_t waits, wait_worst_us;
@@ -171,6 +177,8 @@ static void stamp(NET_INPUT* p) {
     uint32_t now = (uint32_t)sceKernelGetProcessTimeWide();
     float a = ahead_avg * 256.0f;
     p->ahead_q8 = (int16_t)(a > 32000.0f ? 32000 : a < -32000.0f ? -32000 : (int)a);
+    p->cur_delay = (uint8_t)cur_delay;
+    p->ask_delay = (uint8_t)my_ask;
     p->t_send = now;
     p->t_echo = echo_t;
     p->t_hold = echo_at != 0 ? now - echo_at : 0;
@@ -336,6 +344,8 @@ void vita_net_before_frame(void) {
     last_copies = RESENDS;
     pthread_mutex_unlock(&last_lock);
     their_seq = their_latest = got = lost = 0, their_at = 0;
+    their_top = 0, their_cur = delay, their_ask = 0;
+    my_ask = ask_need = ask_prev = 0, ask_at = 0;
     echo_t = echo_at = rtt_us = rtt_least = rtt_most = 0;
     ping_shown_ms = ping_shown_at = 0;
     waits = wait_worst_us = 0, wait_total_us = 0;
@@ -371,14 +381,9 @@ static uint32_t span_bytes(void) {
 extern char _init[], __exidx_end[], __data_start[], _end[];
 
 static uint32_t same_word(uint32_t w) {
-    if (w >= (uint32_t)(uintptr_t)_init && w < (uint32_t)(uintptr_t)__exidx_end + 0x10000u) {
-        return (w - (uint32_t)(uintptr_t)_init) | 0x40000000u;
-    }
-    if (w >= (uint32_t)(uintptr_t)__data_start && w < (uint32_t)(uintptr_t)_end) {
-        return (w - (uint32_t)(uintptr_t)__data_start) | 0x50000000u;
-    }
-    /* the rest of the console's memory (the heap, which can sit above the RAM too): an address of its own on each
-       console; the RAM (0x8C) and its P2 mirror (0xAC) kept */
+    /* any word that could be an address in the console's memory (the executable, the heap) counts not at all, the
+       RAM (0x8C) and its P2 mirror (0xAC) kept: a pointer's place in its segment is no help, for constants that only
+       look like one (shl06_02_unk_tbl's bytes 132, 131, 131, 130) then differ with each console's load address */
     if (w >= 0x81000000u && w < 0xC0000000u && !(w >= 0x8C000000u && w < 0x8E000000u) &&
         !(w >= 0xAC000000u && w < 0xAE000000u)) {
         return 0;
@@ -559,6 +564,11 @@ void net_session_packet(const void* buf, int len) {
         their_latest = p->now_frame;
         latest_at = sceKernelGetProcessTimeWide();
         their_ahead = p->ahead_q8 / 256.0f;
+        their_cur = p->cur_delay;
+        their_ask = p->ask_delay;
+    }
+    if (p->frame > their_top) {
+        their_top = p->frame;
     }
     {
         uint64_t now = sceKernelGetProcessTimeWide();
@@ -627,12 +637,38 @@ static int fight_delay(void) {
     return d < 1 ? 1 : d > 3 ? 3 : d;
 }
 
-/* the menus', the select's, the fight's intro and end (lockstep, no guesses): the one-way time and a frame and a
-   half of room for the network's wobble (2 to 8), never under the fight's */
-static int menu_delay(void) {
-    int ms = (int)(rtt_us / 1000u), d = (ms / 2 + 25) / 17 + 1, fd = fight_delay();
+/* the menus', the select's, the fight's intro and end (lockstep, no guesses): the one-way time and a frame, or
+   what the other asks for (its packets' ask_delay: our controls came that late to it lately), 2 to 8, never under
+   the fight's (fd) */
+static int menu_delay(int fd) {
+    int ms = (int)(rtt_us / 1000u), d = (ms / 2 + 8) / 17 + 1;
+    d = their_ask > d ? their_ask : d;
     d = d < 2 ? 2 : d > 8 ? 8 : d;
     return d > fd ? d : fd;
+}
+
+/* out of a fight, how late the other's controls come: at each frame's start (before any wait) the frames of them
+   in hand past this one; the delay the other would need for one to spare (its own less that lead, and one), the
+   worst of this window and the last asked of it */
+static void ask_measure(uint32_t f) {
+    int lead, need;
+    if (their_top == 0 || f < (uint32_t)delay + 60u) {
+        return;
+    }
+    /* no packet for 150 ms: the other stopped (a load of its own) or the network did, past what any delay hides */
+    if (sceKernelGetProcessTimeWide() - latest_at > 150000u) {
+        return;
+    }
+    lead = (int)(int32_t)(their_top - f);
+    need = their_cur - lead + 1;
+    ask_need = need > ask_need ? need : ask_need;
+    if (f - ask_at >= ASK_WINDOW) {
+        ask_prev = ask_need;
+        ask_need = 0;
+        ask_at = f;
+    }
+    need = ask_need > ask_prev ? ask_need : ask_prev;
+    my_ask = need < 0 ? 0 : need > 8 ? 8 : need;
 }
 
 static void run_again(HOST_INPUT* in, uint32_t j, uint16_t other) {
@@ -806,14 +842,31 @@ void vita_net_input(HOST_INPUT* in) {
         hud_at = f;
     }
     in_fight = state == NS_VERSUS && hud_at != 0 && f - hud_at < 60;
-    /* with rollback the delay follows the game: the fight's, or the menus' (more); each frame's controls are set once
-       (a shorter delay drops a few of ours, a longer one holds the last for the frames between) */
-    if (rollback && f >= (uint32_t)delay) {
-        int want = in_fight ? fight_delay() : menu_delay();
-        if (want != cur_delay && (in_fight != was_fight || f - delay_at >= 300)) {
-            host_log("net: frame %u: the delay %d (%s)", (unsigned)f, want, in_fight ? "the fight" : "out of a fight");
-            cur_delay = want;
+    /* the delay follows the game: the fight's (the DELAY box's with rollback, the session's without), or the
+       menus' and the select's, from how late each one's controls reach the other (each asks the other for its
+       delay). Each frame's controls are set once: a longer delay holds this frame's for the frames between, at
+       once; a shorter one comes a frame at a time, on a frame whose controls are the last's (nothing dropped but a
+       frame of the same), out of a fight only once it has been wanted for 2 s (the network's wobble) */
+    if (!in_fight) {
+        ask_measure(f);
+    }
+    if (f >= (uint32_t)delay) {
+        int fd = rollback ? fight_delay() : delay;
+        int want = in_fight ? fd : menu_delay(fd);
+        if (want >= cur_delay || in_fight != was_fight) {
             delay_at = f;
+        }
+        if (want > cur_delay) {
+            host_log("net: frame %u: the delay %d (%s; asked %d, asking %d)", (unsigned)f, want,
+                     in_fight ? "the fight" : "out of a fight", their_ask, my_ask);
+            cur_delay = want;
+        } else if (want < cur_delay && (in_fight || f - delay_at >= 120) &&
+                   local == mine[last_target % RING]) {
+            cur_delay--;
+            if (cur_delay == want) {
+                host_log("net: frame %u: the delay %d (%s; asked %d, asking %d)", (unsigned)f, want,
+                         in_fight ? "the fight" : "out of a fight", their_ask, my_ask);
+            }
         }
         was_fight = in_fight;
     }
