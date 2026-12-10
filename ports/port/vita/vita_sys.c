@@ -663,14 +663,16 @@ void vita_early_init(void) {
         say("vita: env.txt: %s left out (not one env.txt takes)", env_left[i]);
     }
     /* MVC2_RENDERER=soft: the software renderer at 320 by 240 with the nearest texel (about three times faster
-       than exact); either way a texture loaded again in a frame from the same source is not read again */
+       than exact) */
     if (getenv("MVC2_RENDERER") != NULL && strcmp(getenv("MVC2_RENDERER"), "soft") == 0) {
         setenv("MVC2_RDQUALITY", "fast+half", 0);
     }
-    setenv("MVC2_TEX_SKIP", "1", 0);
+    /* MVC2_TEX_SKIP (a slot loaded again in a frame from the same address taken as the same, unread) off: the game
+       writes those addresses itself (sprite cells unpacked to SPR_BUFF, files unpacked to TEX_ADRS) with no disc read
+       to tell, and a rollback runs a frame's number again; each load's source is hashed (load frames only) */
     tty_on = getenv("MVC2_TTY") != NULL && atoi(getenv("MVC2_TTY")) != 0;
     say("vita: renderer %s, soft picture %s, texture skip %s", getenv("MVC2_RENDERER") ? getenv("MVC2_RENDERER") : "gpu",
-        getenv("MVC2_RDQUALITY") ? getenv("MVC2_RDQUALITY") : "exact", getenv("MVC2_TEX_SKIP"));
+        getenv("MVC2_RDQUALITY") ? getenv("MVC2_RDQUALITY") : "exact", getenv("MVC2_TEX_SKIP") ? getenv("MVC2_TEX_SKIP") : "0");
     vita_clocks_apply();
     sceKernelGetFreeMemorySize(&mem);
     say("vita: free memory: user %d KB, CDRAM %d KB, phycont %d KB", mem.size_user >> 10, mem.size_cdram >> 10,

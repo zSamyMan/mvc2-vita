@@ -632,6 +632,12 @@ static int tex_load(NL_TEX* t, const NLthd* thd) {
 }
 
 
+#ifdef __vita__
+static const void* src_of(const NLthd* thd) {
+    return host_ram_ptr(thd->address);
+}
+#endif
+
 int nl_tex_load(NL_TEX* t, const NLthd* thd) {
     PROF_START(t0);
 #ifdef __vita__
@@ -649,6 +655,19 @@ int nl_tex_load(NL_TEX* t, const NLthd* thd) {
     int r = tex_load(t, thd);
     last_load[t - nl_tex].serial = t->tex.serial;
 #ifdef __vita__
+    /* the stage's (0xC10 on) and the effects' (0xC50 on) slots, each content as it comes (a log's swapped texture
+       named by its source's hash, the disc's files hashed the same way to tell whose it is) */
+    {
+        static uint64_t told_hash[0x80];
+        unsigned at = (unsigned)(t - nl_tex) - 0xC10u;
+        if (vita_debug && at < 0x80u && hash_ok[t - nl_tex] && told_hash[at] != loaded_hash[t - nl_tex]) {
+            told_hash[at] = loaded_hash[t - nl_tex];
+            host_log("tex: slot %03X (%s %u) frame %u: %dx%d type %04X, source %p, hash %016llX, serial %u",
+                     (unsigned)(t - nl_tex), at < 0x40u ? "stage" : "effects", at & 0x3Fu, host_frame(), t->tex.width,
+                     t->tex.height, (unsigned)t->type, src_of(thd), (unsigned long long)loaded_hash[t - nl_tex],
+                     (unsigned)t->tex.serial);
+        }
+    }
     if (vita_debug) {
         tl_us += sceKernelGetProcessTimeWide() - v0;
     }

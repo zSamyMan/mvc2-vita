@@ -435,6 +435,7 @@ static int vreader_main(SceSize args, void* argp) {
     for (;;) {
         sceKernelWaitSema(vreq, 1, NULL);
         read_sectors(vjob_gd, vjob_nsct, vjob_buf);
+        __sync_synchronize();
         vjob_busy = 0;
     }
     return 0;
@@ -1482,6 +1483,7 @@ static void read_sectors(GDFS gd, Sint32 nsct, void* buf) {
         gd->f = LAZY;
     }
 #endif
+    __sync_synchronize();   /* on the reader's core: the bytes seen by the game's before the read is complete */
     gd->stat = GDD_STAT_COMPLETE;
     PROF_STOP(PZ_GD_READ, t1);
 }
