@@ -2113,7 +2113,11 @@ static void cut_thread_start(void) {
     cut_go = sceKernelCreateSema("vgl_cut_go", 0, 0, 1, NULL);
     cut_done = sceKernelCreateSema("vgl_cut_done", 0, 0, 1, NULL);
     pcx[0].stamp = 1, pcx[1].stamp = 2;
-    th = sceKernelCreateThread("vgl_cut", cut_main, 160, 64 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
+    /* core 2, or core 0 while the game's thread (160 there) waits: the sound's frame (150, core 2) took it from its
+       early job for milliseconds in heavy translucent frames, and prepare waited (up to 10 ms: 60 fps lost). Just
+       under the game's priority, so the game takes core 0 back the moment it runs */
+    th = sceKernelCreateThread("vgl_cut", cut_main, 161, 64 * 1024, 0,
+                               SCE_KERNEL_CPU_MASK_USER_0 | SCE_KERNEL_CPU_MASK_USER_2, NULL);
     if (th < 0 || sceKernelStartThread(th, 0, NULL) < 0) {
         host_log("vgl: no cutting thread (%08X): the cuts on the render thread", th);
         cut_go = -1;

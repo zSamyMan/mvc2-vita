@@ -269,6 +269,9 @@ static inline __attribute__((always_inline)) void transform(const XFORM* g, cons
    screen shows more, the rest (a ring on the bar, its middle) left as they are */
 static int wide_edge;
 
+/* the face colour the last intensity 1 polygon header gave, for the intensity 2 ones after it (the PVR keeps it) */
+static float last_face[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+
 static unsigned edge_pushed, edge_seen;
 static int edge_log = -2;
 
@@ -1577,10 +1580,17 @@ static void draw(const int* obj, const float* model, const float* toscreen, floa
         g.xf.lit = mode >= 0 && !(obj[1] & 2);
         g.xf.vtxcol = mode == -3;
         g.xf.ambient = flt(p + 40) * global_ambience;
-        for (k = 0; k < 4; k++) {
-            g.xf.face[k] = flt(p + 44 + k * 4);
+        /* the polygon header's colour kind: intensity 1 (2) its own face colour, which the PVR keeps; intensity 2 (3)
+           the one an intensity 1 header last gave (DM00's fight gauges: the right hyper gauge's glass, 0.3 opaque
+           from the left's, was drawn opaque white over its bar) */
+        if ((pcw >> 4 & 3) == 2) {
+            for (k = 0; k < 4; k++) {
+                g.xf.face[k] = last_face[k] = flt(p + 44 + k * 4);
+            }
+        } else if ((pcw >> 4 & 3) == 3) {
+            memcpy(g.xf.face, last_face, sizeof g.xf.face);
         }
-        if ((pcw >> 4 & 3) != 2 || g.xf.vtxcol) {
+        if ((pcw >> 4 & 3) < 2 || g.xf.vtxcol) {
             g.xf.face[0] = g.xf.face[1] = g.xf.face[2] = g.xf.face[3] = 1.0f;
         }
         g.xf.face[0] *= trnsl;

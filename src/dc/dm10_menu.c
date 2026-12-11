@@ -80,6 +80,9 @@ PLAYER_WORK *dm10_sub_set( int type, int n, int obj, VEC3 *pos )
 	w->scale = dm10_one ;
 	w->fade = dm10_white ;
 	w->obj_flag = OBJ_POS | OBJ_SCALE | OBJ_TRNSL | OBJ_FADE ;
+	/* the headline's bar (still pieces 0 and 1; 0 has the ring behind the title too): its ends out to a screen wider
+	   than 4:3's sides (the PS Vita's ASPECT_RATIO=WIDE), the ring as it is, as the option screens' headline */
+	if( type == 1 && n <= 1 ) w->obj_flag |= OBJ_WIDE_EDGE ;
 	return w ;
 }
 

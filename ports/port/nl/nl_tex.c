@@ -420,11 +420,32 @@ static uint8_t hash_ok[NL_MAX_TEX];
 uint32_t host_fills;
 
 /* MVC2_TEX_SKIP (on by default on the 3DS): a slot loaded again in the same frame from the same source, with no
-   ROM or disc read since, is taken as the same without reading it again */
+   ROM or disc read since, is taken as the same without hashing it whole; on the PS Vita only if a sample of the
+   source (sample_of) is the same too: the game writes sources itself (sprite cells to SPR_BUFF, files unpacked to
+   TEX_ADRS) with no disc read to tell, and a rollback runs a frame's number again */
 static struct {
     const void* src;
-    uint32_t frame, fills, serial;
+    uint32_t frame, fills, serial, sample;
 } last_load[NL_MAX_TEX];
+
+/* a source's sample: 32 pieces of 16 bytes evenly through it, its first and last among them (the whole of a small
+   one): another texture written there differs in it all but surely, at some 600 bytes read, not up to 512 KB */
+#ifdef __vita__
+static uint32_t sample_of(const uint8_t* s, size_t n) {
+    uint32_t h = (uint32_t)n * 0x9E3779B1u, w[4];
+    size_t k, at;
+    if (n <= 1024) {
+        return (uint32_t)source_hash64(s, n);
+    }
+    for (k = 0; k < 32; k++) {
+        at = (n - 16) * k / 31;
+        memcpy(w, s + at, 16);
+        h = ((h ^ w[0]) * 0x85EBCA77u) ^ ((w[1] ^ (h >> 15)) * 0xC2B2AE3Du) ^ w[2] ^ (w[3] << 7 | w[3] >> 25);
+        h = h << 13 | h >> 19;
+    }
+    return h;
+}
+#endif
 
 static int tex_skip(void) {
     static int on = -1;
@@ -546,7 +567,11 @@ static int tex_load(NL_TEX* t, const NLthd* thd) {
     if (t->loaded && t->type == thd->type && t->tex.width == w && t->tex.height == h && t->tex.levels == levels &&
         n != 0 && hash_ok[t - nl_tex] && tex_skip() && last_load[t - nl_tex].src == src &&
         last_load[t - nl_tex].frame == host_frame() && last_load[t - nl_tex].fills == host_fills &&
-        last_load[t - nl_tex].serial == t->tex.serial) {
+        last_load[t - nl_tex].serial == t->tex.serial
+#ifdef __vita__
+        && last_load[t - nl_tex].sample == sample_of((const uint8_t*)src, n)
+#endif
+        ) {
 #ifdef __vita__
         tl_skipped++;
 #endif
@@ -560,6 +585,7 @@ static int tex_load(NL_TEX* t, const NLthd* thd) {
 #endif
     hash = n != 0 ? source_hash64(src, n) : 0;
 #ifdef __vita__
+    last_load[t - nl_tex].sample = n != 0 ? sample_of((const uint8_t*)src, n) : 0;
     if (vita_debug) {
         tl_hash_us += sceKernelGetProcessTimeWide() - h0;
         tl_hashed_kb += (unsigned)(n >> 10);

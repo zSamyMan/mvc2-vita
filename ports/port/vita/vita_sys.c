@@ -667,9 +667,9 @@ void vita_early_init(void) {
     if (getenv("MVC2_RENDERER") != NULL && strcmp(getenv("MVC2_RENDERER"), "soft") == 0) {
         setenv("MVC2_RDQUALITY", "fast+half", 0);
     }
-    /* MVC2_TEX_SKIP (a slot loaded again in a frame from the same address taken as the same, unread) off: the game
-       writes those addresses itself (sprite cells unpacked to SPR_BUFF, files unpacked to TEX_ADRS) with no disc read
-       to tell, and a rollback runs a frame's number again; each load's source is hashed (load frames only) */
+    /* MVC2_TEX_SKIP: a slot loaded again in a frame from the same address, its source's sample the same (nl_tex.c's
+       sample_of), not hashed whole again. Off, a fight's load frames hashed up to 43 MB (130 ms) of repeats */
+    setenv("MVC2_TEX_SKIP", "1", 0);
     tty_on = getenv("MVC2_TTY") != NULL && atoi(getenv("MVC2_TTY")) != 0;
     say("vita: renderer %s, soft picture %s, texture skip %s", getenv("MVC2_RENDERER") ? getenv("MVC2_RENDERER") : "gpu",
         getenv("MVC2_RDQUALITY") ? getenv("MVC2_RDQUALITY") : "exact", getenv("MVC2_TEX_SKIP") ? getenv("MVC2_TEX_SKIP") : "0");
