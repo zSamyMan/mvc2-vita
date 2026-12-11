@@ -44,6 +44,7 @@ void vita_state_live_sample(int pending);
 int vita_state_live_growing(void);
 int vita_state_live_sums(uint32_t frame, uint32_t* sum, int max);
 void vita_state_live_sum_name(int i, char* out, size_t n);
+void vita_state_check_reset(void);
 void vita_state_live_load_parts(uint32_t* copy_us, uint32_t* tex_us, unsigned* reloads, unsigned* entries);
 void vita_state_ram_look(uint32_t frame);
 void vita_state_live_save_parts(uint32_t* th_us, uint32_t* span_us, uint32_t* ram_us);
@@ -58,7 +59,7 @@ enum { ST_OFF, ST_ASKED, ST_WARMING, ST_RUNNING, ST_BARRIER };
 #define HUD_GRACE 180           /* frames without the gauges before the test ends */
 #define REPORT_FRAMES 600
 #define INPUT_SIZE 6            /* a player's: its JVS bits, the coin, the test button */
-#define PIECES 96               /* vita_state_live_sums's: 8 parts, 16 statics, 64 runs, and room */
+#define PIECES 288              /* vita_state_live_sums's: 8 parts, 16 statics, 256 runs, and room */
 #define HISTORY 16              /* frames whose first save's pieces are kept (more than N + 1) */
 #define DESYNCS_TOLD 4          /* desyncs whose pieces are named in the log */
 
@@ -160,6 +161,7 @@ static int session_make(void) {
     for (i = 0; i < HISTORY; i++) {
         hist[i].frame = -1;
     }
+    vita_state_check_reset();   /* frames count from 0 again */
     return 1;
 }
 

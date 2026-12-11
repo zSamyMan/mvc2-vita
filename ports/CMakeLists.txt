@@ -216,7 +216,7 @@ else()
         list(APPEND FRONT_SOURCES ${PORT}/vita/vita_sys.c ${PORT}/render/rd_vgl.c ${PORT}/vita/vita_code.c
             ${PORT}/vita/vita_debug_menu.c ${PORT}/vita/config_menu.c ${PORT}/vita/vita_trophy.c
             ${PORT}/vita/net_adhoc.c ${PORT}/vita/net_room.c ${PORT}/vita/net_menu.c
-            ${PORT}/vita/net_session.c ${PORT}/vita/net_state.c ${PORT}/vita/vita_prof.c ${PORT}/vita/vita_pagewatch.c
+            ${PORT}/vita/net_session.c ${PORT}/vita/net_state.c ${PORT}/vita/vita_prof.c
             ${PORT}/vita/net_mqtt.c ${PORT}/vita/net_online.c ${PORT}/vita/net_gekko.c ${PORT}/vita/net_build.c)
         # the sound CPU translated to the A9's own ARM code (MVC2_ARMJIT / MVC2_ARMJIT2), code memory from kubridge
         list(APPEND HOST_SOURCES ${PORT}/snd/arm7_jit.c ${PORT}/snd/arm7_jit2.c)
@@ -349,6 +349,16 @@ target_include_directories(mvc2_dc PRIVATE ${PORT}/include ${GAME}/include ${POR
 target_compile_options(mvc2_dc PRIVATE -O2 -std=gnu17 -fwrapv -fno-strict-aliasing -fsigned-char -Wall ${HOST_ABI} ${HOST_FLOAT})
 mvc2_program(dc PROGRAM dc SOURCES ${DC_SOURCES} DEFINITIONS TARGET_DC BUILD_DATE=20000529
              HOST mvc2_port mvc2_lib mvc2_dc)
+if(VITA)
+    # the rollback's minimal save (vita/net_state.c): the upstream's list of the variables a rollback keeps, found
+    # in this build's game program as runs of its data and bss (port/tools/state_min_vita.py)
+    add_custom_command(OUTPUT ${GEN}/dc/state_min_vita.c ${GEN}/dc/state_min_vita.txt
+        COMMAND Python3::Interpreter ${PORT}/tools/state_min_vita.py ${CMAKE_NM} ${GEN}/dc/all.o ${GEN}/dc/objects.rsp
+                ${PORT}/tools/state_min_upstream.txt ${GEN}/dc/state_min_vita.c
+        DEPENDS ${CMAKE_BINARY_DIR}/dc.o ${PORT}/tools/state_min_vita.py ${PORT}/tools/state_min_upstream.txt
+        COMMENT "Finding the rollback's minimal save in the game program")
+    list(APPEND FRONT_SOURCES ${GEN}/dc/state_min_vita.c)
+endif()
 target_sources(mvc2_dc PRIVATE ${PORT}/dc/dc_image.c)
 # libchdr (port/ext/libchdr), for a disc image in a CHD: its codecs, with dr_flac, and its own LZMA, miniz and zstd
 set(CHDR ${PORT}/ext/libchdr)

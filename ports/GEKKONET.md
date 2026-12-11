@@ -190,15 +190,23 @@ Cada fase termina com uma build testável e um critério de saída medido no log
    - ponteiros normalizados na soma, como o nosso `same_word` e o `state_peer_image`;
    - som acertado depois do rollback (`snd_state`, `s3l_settle` e `dc_adx_settle` do upstream).
 7. **Desempenho do save:**
-   - **Primeiro passo (2026-12-11):** a PAGE WATCH PROBE no menu de debug (`vita_pagewatch.c`) verifica se o log de
-     páginas é viável no Vita. Ela mede:
-     - se o `kuKernelMemProtect` deixa páginas de 4 KB só para leitura (no heap e num bloco do kubridge);
-     - quanto custa uma falta de escrita tratada no handler de abort, que devolve a escrita à página;
-     - se o handler vale para qualquer thread do processo;
-     - numa luta, as páginas que cada quadro escreve nas zonas do save, as threads que escrevem, as páginas quentes
-       e o custo de voltar a proteger.
-     O resultado vai para `pagewatch.txt`. O relatório do estresse agora também divide o custo do save (pilha e
-     regiões, partes do bss, RAM).
+   - **Sonda de páginas (2026-12-11, retirada):**
+     - Pelo kubridge, a proteção em páginas de 4 KB funciona no heap, em blocos dele e no ELF: ~8,5 µs para
+       proteger e ~14 µs por falta, e o handler de abort vale para o processo inteiro.
+     - Porém dividir as páginas do segmento do executável (onde ficam o data e o bss do jogo) levou a crash da
+       aplicação e a um reinício do sistema.
+     - Não usar proteção de memória ali.
+   - **Lista mínima (2026-12-11):**
+     - `port/tools/state_min_vita.py` acha na build (`all.o`, `objects.rsp`) as variáveis do `state_min.c` do
+       upstream (`port/tools/state_min_upstream.txt`), pelo id FNV "tipo:módulo:nome#n" do `state_syms.py` dele.
+     - Gera `gen/dc/state_min_vita.c`: 159 nomes, 36 trechos, ~145 KB, contra 530 KB do save completo. 27 ids
+       pequenos (586 bytes) não casam. O `work_buff` vem por um alias de tamanho.
+     - No `net_state.c`, o save e o load ao vivo usam esses trechos. A linha ROLLBACK SAVE do menu escolhe entre
+       a lista mínima e o save completo.
+     - A checagem do estresse soma o estado completo da memória viva em blocos de 1 KB. Um bloco que diverge
+       aparece como `data/bss +offset` e é marcado "NOT IN THE SAVE" quando fica fora da lista; o
+       `gen/dc/state_min_vita.txt` dá o nome da variável.
+     - O relatório divide o custo do save (pilha e regiões, partes, RAM).
    - log de páginas como o `state_undo.c`, com a proteção de memória pelo kubridge (exceções de escrita) no lugar do
      `mprotect`, ou o modo por comparação;
    - a lista mínima do `state_min.c` adaptada ao nosso programa DC.

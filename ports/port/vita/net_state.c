@@ -369,8 +369,6 @@ int vita_gekko_stress_on(void);
 void vita_gekko_stress_frame(HOST_INPUT* in);
 int vita_gekko_net_on(void);
 void vita_gekko_net_frame(HOST_INPUT* in);
-int vita_pagewatch_on(void);
-void vita_pagewatch_frame(void);
 
 void vita_state_frame(HOST_INPUT* in) {
     if (vita_gekko_net_on()) {
@@ -379,10 +377,6 @@ void vita_state_frame(HOST_INPUT* in) {
     }
     if (vita_gekko_stress_on()) {
         vita_gekko_stress_frame(in);
-        return;
-    }
-    if (vita_pagewatch_on()) {
-        vita_pagewatch_frame();     /* the debug menu's PAGE WATCH PROBE */
         return;
     }
     naomi_run_frame();
@@ -402,7 +396,11 @@ void vita_state_frame(HOST_INPUT* in) {
 
 #define SNAPS 10
 #define RAM_LIVE_MOST 192           /* blocks (KB) at most in the RAM's set */
-#define PARTS 8
+#define PARTS 64            /* the spans' runs saved: the full save's 7, or the minimal list's (36 in its first build) */
+#define CHECKS 8            /* the full save's parts: what the stress test's check sums, live */
+#define CHECK_BLOCK 1024
+#define CHECK_BLOCKS 640    /* the check's blocks (the full save's 530 KB) */
+#define CHECK_HIST 16
 #define RUNS 256
 
 typedef struct {
@@ -416,12 +414,29 @@ static SNAP snaps[SNAPS];
 static int live_on;
 
 /* the spans' parts saved: where (in the game's memory), how long, packed one after the other */
-static struct {
+typedef struct {
     uint8_t* at;
     uint32_t len;
-} parts[PARTS];
-static int nparts;
+} PART;
+static PART parts[PARTS], checks[CHECKS];
+static int nparts, nchecks;
 static uint32_t parts_bytes;
+
+/* the minimal list (port/tools/state_min_vita.py, in the build): the upstream's variables a rollback keeps, as runs
+   of the spans; saved in place of the full parts when asked (vita_state_live_minimal) and the spans are the sizes it
+   was made for */
+typedef struct {
+    uint8_t bss;
+    uint32_t off, len;
+} STATE_MIN_RUN;
+extern const STATE_MIN_RUN state_min_runs[];
+extern const unsigned state_min_nruns, state_min_missing, state_min_missing_bytes;
+extern const uint32_t state_min_spans[2];
+static int live_minimal = 1;
+
+void vita_state_live_minimal(int on) {
+    live_minimal = on;
+}
 
 /* the RAM's set */
 static uint8_t *live_in_set, *live_seen;
@@ -440,22 +455,44 @@ static const struct {
     { 0x8CEEB000u, 0x8CEEC000u },
 };
 
-static void parts_find(void) {
+/* the full save's parts: the game's data, its bss but for bss_skip's buffers */
+static int full_parts(PART* out, int most) {
     const HOST_SPAN* sp = &dc_program.span;
     uint32_t nd = (uint32_t)(sp->data_end - sp->data), nb = (uint32_t)(sp->bss_end - sp->bss), at = 0;
     unsigned k, n = skip_ok ? sizeof bss_skip / sizeof bss_skip[0] : 0;
-    nparts = 0, parts_bytes = 0;
-    parts[nparts].at = (uint8_t*)sp->data, parts[nparts++].len = nd;
-    for (k = 0; k <= n && nparts < PARTS; k++) {
+    int m = 0;
+    out[m].at = (uint8_t*)sp->data, out[m++].len = nd;
+    for (k = 0; k <= n && m < most; k++) {
         uint32_t end = k < n ? bss_skip[k].from : nb;
         if (end > at) {
-            parts[nparts].at = (uint8_t*)sp->bss + at, parts[nparts++].len = end - at;
+            out[m].at = (uint8_t*)sp->bss + at, out[m++].len = end - at;
         }
         if (k < n) {
             at = bss_skip[k].to;
         }
     }
-    for (k = 0; k < (unsigned)nparts; k++) {
+    return m;
+}
+
+static void parts_find(void) {
+    const HOST_SPAN* sp = &dc_program.span;
+    uint32_t nd = (uint32_t)(sp->data_end - sp->data), nb = (uint32_t)(sp->bss_end - sp->bss);
+    int k;
+    nchecks = full_parts(checks, CHECKS);
+    nparts = 0, parts_bytes = 0;
+    if (live_minimal && state_min_nruns <= PARTS && state_min_spans[0] == nd && state_min_spans[1] == nb) {
+        for (k = 0; k < (int)state_min_nruns; k++) {
+            const STATE_MIN_RUN* r = &state_min_runs[k];
+            parts[nparts].at = (uint8_t*)(r->bss ? sp->bss : sp->data) + r->off, parts[nparts++].len = r->len;
+        }
+    } else {
+        if (live_minimal) {
+            host_log("state: the minimal list doesn't fit this program (%u runs, spans %X/%X here %X/%X): the full "
+                     "save", state_min_nruns, state_min_spans[0], state_min_spans[1], nd, nb);
+        }
+        nparts = full_parts(parts, PARTS);
+    }
+    for (k = 0; k < nparts; k++) {
         parts_bytes += parts[k].len;
     }
 }
@@ -581,8 +618,13 @@ int vita_state_live(int on) {
     live_on = 1;
     have_ctx = 0;
     always_ctx = 1, want_ctx = 1;
-    host_log("state: the rollback on: a ring of %d saves, each the game's data and bss in %d parts (%u KB) and the "
-             "RAM's set (%u KB)", SNAPS, nparts, (unsigned)(parts_bytes >> 10), live_set);
+    host_log("state: the rollback on: a ring of %d saves, each the game's data and bss in %d %s (%u KB) and the "
+             "RAM's set (%u KB)", SNAPS, nparts, nparts == nchecks ? "parts (the full save)"
+             : "runs (the minimal list)", (unsigned)(parts_bytes >> 10), live_set);
+    if (nparts != nchecks && state_min_missing > 0) {
+        host_log("state: %u of the minimal list's names not in this program (%u bytes)", state_min_missing,
+                 state_min_missing_bytes);
+    }
     return 1;
 }
 
@@ -749,21 +791,101 @@ static uint32_t piece_hash(const uint8_t* p, size_t n) {
 /* the pieces of frame's save, each hashed into sum (the game's data and bss parts, the port's statics, the RAM's
    runs; at most max): how many, -1 without that save. The game thread's stack is left out (what lies below the
    frames it returns to is old) */
+/* the stress test's check of frame's save (as it is made): the full save's parts as the memory holds them (what a
+   minimal save leaves out too), the port's statics saved, the RAM's set: each a piece's sum in sum (at most max),
+   how many, -1 without that save. The parts' 1 KB blocks are kept for the frame's first save; a save of it run again
+   that differs names the blocks (in the log, the first few frames): offsets in the spans, those a minimal save leaves
+   out marked (port/tools/state_min_vita.py's .txt in the build names them). The game thread's stack is left out */
+static struct {
+    int frame;
+    uint32_t block[CHECK_BLOCKS];
+} check_hist[CHECK_HIST];
+static unsigned check_told;
+
+void vita_state_check_reset(void) {
+    unsigned i;
+    for (i = 0; i < CHECK_HIST; i++) {
+        check_hist[i].frame = -1;
+    }
+    check_told = 0;
+}
+
+/* a block of the full parts: in a run the save holds? */
+static int block_saved(const uint8_t* p, uint32_t len) {
+    int k;
+    for (k = 0; k < nparts; k++) {
+        if (p < parts[k].at + parts[k].len && p + len > parts[k].at) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void check_name(const uint8_t* p, char* out, size_t n) {
+    const HOST_SPAN* sp = &dc_program.span;
+    if (p >= (const uint8_t*)sp->data && p < (const uint8_t*)sp->data_end) {
+        snprintf(out, n, "data +%X", (unsigned)(p - (const uint8_t*)sp->data));
+    } else {
+        snprintf(out, n, "bss +%X", (unsigned)(p - (const uint8_t*)sp->bss));
+    }
+}
+
 int vita_state_live_sums(uint32_t frame, uint32_t* sum, int max) {
     const SNAP* s = snap_of(frame);
     const uint8_t* o;
-    int k, n = 0;
+    uint32_t cur[CHECK_BLOCKS];
+    int k, n = 0, b = 0, slot = (int)(frame % CHECK_HIST), first;
     if (s == NULL) {
         return -1;
     }
-    for (k = 0, o = s->span; k < nparts && n < max; o += parts[k].len, k++) {
-        sum[n++] = piece_hash(o, parts[k].len);
+    first = check_hist[slot].frame != (int)frame;
+    for (k = 0; k < nchecks && n < max; k++) {
+        uint32_t off, h = 2166136261u;
+        for (off = 0; off < checks[k].len; off += CHECK_BLOCK) {
+            uint32_t len = checks[k].len - off < CHECK_BLOCK ? checks[k].len - off : CHECK_BLOCK;
+            uint32_t x = piece_hash(checks[k].at + off, len);
+            if (b < CHECK_BLOCKS) {
+                cur[b++] = x;
+            }
+            h = (h ^ x) * 16777619u;
+        }
+        sum[n++] = h;
     }
     for (k = 0, o = s->reg; k < nregions && n < max; o += regions[k].size, k++) {
         sum[n++] = piece_hash(o, regions[k].size);
     }
-    for (k = 0, o = s->ram; k < nruns && n < max; o += runs[k].n * RAM_BLOCK, k++) {
-        sum[n++] = piece_hash(o, (size_t)runs[k].n * RAM_BLOCK);
+    for (k = 0; k < nruns && n < max; k++) {
+        sum[n++] = piece_hash((const uint8_t*)(uintptr_t)(NAOMI_RAM_BASE + runs[k].first * RAM_BLOCK),
+                              (size_t)runs[k].n * RAM_BLOCK);
+    }
+    if (first) {
+        check_hist[slot].frame = (int)frame;
+        memcpy(check_hist[slot].block, cur, sizeof cur[0] * (size_t)b);
+    } else if (memcmp(check_hist[slot].block, cur, sizeof cur[0] * (size_t)b) != 0 && check_told < 6) {
+        /* the blocks that differ, in runs: where, and whether the save holds them */
+        int told = 0, i = 0;
+        check_told++;
+        for (k = 0; k < nchecks && told < 10; k++) {
+            uint32_t off;
+            for (off = 0; off < checks[k].len && told < 10; off += CHECK_BLOCK, i++) {
+                if (i < b && cur[i] != check_hist[slot].block[i]) {
+                    uint32_t end = off;
+                    int j = i, saved;
+                    char where[32];
+                    while (j < b && end < checks[k].len && cur[j] != check_hist[slot].block[j]) {
+                        end += CHECK_BLOCK, j++;
+                    }
+                    end = end > checks[k].len ? checks[k].len : end;
+                    saved = block_saved(checks[k].at + off, end - off);
+                    check_name(checks[k].at + off, where, sizeof where);
+                    host_log("state:   frame %u run again: %s, %u KB differ (%s)", (unsigned)frame, where,
+                             (end - off + 1023) / 1024, saved ? "the save holds some of it" : "NOT IN THE SAVE");
+                    told++;
+                    i = j - 1;
+                    off = end - CHECK_BLOCK;
+                }
+            }
+        }
     }
     return n;
 }
@@ -771,16 +893,16 @@ int vita_state_live_sums(uint32_t frame, uint32_t* sum, int max) {
 /* the name of vita_state_live_sums's piece i, for the log */
 void vita_state_live_sum_name(int i, char* out, size_t n) {
     const HOST_SPAN* sp = &dc_program.span;
-    if (i < nparts) {
-        if (parts[i].at == (uint8_t*)sp->data) {
-            snprintf(out, n, "the game's data (%u bytes)", (unsigned)parts[i].len);
+    if (i < nchecks) {
+        if (checks[i].at == (uint8_t*)sp->data) {
+            snprintf(out, n, "the game's data (%u bytes)", (unsigned)checks[i].len);
         } else {
-            unsigned off = (unsigned)(parts[i].at - (uint8_t*)sp->bss);
-            snprintf(out, n, "the game's bss +%X..+%X", off, off + (unsigned)parts[i].len);
+            unsigned off = (unsigned)(checks[i].at - (uint8_t*)sp->bss);
+            snprintf(out, n, "the game's bss +%X..+%X", off, off + (unsigned)checks[i].len);
         }
         return;
     }
-    i -= nparts;
+    i -= nchecks;
     if (i < nregions) {
         snprintf(out, n, "the port's %s", regions[i].name);
         return;
@@ -998,44 +1120,4 @@ int vita_state_ram_compare(uint32_t frame) {
              "it, the set %u KB of %u at most), %u KB in it", (unsigned)frame, out, joined, live_set + live_new,
              RAM_LIVE_MOST, in);
     return (int)out;
-}
-
-/* ---- the page watch probe's zones (vita_pagewatch.c): what a save holds, in whole 4 KB pages: the game's data and
-   bss parts (bss_skip's buffers left out but for the pages they share), the RAM's set (its fight work when the
-   rollback is off). Merged, in order; how many ---- */
-int vita_state_watch_zones(uint32_t* lo, uint32_t* hi, int max) {
-    uint32_t a[PARTS + RUNS + 8], b[PARTS + RUNS + 8];
-    int n = 0, i, j, m = 0;
-    skip_check();
-    parts_find();
-    for (i = 0; i < nparts; i++) {
-        a[n] = (uint32_t)(uintptr_t)parts[i].at & ~0xFFFu;
-        b[n++] = ((uint32_t)(uintptr_t)parts[i].at + parts[i].len + 0xFFFu) & ~0xFFFu;
-    }
-    if (live_on) {
-        for (i = 0; i < nruns; i++) {
-            a[n] = (NAOMI_RAM_BASE + runs[i].first * RAM_BLOCK) & ~0xFFFu;
-            b[n++] = (NAOMI_RAM_BASE + (runs[i].first + runs[i].n) * RAM_BLOCK + 0xFFFu) & ~0xFFFu;
-        }
-    } else {
-        for (i = 0; i < (int)(sizeof live_seed / sizeof live_seed[0]); i++) {
-            a[n] = live_seed[i].from & ~0xFFFu;
-            b[n++] = (live_seed[i].to + 0xFFFu) & ~0xFFFu;
-        }
-    }
-    for (i = 1; i < n; i++) {   /* in order of address */
-        uint32_t x = a[i], y = b[i];
-        for (j = i; j > 0 && a[j - 1] > x; j--) {
-            a[j] = a[j - 1], b[j] = b[j - 1];
-        }
-        a[j] = x, b[j] = y;
-    }
-    for (i = 0; i < n; i++) {
-        if (m > 0 && a[i] <= hi[m - 1]) {
-            hi[m - 1] = b[i] > hi[m - 1] ? b[i] : hi[m - 1];
-        } else if (m < max) {
-            lo[m] = a[i], hi[m++] = b[i];
-        }
-    }
-    return m;
 }

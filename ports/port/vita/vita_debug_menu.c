@@ -106,16 +106,14 @@ extern int vita_net_loopback_start(int ping_ms);
 extern void vita_net_loopback_cut(void);
 extern int vita_net_loopback_on(void);
 extern const char* vita_net_loopback_status(void);
-/* vita_pagewatch.c: can a save cost only the pages a frame writes (kubridge's page protection)? */
-extern void vita_pagewatch_start(void);
-extern int vita_pagewatch_on(void);
-extern const char* vita_pagewatch_status(void);
 
 enum { IT_LIFE, IT_CPU1, IT_GAUGE, IT_STAGE, IT_BOSS, IT_STAFF, IT_LOGO, IT_ATTRACT, IT_OVERLAY, IT_PROFILE, IT_GPU_TL,
-       IT_STRESS, IT_LOOPBACK, IT_PAGEWATCH, IT_CLOSE, ITEMS };
+       IT_STRESS, IT_SAVELIST, IT_LOOPBACK, IT_CLOSE, ITEMS };
 
 #define STRESS_MOST 8           /* net_state.c's ring keeps 10 saves: N + 1 of them in use */
 static int stress_back = 4;
+static int save_minimal = 1;    /* the stress test's saves: the minimal list (net_state.c) or the full parts */
+extern void vita_state_live_minimal(int on);
 static const int loop_pings[] = { 0, 20, 60, 120, 200 };
 static int loop_pick = 2;
 
@@ -181,6 +179,10 @@ static void line_of(int i, char* buf, int n) {
             snprintf(buf, n, "ROLLBACK STRESS  < %d >   X: START", stress_back);
         }
         break;
+    case IT_SAVELIST:
+        /* LEFT/RIGHT: what the stress test's saves hold, from its next start */
+        snprintf(buf, n, "ROLLBACK SAVE  < %s >", save_minimal ? "MINIMAL LIST" : "FULL");
+        break;
     case IT_LOOPBACK:
         /* LEFT/RIGHT: the made-up network's ping; X starts the session (the game starts again), then cuts the link */
         if (vita_net_loopback_on()) {
@@ -188,10 +190,6 @@ static void line_of(int i, char* buf, int n) {
         } else {
             snprintf(buf, n, "NET LOOPBACK  < %3d MS >   X: START", loop_pings[loop_pick]);
         }
-        break;
-    case IT_PAGEWATCH:
-        /* X in a fight: the probe's steps, its findings in pagewatch.txt and the log */
-        snprintf(buf, n, "PAGE WATCH PROBE  %s", vita_pagewatch_status());
         break;
     case IT_CLOSE:
         snprintf(buf, n, "CLOSE");
@@ -311,6 +309,12 @@ static void act(int i, int dir) {
             snprintf(note, sizeof note, "STRESS: IN A FIGHT, SEE MVC2.LOG");
         }
         break;
+    case IT_SAVELIST:
+        if (dir != 0 && !vita_gekko_stress_busy()) {
+            save_minimal = !save_minimal;
+            vita_state_live_minimal(save_minimal);
+        }
+        break;
     case IT_LOOPBACK:
         if (dir != 0) {
             if (!vita_net_loopback_on()) {
@@ -324,16 +328,6 @@ static void act(int i, int dir) {
             open = 0;       /* the game starts again: its buttons are the game's */
         } else {
             snprintf(note, sizeof note, "NOT WHILE A SESSION IS ON");
-        }
-        break;
-    case IT_PAGEWATCH:
-        if (dir == 0 && !vita_pagewatch_on()) {
-            if (vita_net_active() || vita_gekko_stress_busy()) {
-                snprintf(note, sizeof note, "NOT WITH A SESSION OR THE STRESS TEST ON");
-            } else {
-                vita_pagewatch_start();
-                open = 0;   /* back to the fight: its frames are the probe's third step */
-            }
         }
         break;
     case IT_CLOSE:
@@ -366,7 +360,7 @@ int dbg_menu_poll(unsigned raw) {
     if (edge & DBG_DOWN) {
         sel = (sel + 1) % ITEMS;
     }
-    if ((edge & (DBG_LEFT | DBG_RIGHT)) && (sel <= IT_STAGE || sel == IT_OVERLAY || sel == IT_STRESS || sel == IT_LOOPBACK)) {    /* settings, not actions */
+    if ((edge & (DBG_LEFT | DBG_RIGHT)) && (sel <= IT_STAGE || sel == IT_OVERLAY || sel == IT_STRESS || sel == IT_SAVELIST || sel == IT_LOOPBACK)) {    /* settings, not actions */
         act(sel, edge & DBG_LEFT ? -1 : 1);
     }
     if (edge & DBG_CROSS) {

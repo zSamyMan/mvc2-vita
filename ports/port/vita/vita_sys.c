@@ -210,14 +210,9 @@ static struct {
 static volatile unsigned fixes, unfixed_sites;
 static KuKernelExceptionHandler old_abort;
 
-int vita_pagewatch_fault(unsigned far, unsigned fsr);     /* vita_pagewatch.c: the debug menu's probe */
-
 static void on_data_abort(KuKernelExceptionContext* c) {
     unsigned far = c->FAR, best = 13, i;
     SceUInt32* r = &c->r0;
-    if (vita_pagewatch_fault(far, c->FSR)) {
-        return;     /* a watched page, made writable: the write runs again */
-    }
     if (far >= LOW_BASE && far < LOW_END) {
         /* the base register: the highest value in the low mirror at most 4 KB below the address (a register
            further off, a count or a bound, is not moved: that would only hide the fault) */
