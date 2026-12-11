@@ -59,7 +59,7 @@ enum { ST_OFF, ST_ASKED, ST_WARMING, ST_RUNNING, ST_BARRIER };
 #define HUD_GRACE 180           /* frames without the gauges before the test ends */
 #define REPORT_FRAMES 600
 #define INPUT_SIZE 6            /* a player's: its JVS bits, the coin, the test button */
-#define PIECES 288              /* vita_state_live_sums's: 8 parts, 16 statics, 256 runs, and room */
+#define PIECES 320              /* vita_state_live_sums's: 8 parts, 40 statics, 256 runs, and room */
 #define HISTORY 16              /* frames whose first save's pieces are kept (more than N + 1) */
 #define DESYNCS_TOLD 4          /* desyncs whose pieces are named in the log */
 

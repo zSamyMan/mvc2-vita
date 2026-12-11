@@ -415,3 +415,30 @@ __attribute__((section(".text.nlhot"))) const float* nl_xmtrx(void) {
 __attribute__((section(".text.nlhot"))) const float* nl_view_matrix(void) {
     return *nlMatrixStack[2].matrix;
 }
+
+/* ---- the rollback's (vita/net_state.c): the matrices a frame leaves for the next ----
+   The game draws its sprite effects (src/disp.c's ef_disp) at the screen point the projection left by what was drawn
+   before gives (nlScreenPoint), and some read that place back (disp_x). A frame run again after a load found the
+   matrices of the frame run last, not the saved one's: an effect's disp_x 0.03 off, and the fight desynced. So the
+   matrices' state goes in each save: these stacks and nlproj.c's (the NAOMI library's, outside the game's span) */
+extern float nl_projectMatrix[16], nl_modelviewMatrix[16], nl_projConvMat[16], nl_cnv_proj_pers[16];
+extern float nl_cnv_proj_pers0[2][16], nl_sideclip_vector[4][4];
+extern float nl_focusX, nl_focusY, nl_focus, nl_focusX2, nl_focusY2, nl_sft_pers_x, nl_sft_pers_y;
+
+int nl_xmtr_state_regions(void** at, size_t* size, const char** name, int max) {
+    void* a[] = { nlMatrixStack, &matrix_mode, xm, view_stack, proj_stack, nl_projectMatrix, nl_modelviewMatrix,
+                  nl_projConvMat, nl_cnv_proj_pers, nl_cnv_proj_pers0, nl_sideclip_vector, &nl_focusX, &nl_focusY,
+                  &nl_focus, &nl_focusX2, &nl_focusY2, &nl_sft_pers_x, &nl_sft_pers_y };
+    size_t s[] = { sizeof nlMatrixStack, sizeof matrix_mode, sizeof xm, sizeof view_stack, sizeof proj_stack,
+                   sizeof nl_projectMatrix, sizeof nl_modelviewMatrix, sizeof nl_projConvMat, sizeof nl_cnv_proj_pers,
+                   sizeof nl_cnv_proj_pers0, sizeof nl_sideclip_vector, 4, 4, 4, 4, 4, 4, 4 };
+    const char* nm[] = { "nlMatrixStack", "matrix_mode", "xm", "view_stack", "proj_stack", "nl_projectMatrix",
+                         "nl_modelviewMatrix", "nl_projConvMat", "nl_cnv_proj_pers", "nl_cnv_proj_pers0",
+                         "nl_sideclip_vector", "nl_focusX", "nl_focusY", "nl_focus", "nl_focusX2", "nl_focusY2",
+                         "nl_sft_pers_x", "nl_sft_pers_y" };
+    int n = 0;
+    for (; n < (int)(sizeof a / sizeof a[0]) && n < max; n++) {
+        at[n] = a[n], size[n] = s[n], name[n] = nm[n];
+    }
+    return n;
+}
