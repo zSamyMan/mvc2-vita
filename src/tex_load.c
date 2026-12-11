@@ -677,6 +677,14 @@ void obj_col_get( OBJ_FILE *of ) ;
 /*			after reading the scene's files, or copying the		*/
 /*			ones read ahead										*/
 /****************************************************************/
+#if defined( TARGET_DC ) && defined( HOST_PORT )
+/* the port: the effects' textures checked against their file before they are loaded (dc_gd.c) */
+extern void dc_efky_guard( void *at ) __attribute__(( weak )) ;
+#define EFKY_GUARD( a )	do { if( dc_efky_guard ) dc_efky_guard( ( void * )( a ) ) ; } while( 0 )
+#else
+#define EFKY_GUARD( a )
+#endif
+
 void TexLoad( int no )
 {
 	switch( no ){
@@ -689,6 +697,7 @@ void TexLoad( int no )
 	case 2:
 #ifdef TARGET_DC
 		obj_file_reloc( ( OBJ_FILE * )EFKY_OBJ_ADRS, ( Uint8 * )EFKY_TEX_ADRS ) ;
+		EFKY_GUARD( EFKY_TEX_ADRS ) ;
 #endif
 		obj_tex_load( 0xc50, &obj_efky, ( OBJ_FILE * )EFKY_OBJ_ADRS ) ;
 		break ;
@@ -800,6 +809,7 @@ void TexLoad( int no )
 		break ;
 	case 24:
 		obj_file_reloc( ( OBJ_FILE * )EFKY_OBJ_ADRS, ( Uint8 * )EFKY_TEX2_ADRS ) ;
+		EFKY_GUARD( EFKY_TEX2_ADRS ) ;
 		obj_tex_load( 0xc50, &obj_efky, ( OBJ_FILE * )EFKY_OBJ_ADRS ) ;
 		break ;
 	case 25:

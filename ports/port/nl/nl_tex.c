@@ -4,6 +4,7 @@
  * Textures are kept untwiddled, their palette bank chosen when drawn.
  */
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -415,6 +416,15 @@ uint64_t nl_hash64(const void* src, size_t n) {
 }
 
 static uint64_t loaded_hash[NL_MAX_TEX];    /* nl_tex[i]'s source when it was loaded, while hash_ok */
+#ifdef __vita__
+/* for SELECT + R's capture (nl_tex_dump_slots): each slot's last source, how it came (1 a load, 2 a reload) and in
+   which frame */
+static struct {
+    const void* src;
+    uint32_t frame;
+    uint8_t how;
+} slot_from[NL_MAX_TEX];
+#endif
 static uint8_t hash_ok[NL_MAX_TEX];
 
 uint32_t host_fills;
@@ -681,6 +691,11 @@ int nl_tex_load(NL_TEX* t, const NLthd* thd) {
     int r = tex_load(t, thd);
     last_load[t - nl_tex].serial = t->tex.serial;
 #ifdef __vita__
+    slot_from[t - nl_tex].src = host_ram_ptr(thd->address);
+    slot_from[t - nl_tex].frame = host_frame();
+    slot_from[t - nl_tex].how = 1;
+#endif
+#ifdef __vita__
     /* the stage's (0xC10 on) and the effects' (0xC50 on) slots, each content as it comes (a log's swapped texture
        named by its source's hash, the disc's files hashed the same way to tell whose it is) */
     {
@@ -807,6 +822,11 @@ int nl_tex_reload(NL_TEX* t, const void* texels) {
         hash_ok[t - nl_tex] = 0;
         unpack_again(t, texels, bytes, texel);
     }
+#ifdef __vita__
+    slot_from[t - nl_tex].src = texels;
+    slot_from[t - nl_tex].frame = host_frame();
+    slot_from[t - nl_tex].how = 2;
+#endif
     PROF_STOP(PZ_NL_TEX, t0);
     return 1;
 }
@@ -1037,3 +1057,67 @@ int nl_tex_state_regions(void** at, size_t* size, const char** name, int max) {
     }
     return n;
 }
+
+#ifdef __vita__
+/* SELECT + R's capture (rd_vgl.c's dump_batches): the slot a renderer's texture key is, -1 none */
+int nl_tex_slot_of(const void* key) {
+    const uint8_t* k = (const uint8_t*)key;
+    if (k < (const uint8_t*)nl_tex || k >= (const uint8_t*)(nl_tex + NL_MAX_TEX)) {
+        return -1;
+    }
+    return (int)((k - (const uint8_t*)nl_tex) / sizeof(NL_TEX));
+}
+
+/* and the slots its batches drew with: texslots_<frame>.txt, a line a slot (its size, type, serial now and drawn,
+   its source's place, how and when it came, the hash it was loaded with and the source's hash now, where its bytes
+   are in the .bin), and texslots_<frame>.bin, each slot's source bytes as they are now then its texels (a palette
+   kind's a byte a texel, else 16 bits). Read on the render thread while the game goes on: a slot changed since the
+   frame was drawn shows a serial other than the drawn one */
+void nl_tex_dump_slots(const char* dir, unsigned frame, const int* slots, const uint32_t* drawn, int n) {
+    char name[128];
+    FILE *txt, *bin;
+    long at = 0;
+    int i;
+    snprintf(name, sizeof name, "%stexslots_%06u.txt", dir, frame);
+    txt = fopen(name, "w");
+    snprintf(name, sizeof name, "%stexslots_%06u.bin", dir, frame);
+    bin = fopen(name, "wb");
+    if (txt == NULL || bin == NULL) {
+        if (txt) fclose(txt);
+        if (bin) fclose(bin);
+        return;
+    }
+    fprintf(txt, "# slot w h type serial drawn_serial loaded how(1 load,2 reload) frame src hash_loaded(ok) "
+                 "hash_src_now src_off src_len texels_off texels_len texel_bytes\n");
+    for (i = 0; i < n; i++) {
+        const NL_TEX* t = &nl_tex[slots[i]];
+        int kind = t->type >> 8 & 0xff;
+        size_t srclen = t->loaded ? source_size(kind, t->tex.width, t->tex.height) : 0, texel = 0, tb = 0;
+        const void* src = slot_from[slots[i]].src;
+        uint64_t now = 0;
+        long so = -1, to = -1;
+        if (t->loaded) {
+            tb = texel_bytes(t->type, t->tex.width, t->tex.height, &texel);
+        }
+        if (src != NULL && srclen != 0) {
+            now = source_hash64(src, srclen);
+            so = at;
+            fwrite(src, 1, srclen, bin);
+            at += (long)srclen;
+        }
+        if (t->tex.texels != NULL && tb != 0) {
+            to = at;
+            fwrite(t->tex.texels, 1, tb, bin);
+            at += (long)tb;
+        }
+        fprintf(txt, "%03X %d %d %04X %u %u %d %u %u %p %016llX(%d) %016llX %ld %u %ld %u %u\n", slots[i],
+                t->tex.width, t->tex.height, (unsigned)t->type, (unsigned)t->tex.serial, (unsigned)drawn[i],
+                t->loaded, (unsigned)slot_from[slots[i]].how, (unsigned)slot_from[slots[i]].frame, src,
+                (unsigned long long)loaded_hash[slots[i]], hash_ok[slots[i]], (unsigned long long)now, so,
+                (unsigned)srclen, to, (unsigned)tb, (unsigned)texel);
+    }
+    fclose(txt);
+    fclose(bin);
+    host_log("tex: the capture's %d slots in texslots_%06u.txt/.bin", n, frame);
+}
+#endif

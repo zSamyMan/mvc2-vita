@@ -4195,6 +4195,9 @@ static void save_shot(const char* prefix, unsigned no) {
     sceKernelSignalSema(sem_shot, 1);
 }
 
+int nl_tex_slot_of(const void* key);    /* nl/nl_tex.c */
+void nl_tex_dump_slots(const char* dir, unsigned frame, const int* slots, const uint32_t* drawn, int n);
+
 /* the frame's batches into dump_<frame>.txt, written once */
 static void dump_batches(void) {
     static const char* const lists[] = { "opaque", "punch", "trans" };
@@ -4223,9 +4226,10 @@ static void dump_batches(void) {
         n += snprintf(out + n, room - n, "%s", "");
         n += snprintf(out + n, room - n, "d %.5f..%.5f ", dlo, dhi);
         n += snprintf(out + n, room - n,
-                      "%4d %-6s n %4d tex %dx%d f%d pal %d sh %d ta %d ua %d bil %d off %d fog %d uv %X depth %d zw %d "
-                      "blend %d/%d | v0 %.1f,%.1f d %.5f c %02X%02X%02X%02X\n",
-                      i, lists[b->list], b->count / 3, b->tex ? b->tex->w : 0, b->tex ? b->tex->h : 0,
+                      "%4d %-6s n %4d slot %03X s %u tex %dx%d f%d pal %d sh %d ta %d ua %d bil %d off %d fog %d uv %X "
+                      "depth %d zw %d blend %d/%d | v0 %.1f,%.1f d %.5f c %02X%02X%02X%02X\n",
+                      i, lists[b->list], b->count / 3, b->tex ? (unsigned)nl_tex_slot_of(b->tex->key) & 0xFFFu : 0xFFFu,
+                      b->tex ? (unsigned)b->tex->serial : 0u, b->tex ? b->tex->w : 0, b->tex ? b->tex->h : 0,
                       b->tex ? b->tex->format : -1, s->palette, s->shading, s->tex_alpha, s->use_alpha, s->bilinear,
                       s->offset, s->fog, s->uv_mode, s->depth, s->zwrite, s->src, s->dst,
                       v->w > 0 ? (v->x / v->w - ndc_bx) / ndc_kx : 0, v->w > 0 ? (1 - v->y / v->w) * 240 : 0,
@@ -4238,6 +4242,24 @@ static void dump_batches(void) {
                           (q->x * iw - ndc_bx) / ndc_kx, (1 - q->y * iw) * 240, q->z * iw, q->fw > 0 ? 1.0f / q->fw : 0, q->u, q->v,
                           q->base[3], q->base[0], q->base[1], q->base[2], q->offs[3], q->offs[0], q->offs[1], q->offs[2]);
         }
+    }
+    /* the slots drawn with, each once: their sources and texels (nl_tex.c) */
+    {
+        static int slots[1024];
+        static uint32_t drawn[1024];
+        int ns = 0, j;
+        for (i = 0; i < nbatches; i++) {
+            int sl = batches[i].tex ? nl_tex_slot_of(batches[i].tex->key) : -1;
+            if (sl < 0) {
+                continue;
+            }
+            for (j = 0; j < ns && slots[j] != sl; j++) {
+            }
+            if (j == ns && ns < 1024) {
+                slots[ns] = sl, drawn[ns++] = batches[i].tex->serial;
+            }
+        }
+        nl_tex_dump_slots(DATA_DIR, drawing_frame, slots, drawn, ns);
     }
     snprintf(name, sizeof name, DATA_DIR "dump_%06u.txt", drawing_frame);
     fd = sceIoOpen(name, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);

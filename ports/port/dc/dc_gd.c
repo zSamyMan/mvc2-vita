@@ -1143,6 +1143,47 @@ const uint8_t* dc_gd_cached(const char* name, uint32_t* len) {
     return NULL;
 }
 
+/* The effects' textures (EFKYTEX.BIN), kept at 0x0cda4000 (0x0cda0000 in the attract) and loaded from there again at
+   each fight. The select's faces (0x0cdb0000 to 0x0cdf9000) and the ranking's pictures (0x0cdd0000 on) use the same
+   memory, and the game reads the file there again before the fight. Once in a long while the effects were found
+   otherwise at that load (effects 11 to 20, from +0x28800: squares and dots on the Desert's second look). So the
+   place is checked against the file before the load (tex_load.c's TexLoad): the differing runs go to the log, and
+   the file's bytes are put back */
+void dc_efky_guard(void* at) {
+    uint32_t len, i, runs = 0, blocks = 0, from = 0;
+    const uint8_t* f = dc_gd_cached("EFKYTEX.BIN", &len);
+    uint8_t* p = host_ram_ptr(at);
+    char text[200];
+    size_t used = 0;
+    static int told;
+    if (f == NULL) {
+        return;
+    }
+    text[0] = 0;
+    for (i = 0; i <= len; i += 2048) {
+        uint32_t n = len - i < 2048 ? len - i : 2048;
+        int differs = i < len && memcmp(p + i, f + i, n) != 0;
+        if (differs) {
+            if (blocks++ == 0 || from == UINT32_MAX) {
+                from = i;
+            }
+        } else if (from != UINT32_MAX && blocks != 0) {
+            if (runs++ < 6 && used < sizeof text - 24) {
+                used += (size_t)snprintf(text + used, sizeof text - used, " +%05X-%05X", (unsigned)from, (unsigned)i);
+            }
+            from = UINT32_MAX;
+        }
+    }
+    if (blocks != 0) {
+        if (told++ < 16) {
+            host_log("gd: the effects' textures at %08X not the file's at their load (frame %u): %u of %u blocks of "
+                     "2 KB differ, at%s%s; the file's put back", (unsigned)(uintptr_t)at, host_frame(), (unsigned)blocks,
+                     (unsigned)((len + 2047) / 2048), text, runs > 6 ? " ..." : "");
+        }
+        memcpy(p, f, len);
+    }
+}
+
 /* 1 once the cache has read its files (or runs not at all); 0 before it starts, the game's first reads */
 int dc_gd_cache_done(void) {
     const char* e = getenv("MVC2_GD_CACHE");
