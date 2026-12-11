@@ -108,12 +108,16 @@ extern int vita_net_loopback_on(void);
 extern const char* vita_net_loopback_status(void);
 
 enum { IT_LIFE, IT_CPU1, IT_GAUGE, IT_STAGE, IT_BOSS, IT_STAFF, IT_LOGO, IT_ATTRACT, IT_OVERLAY, IT_PROFILE, IT_GPU_TL,
-       IT_STRESS, IT_SAVELIST, IT_LOOPBACK, IT_CLOSE, ITEMS };
+       IT_STRESS, IT_SAVELIST, IT_SAVEPROF, IT_LOOPBACK, IT_CLOSE, ITEMS };
 
 #define STRESS_MOST 8           /* net_state.c's ring keeps 10 saves: N + 1 of them in use */
 static int stress_back = 4;
-static int save_minimal = 1;    /* the stress test's saves: the minimal list (net_state.c) or the full parts */
+static int save_minimal = 0;    /* the stress test's saves: the minimal list (net_state.c) or the full parts */
 extern void vita_state_live_minimal(int on);
+/* net_state.c: which blocks of the game's data and bss play writes, for the minimal save (saveprofile.txt) */
+extern void vita_state_profile(int on);
+extern int vita_state_profile_on(void);
+extern unsigned vita_state_profile_marked(void);
 static const int loop_pings[] = { 0, 20, 60, 120, 200 };
 static int loop_pick = 2;
 
@@ -177,6 +181,14 @@ static void line_of(int i, char* buf, int n) {
             snprintf(buf, n, "STRESS < %d > %s", stress_back, vita_gekko_stress_status());
         } else {
             snprintf(buf, n, "ROLLBACK STRESS  < %d >   X: START", stress_back);
+        }
+        break;
+    case IT_SAVEPROF:
+        /* X: on until X again; the blocks marked so far (written to saveprofile.txt every 10 s) */
+        if (vita_state_profile_on()) {
+            snprintf(buf, n, "SAVE PROFILE  ON (%u KB marked)   X: STOP", vita_state_profile_marked());
+        } else {
+            snprintf(buf, n, "SAVE PROFILE  OFF   X: START");
         }
         break;
     case IT_SAVELIST:
@@ -303,10 +315,25 @@ static void act(int i, int dir) {
             }
         } else if (vita_gekko_stress_busy()) {
             vita_gekko_stress_stop();
+        } else if (vita_state_profile_on()) {
+            snprintf(note, sizeof note, "STOP THE SAVE PROFILE FIRST");
         } else {
             /* in a fight, alone: the game slower while it runs (N frames run again each frame) */
             vita_gekko_stress_start(stress_back);
             snprintf(note, sizeof note, "STRESS: IN A FIGHT, SEE MVC2.LOG");
+        }
+        break;
+    case IT_SAVEPROF:
+        if (dir == 0) {
+            if (vita_state_profile_on()) {
+                vita_state_profile(0);
+                snprintf(note, sizeof note, "SAVE PROFILE: SAVED IN SAVEPROFILE.TXT");
+            } else if (vita_net_active() || vita_gekko_stress_busy()) {
+                snprintf(note, sizeof note, "NOT WITH A SESSION OR THE STRESS TEST ON");
+            } else {
+                vita_state_profile(1);
+                open = 0;
+            }
         }
         break;
     case IT_SAVELIST:
@@ -324,6 +351,8 @@ static void act(int i, int dir) {
         } else if (vita_net_loopback_on()) {
             vita_net_loopback_cut();
             snprintf(note, sizeof note, "LINK CUT: LOST IN ABOUT 5 S");
+        } else if (vita_state_profile_on()) {
+            snprintf(note, sizeof note, "STOP THE SAVE PROFILE FIRST");
         } else if (vita_net_loopback_start(loop_pings[loop_pick])) {
             open = 0;       /* the game starts again: its buttons are the game's */
         } else {

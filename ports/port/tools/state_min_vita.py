@@ -2,13 +2,17 @@
 game variables a rollback must keep (state_min_upstream.txt, its port/naomi/state_min.c, made from traces of real
 matches by its mtrace.py), found in this build's game program, as runs of the data and bss spans.
 
-  state_min_vita.py NM ALL.o OBJECTS.rsp LIST.txt OUT.c
+  state_min_vita.py NM ALL.o OBJECTS.rsp LIST.txt OUT.c [PROFILE.txt]
 
 A name's id is the upstream's (its state_syms.py): FNV-1a of "KIND:MODULE:NAME#N", MODULE its object file's name,
 N the how-manyth of that name in the module. An entry is "sym ID OFF LEN" (LEN bytes at OFF, hex, in the name), the
 same with "nosum " before it (kept, left out of the upstream's sum: kept here too), or "skip sym ID" (never kept).
 ALIASES gives the ids this build names otherwise. OUT.c holds the runs (kind, offset in its span, length), merged,
 and OUT.txt every name with its place, to name a block the stress test finds different.
+
+PROFILE.txt (state_profile_vita.txt: the debug menu's SAVE PROFILE, saveprofile.txt from the console) adds the 1 KB
+blocks this build's play was seen writing: "spans DATA BSS", then "d OFF [FRAMES]" or "b OFF [FRAMES]". Kept only if
+its spans are this build's (a block's place moves with the code).
 """
 import os
 import re
@@ -87,7 +91,24 @@ def names_of(tool, program, rsp):
     return names, sizes
 
 
-def main(tool, program, rsp, listing, out):
+def profile_of(path, sizes):
+    if not path or not os.path.exists(path):
+        return None
+    with open(path) as f:
+        lines = f.read().split("\n")
+    head = lines[0].split()
+    if len(head) != 3 or head[0] != "spans" or (int(head[1], 16), int(head[2], 16)) != (sizes["d"], sizes["b"]):
+        print(f"state_min_vita: {path} is for other spans ({' '.join(head[1:])}): left out")
+        return None
+    blocks = []
+    for line in lines[1:]:
+        f_ = line.split()
+        if len(f_) >= 2 and f_[0] in ("d", "b"):
+            blocks.append((f_[0], int(f_[1], 16)))
+    return blocks
+
+
+def main(tool, program, rsp, listing, out, profile=None):
     names, sizes = names_of(tool, program, rsp)
     by_key = {v[3]: v for v in names.values()}
     for i, alias in ALIASES.items():
@@ -115,6 +136,12 @@ def main(tool, program, rsp, listing, out):
             if hi > lo:
                 pieces[kind].append((lo, hi))
                 kept += hi - lo
+    blocks = profile_of(profile, sizes)
+    if blocks is not None:
+        for kind, at in blocks:
+            hi = min(at + 1024, sizes[kind])
+            if hi > at:
+                pieces[kind].append((at, hi))
     runs = []
     for kind in ("d", "b"):
         for lo, hi in sorted(pieces[kind]):
@@ -137,11 +164,13 @@ def main(tool, program, rsp, listing, out):
     with open(re.sub(r"\.c$", ".txt", out), "w", newline="\n") as f:
         f.write(f"# {len(found)} of the list's names found, {len(missing)} not ({sum(missing.values())} bytes): "
                 f"{' '.join('%08x' % i for i in sorted(missing))}\n")
-        f.write(f"# {len(runs)} runs, {total} bytes (pieces {kept})\n")
+        f.write(f"# {len(runs)} runs, {total} bytes (the list's pieces {kept}, "
+                f"{len(blocks) if blocks is not None else 'no'} blocks of the profile)\n")
         for i, (kind, at, size, key) in sorted(names.items(), key=lambda x: (x[1][0], x[1][1])):
             f.write(f"{kind} {at:x} {size:x} {key}{' *' if i in found else ''}\n")
     print(f"state_min_vita: {len(found)} names of the minimal list found, {len(missing)} not "
-          f"({sum(missing.values())} bytes); {len(runs)} runs, {total} bytes")
+          f"({sum(missing.values())} bytes); {len(blocks) if blocks is not None else 'no'} blocks of the profile; "
+          f"{len(runs)} runs, {total} bytes")
 
 
 main(*sys.argv[1:])

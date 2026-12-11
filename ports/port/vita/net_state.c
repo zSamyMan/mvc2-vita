@@ -28,6 +28,7 @@
 
 #include "naomi_host.h"
 #include "naomi_input.h"
+#include "vita_sys.h"
 
 void naomi_run_frame(void);
 int vita_net_active(void);
@@ -370,6 +371,9 @@ void vita_gekko_stress_frame(HOST_INPUT* in);
 int vita_gekko_net_on(void);
 void vita_gekko_net_frame(HOST_INPUT* in);
 
+static int profile_on;
+static void profile_frame(void);
+
 void vita_state_frame(HOST_INPUT* in) {
     if (vita_gekko_net_on()) {
         vita_gekko_net_frame(in);
@@ -380,6 +384,9 @@ void vita_state_frame(HOST_INPUT* in) {
         return;
     }
     naomi_run_frame();
+    if (profile_on) {
+        profile_frame();    /* the debug menu's SAVE PROFILE (not in a session's or the stress test's frames) */
+    }
 }
 
 /* ---- the session's rollback (net_session.c): the frames run on a guess saved in a ring of SNAPS; put back when
@@ -432,7 +439,7 @@ typedef struct {
 extern const STATE_MIN_RUN state_min_runs[];
 extern const unsigned state_min_nruns, state_min_missing, state_min_missing_bytes;
 extern const uint32_t state_min_spans[2];
-static int live_minimal = 1;
+static int live_minimal = 0;
 
 void vita_state_live_minimal(int on) {
     live_minimal = on;
@@ -1120,4 +1127,155 @@ int vita_state_ram_compare(uint32_t frame) {
              "it, the set %u KB of %u at most), %u KB in it", (unsigned)frame, out, joined, live_set + live_new,
              RAM_LIVE_MOST, in);
     return (int)out;
+}
+
+/* ---- the debug menu's SAVE PROFILE: which 1 KB blocks of the full save's parts (the game's data, its bss but for
+   bss_skip) a frame writes, in play, for port/tools/state_min_vita.py to make the minimal save from them. A copy of
+   the parts is held; each frame a block that differs from it is marked and copied. The marks are kept across runs
+   in saveprofile.txt (VITA_DATA_DIR): "spans DATA BSS", then "d OFF" or "b OFF" (hex, a block's place in its span),
+   the frames that wrote it after. Written every 10 s with a new block, and when it stops ---- */
+
+#define PROFILE_FILE VITA_DATA_DIR "saveprofile.txt"
+#define PROFILE_BLOCK 1024
+
+static uint8_t* profile_copy;
+static uint32_t *profile_count[2], profile_blocks[2];   /* data, bss: frames each block was written */
+static PART profile_parts[CHECKS];
+static int profile_nparts;
+static unsigned profile_frames, profile_new, profile_marked;
+
+static void profile_load(void) {
+    char line[64];
+    FILE* f = fopen(PROFILE_FILE, "r");
+    unsigned d = 0, b = 0, n = 0;
+    if (f == NULL) {
+        return;
+    }
+    if (fgets(line, sizeof line, f) && sscanf(line, "spans %x %x", &d, &b) == 2 &&
+        d == (unsigned)(dc_program.span.data_end - dc_program.span.data) &&
+        b == (unsigned)(dc_program.span.bss_end - dc_program.span.bss)) {
+        while (fgets(line, sizeof line, f)) {
+            char k;
+            unsigned off, c = 1;
+            if (sscanf(line, "%c %x %u", &k, &off, &c) >= 2 && (k == 'd' || k == 'b')) {
+                int i = k == 'b';
+                if (off / PROFILE_BLOCK < profile_blocks[i]) {
+                    profile_count[i][off / PROFILE_BLOCK] += c ? c : 1, n++;
+                }
+            }
+        }
+        host_log("state: SAVE PROFILE: %u blocks marked in earlier runs", n);
+    } else {
+        host_log("state: SAVE PROFILE: saveprofile.txt is for other spans: begun anew");
+    }
+    fclose(f);
+}
+
+static void profile_write(void) {
+    FILE* f = fopen(PROFILE_FILE, "w");
+    unsigned i, k, n = 0;
+    if (f == NULL) {
+        host_log("state: SAVE PROFILE: can't write saveprofile.txt");
+        return;
+    }
+    fprintf(f, "spans %x %x\n", (unsigned)(dc_program.span.data_end - dc_program.span.data),
+            (unsigned)(dc_program.span.bss_end - dc_program.span.bss));
+    for (k = 0; k < 2; k++) {
+        for (i = 0; i < profile_blocks[k]; i++) {
+            if (profile_count[k][i]) {
+                fprintf(f, "%c %x %u\n", k ? 'b' : 'd', i * PROFILE_BLOCK, (unsigned)profile_count[k][i]);
+                n++;
+            }
+        }
+    }
+    fclose(f);
+    profile_marked = n;
+    host_log("state: SAVE PROFILE: %u blocks (%u KB) written in %u frames, saved in saveprofile.txt", n, n,
+             profile_frames);
+}
+
+static void profile_free(void) {
+    free(profile_copy), profile_copy = NULL;
+    free(profile_count[0]), profile_count[0] = NULL;
+    free(profile_count[1]), profile_count[1] = NULL;
+}
+
+int vita_state_profile_on(void) {
+    return profile_on;
+}
+
+unsigned vita_state_profile_marked(void) {
+    return profile_marked;
+}
+
+void vita_state_profile(int on) {
+    const HOST_SPAN* sp = &dc_program.span;
+    uint32_t bytes = 0;
+    int k;
+    if (!on) {
+        if (profile_on) {
+            profile_on = 0;
+            profile_write();
+            profile_free();
+        }
+        return;
+    }
+    if (profile_on) {
+        return;
+    }
+    skip_check();
+    profile_nparts = full_parts(profile_parts, CHECKS);
+    for (k = 0; k < profile_nparts; k++) {
+        bytes += profile_parts[k].len;
+    }
+    profile_blocks[0] = (uint32_t)(sp->data_end - sp->data + PROFILE_BLOCK - 1) / PROFILE_BLOCK;
+    profile_blocks[1] = (uint32_t)(sp->bss_end - sp->bss + PROFILE_BLOCK - 1) / PROFILE_BLOCK;
+    profile_copy = malloc(bytes);
+    profile_count[0] = calloc(profile_blocks[0], 4);
+    profile_count[1] = calloc(profile_blocks[1], 4);
+    if (!profile_copy || !profile_count[0] || !profile_count[1]) {
+        host_log("state: SAVE PROFILE: no memory (%u KB)", (unsigned)(bytes >> 10));
+        profile_free();
+        return;
+    }
+    for (k = 0, bytes = 0; k < profile_nparts; bytes += profile_parts[k].len, k++) {
+        memcpy(profile_copy + bytes, profile_parts[k].at, profile_parts[k].len);
+    }
+    profile_load();
+    profile_frames = profile_new = 0;
+    profile_on = 1;
+    host_log("state: SAVE PROFILE on: the full save's %d parts (%u KB) watched each frame", profile_nparts,
+             (unsigned)(bytes >> 10));
+}
+
+static void profile_frame(void) {
+    const HOST_SPAN* sp = &dc_program.span;
+    uint8_t* c = profile_copy;
+    int k;
+    for (k = 0; k < profile_nparts; c += profile_parts[k].len, k++) {
+        const uint8_t* at = profile_parts[k].at;
+        uint32_t len = profile_parts[k].len, off = 0;
+        int bss = at < (const uint8_t*)sp->data || at >= (const uint8_t*)sp->data_end;
+        const uint8_t* base = bss ? (const uint8_t*)sp->bss : (const uint8_t*)sp->data;
+        while (off < len) {
+            /* to the next span block's edge, so a piece never straddles two marks */
+            uint32_t place = (uint32_t)(at + off - base), n = PROFILE_BLOCK - place % PROFILE_BLOCK;
+            n = n > len - off ? len - off : n;
+            if (memcmp(at + off, c + off, n) != 0) {
+                uint32_t* m = &profile_count[bss][place / PROFILE_BLOCK];
+                memcpy(c + off, at + off, n);
+                if (*m == 0) {
+                    profile_new++;
+                }
+                if (*m != 0xFFFFFFFFu) {
+                    (*m)++;
+                }
+            }
+            off += n;
+        }
+    }
+    if (++profile_frames % 600 == 0 && profile_new) {
+        profile_new = 0;
+        profile_write();
+    }
 }

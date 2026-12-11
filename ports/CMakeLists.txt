@@ -352,10 +352,16 @@ mvc2_program(dc PROGRAM dc SOURCES ${DC_SOURCES} DEFINITIONS TARGET_DC BUILD_DAT
 if(VITA)
     # the rollback's minimal save (vita/net_state.c): the upstream's list of the variables a rollback keeps, found
     # in this build's game program as runs of its data and bss (port/tools/state_min_vita.py)
+    # with the blocks play was seen writing (the debug menu's SAVE PROFILE), when there are some
+    set(STATE_PROFILE)
+    if(EXISTS ${PORT}/tools/state_profile_vita.txt)
+        set(STATE_PROFILE ${PORT}/tools/state_profile_vita.txt)
+    endif()
     add_custom_command(OUTPUT ${GEN}/dc/state_min_vita.c ${GEN}/dc/state_min_vita.txt
         COMMAND Python3::Interpreter ${PORT}/tools/state_min_vita.py ${CMAKE_NM} ${GEN}/dc/all.o ${GEN}/dc/objects.rsp
-                ${PORT}/tools/state_min_upstream.txt ${GEN}/dc/state_min_vita.c
+                ${PORT}/tools/state_min_upstream.txt ${GEN}/dc/state_min_vita.c ${STATE_PROFILE}
         DEPENDS ${CMAKE_BINARY_DIR}/dc.o ${PORT}/tools/state_min_vita.py ${PORT}/tools/state_min_upstream.txt
+                ${STATE_PROFILE}
         COMMENT "Finding the rollback's minimal save in the game program")
     list(APPEND FRONT_SOURCES ${GEN}/dc/state_min_vita.c)
 endif()

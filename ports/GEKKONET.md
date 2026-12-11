@@ -207,6 +207,24 @@ Cada fase termina com uma build testável e um critério de saída medido no log
        aparece como `data/bss +offset` e é marcado "NOT IN THE SAVE" quando fica fora da lista; o
        `gen/dc/state_min_vita.txt` dá o nome da variável.
      - O relatório divide o custo do save (pilha e regiões, partes, RAM).
+     - **Primeiro teste:** divergiu desde o 2º quadro e crashou em `work_list_move` (rotina nula). A lista do
+       upstream não cobre a nossa build: ficam de fora `scr:spd/dx/dy/dz/*_ang`, `select:*`,
+       `work:col_send_buff`, `work:sys_work`, `sprite:tile_buff`. O padrão voltou a ser FULL.
+     - **SAVE PROFILE (menu de debug):** marca os blocos de 1 KB das partes do save completo que cada quadro
+       escreve. As marcas se acumulam entre execuções em `ux0:data/mvc_2/saveprofile.txt`. Copiado para
+       `port/tools/state_profile_vita.txt` (depois rodar `cmake .`), o gerador soma esses blocos à lista. O
+       arquivo só vale para spans do mesmo tamanho.
+     - **Primeiro perfil (2026-12-11, uma partida inteira de arcade):**
+       - Marcou 158 KB nos primeiros 40 s; depois, só mais 7 KB em ~25 min, total 165 blocos.
+       - Com a lista do upstream, o save fica em 22 trechos, 171 KB (contra 530 KB do completo).
+       - **Validação (2 lutas, ~14 mil quadros, N=4):**
+         - Nenhum bloco `NOT IN THE SAVE`.
+         - Luta 1: 0 desyncs.
+         - Luta 2: 5 surtos (52 desyncs, um de 36 quadros), todos em blocos que o save guarda: o pool
+           `work_buff` (slots ~26 e ~229, efeitos). É o mesmo padrão dos surtos já vistos com o save FULL, então
+           não vem da lista.
+       - **Custos:** save 2,3 → 0,58 ms; cópias do load 3,1 → 1,0 ms; load total 4,9 → 2,8 ms. A recarga de
+         texturas (1,8 ms) passou a ser o maior custo do load.
    - log de páginas como o `state_undo.c`, com a proteção de memória pelo kubridge (exceções de escrita) no lugar do
      `mprotect`, ou o modo por comparação;
    - a lista mínima do `state_min.c` adaptada ao nosso programa DC.
