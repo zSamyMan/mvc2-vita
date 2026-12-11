@@ -216,8 +216,8 @@ else()
         list(APPEND FRONT_SOURCES ${PORT}/vita/vita_sys.c ${PORT}/render/rd_vgl.c ${PORT}/vita/vita_code.c
             ${PORT}/vita/vita_debug_menu.c ${PORT}/vita/config_menu.c ${PORT}/vita/vita_trophy.c
             ${PORT}/vita/net_adhoc.c ${PORT}/vita/net_room.c ${PORT}/vita/net_menu.c
-            ${PORT}/vita/net_session.c ${PORT}/vita/net_state.c ${PORT}/vita/vita_prof.c ${PORT}/vita/vita_measure.c
-            ${PORT}/vita/net_stun.c ${PORT}/vita/net_mqtt.c ${PORT}/vita/net_online.c ${PORT}/vita/net_build.c)
+            ${PORT}/vita/net_session.c ${PORT}/vita/net_state.c ${PORT}/vita/vita_prof.c
+            ${PORT}/vita/net_mqtt.c ${PORT}/vita/net_online.c ${PORT}/vita/net_gekko.c ${PORT}/vita/net_build.c)
         # the sound CPU translated to the A9's own ARM code (MVC2_ARMJIT / MVC2_ARMJIT2), code memory from kubridge
         list(APPEND HOST_SOURCES ${PORT}/snd/arm7_jit.c ${PORT}/snd/arm7_jit2.c)
         set_source_files_properties(${PORT}/snd/arm7.c PROPERTIES COMPILE_DEFINITIONS ARM7_JIT)
@@ -514,7 +514,7 @@ function(mvc2_executable TARGET)
         target_compile_definitions(${TARGET} PRIVATE MVC2_VITAGL)
         target_link_options(${TARGET} PRIVATE -Wl,-T,${CMAKE_BINARY_DIR}/vita.ld)
         # vitaGL before SDL's stubs, SceGxm_stub after vitaGL (a stub archive only serves what comes before it)
-        target_link_libraries(${TARGET} PRIVATE mvc2_mbedtls vitaGL vitashark SceShaccCgExt mathneon taihen_stub SceShaccCg_stub
+        target_link_libraries(${TARGET} PRIVATE mvc2_gekkonet mvc2_mbedtls vitaGL vitashark SceShaccCgExt mathneon taihen_stub SceShaccCg_stub
             SceGxm_stub SceDisplay_stub SceKernelDmacMgr_stub SceCommonDialog_stub SceAppMgr_stub stdc++
             ${SDL_LIBS} SceCtrl_stub m)
         target_link_options(${TARGET} PRIVATE ${RELOC_FLAGS}

@@ -242,14 +242,6 @@ void net_session_end(const char* why) {
     host_log("net: the session ends at frame %u: %s", (unsigned)frame, why);
 }
 
-/* the debug menu's test: the program started again, as a session's end does, without one */
-void net_session_test_restart(void) {
-    restart_session = 0;
-    __sync_synchronize();
-    restart_req = 1;
-    host_log("net: the program to start again (the debug menu's test)");
-}
-
 /* ---- CONNECTION LOST: the fight's last frame faded to black, the words in the fight's colours (the gauges' and
    the "VERY GOOD"'s), then black again before the program starts over ---- */
 

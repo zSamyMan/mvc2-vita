@@ -64,7 +64,7 @@ static uint16_t logic_us[LOGIC_MOST];
 static int nlogic;
 static uint32_t known_at;
 
-/* and over the whole run, in 0.1 ms steps to 25 ms (the last step all above), for online_tests.txt */
+/* and over the whole run, in 0.1 ms steps to 25 ms (the last step all above), for vita_prof_logic_summary */
 #define LOGIC_BINS 250
 static uint32_t logic_bins[LOGIC_BINS], logic_frames;
 static uint64_t logic_sum;

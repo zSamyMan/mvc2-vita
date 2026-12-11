@@ -1,6 +1,6 @@
 /*
- * net_state.c  Rollback's first stage (ports/MULTIPLAYER.md): the game's whole state saved between two frames and
- * put back, and the debug menu's ROLLBACK TEST that proves it.
+ * net_state.c  Rollback's saves (ports/MULTIPLAYER.md, ports/GEKKONET.md): the game's state between two frames kept
+ * in a ring and put back, for the session's rollback and the debug menu's ROLLBACK STRESS (net_gekko.c).
  *
  * What a frame's state is here:
  *   - the game's statics: its data and bss (dc_program.span, 1.37 MB);
@@ -13,16 +13,8 @@
  *   - the port's statics the game reads (the board's frame count and timer, its interrupt handlers and mask, the pads'
  *     last buttons, the general timer, the palette, the library's random numbers).
  *
- * The test (in a fight, alone: not in a session), every 3 s, 12 times: the state saved at a frame T, the frames T and
- * T+1 run (their controls kept) and the state there (A) kept; then the state of T put back and the same two frames
- * run again, unseen and unheard (resim: not handed to the renderer, the sound's frame not run), and the state compared
- * with A. The same means the save holds everything the game's frames depend on (a rollback's resimulation would come
- * out right); a difference names the bytes (the game's data or bss by offset, the RAM by address, the port's by
- * name). The cost of a save and of a restore is logged too. The game stops for about half a second at each.
- *
- * The RAM: no room for a copy of its 32 MB (the first try had none), so its 1 KB blocks are hashed at T and at A, and
- * only the blocks seen changing are copied: the set is learned, a run that finds blocks outside it adds them and is
- * a learning run (no restore); the set is what a rollback's save of the RAM will have to cover.
+ * The RAM: no room for a copy of its 32 MB, so only a set of its 1 KB blocks is kept: the fight's work, and the
+ * blocks seen changing (vita_state_live_sample).
  */
 
 #include <stdint.h>
@@ -86,7 +78,6 @@ typedef struct {
     uintptr_t sp;
 } THREAD_STATE;
 
-static THREAD_STATE kept_thread;        /* the test's */
 static const THREAD_STATE* restore_from;
 
 /* the last capture into t: 0 without one */
@@ -248,36 +239,10 @@ static void regions_load(const uint8_t* in) {
     }
 }
 
-/* ---- the test ---- */
+/* ---- the saves' pieces ---- */
 
-#define TEST_RUNS 12
-#define TEST_EVERY 180      /* frames between two */
 #define RAM_BLOCK 1024
 #define RAM_BLOCKS (NAOMI_RAM_SIZE / RAM_BLOCK)
-
-static volatile int test_asked;
-static int testing, phase, runs_left, run_no;
-static unsigned next_at;
-static HOST_INPUT rec[2];
-static uint8_t *span_s, *span_a, *reg_s, *reg_a, *ram_in_set, *ram_copy;
-static uint32_t *ram_hash_s, *ram_hash_a;
-static int32_t* ram_copy_at;            /* a block's place in ram_copy (in blocks), -1 outside the set */
-static unsigned ram_set, ram_copy_room; /* blocks in the set, room in ram_copy */
-static int passes, fails, learning;
-#define RAM_SET_MOST 8192               /* 8 MB at most */
-
-void vita_state_test_start(void) {
-    test_asked = 1;
-}
-
-int vita_state_test_busy(void) {
-    return testing || test_asked;
-}
-
-static uint32_t span_size(void) {
-    const HOST_SPAN* s = &dc_program.span;
-    return (uint32_t)(s->data_end - s->data) + (uint32_t)(s->bss_end - s->bss);
-}
 
 /* the big copies of a save and a restore: the fastest of these, timed once on this console (vita_state_live) */
 static void copy_pf256(void* dst, const void* src, size_t n) {
@@ -386,47 +351,6 @@ static void skip_check(void) {
     }
 }
 
-/* the copy of the spans' saved parts, either way (to: the buffer, laid out as the whole) */
-static void span_parts(uint8_t* buf, int to_buf) {
-    const HOST_SPAN* s = &dc_program.span;
-    size_t nd = (size_t)(s->data_end - s->data), nb = (size_t)(s->bss_end - s->bss), at = 0;
-    unsigned k;
-    skip_check();
-    if (to_buf) {
-        copy_fast(buf, s->data, nd);
-    } else {
-        copy_fast(s->data, buf, nd);
-    }
-    for (k = 0; k <= (skip_ok ? sizeof bss_skip / sizeof bss_skip[0] : 0); k++) {
-        size_t end = skip_ok && k < sizeof bss_skip / sizeof bss_skip[0] ? bss_skip[k].from : nb;
-        if (end > at) {
-            if (to_buf) {
-                copy_fast(buf + nd + at, s->bss + at, end - at);
-            } else {
-                copy_fast(s->bss + at, buf + nd + at, end - at);
-            }
-        }
-        if (skip_ok && k < sizeof bss_skip / sizeof bss_skip[0]) {
-            at = bss_skip[k].to;
-        }
-    }
-}
-
-static void span_save(uint8_t* out) {
-    span_parts(out, 1);
-}
-
-static void span_load(const uint8_t* in) {
-    span_parts((uint8_t*)in, 0);
-}
-
-/* the whole, for the test's comparison */
-static void span_copy_all(uint8_t* out) {
-    const HOST_SPAN* s = &dc_program.span;
-    size_t nd = (size_t)(s->data_end - s->data);
-    copy_fast(out, s->data, nd);
-    copy_fast(out + nd, s->bss, (size_t)(s->bss_end - s->bss));
-}
 
 static uint32_t block_hash(const uint32_t* p) {
     uint32_t a = 0x811C9DC5u, b = 0x9E3779B9u;
@@ -438,298 +362,17 @@ static uint32_t block_hash(const uint32_t* p) {
     return a ^ (b << 13 | b >> 19);
 }
 
-/* the RAM's set as ranges, for the log */
-static void ram_set_log(void) {
-    unsigned i = 0, told = 0;
-    while (i < RAM_BLOCKS && told < 16) {
-        unsigned first;
-        if (!ram_in_set[i]) {
-            i++;
-            continue;
-        }
-        first = i;
-        while (i < RAM_BLOCKS && ram_in_set[i]) {
-            i++;
-        }
-        host_log("state:   the RAM's set: %08X..%08X (%u KB)", (unsigned)(NAOMI_RAM_BASE + first * RAM_BLOCK),
-                 (unsigned)(NAOMI_RAM_BASE + i * RAM_BLOCK), i - first);
-        told++;
-    }
-}
 
-static void test_stop(void) {
-    if (ram_in_set != NULL) {
-        host_log("state: ROLLBACK TEST over: %d of %d runs the same after the restore, %d learning the RAM's set (%u KB)",
-                 passes, passes + fails, learning, ram_set);
-        ram_set_log();
-    }
-    free(span_s), free(span_a), free(reg_s), free(reg_a), free(ram_in_set), free(ram_copy), free(ram_hash_s);
-    free(ram_hash_a), free(ram_copy_at);
-    span_s = span_a = reg_s = reg_a = ram_in_set = ram_copy = NULL;
-    ram_hash_s = ram_hash_a = NULL;
-    ram_copy_at = NULL;
-    ram_set = ram_copy_room = 0;
-    testing = 0;
-}
+/* the main loop's frame: naomi_run_frame, or the debug menu's rollback stress test's frames (net_gekko.c) */
+int vita_gekko_stress_on(void);
+void vita_gekko_stress_frame(HOST_INPUT* in);
 
-/* the blocks marked new added to the set, ram_copy grown and the places made again: 0 when it would be too big */
-static int ram_set_grow(void) {
-    unsigned i, k = 0, n = 0;
-    for (i = 0; i < RAM_BLOCKS; i++) {
-        n += ram_in_set[i] != 0;
-    }
-    if (n > RAM_SET_MOST) {
-        return 0;
-    }
-    if (n > ram_copy_room) {
-        uint8_t* c = realloc(ram_copy, (size_t)n * RAM_BLOCK);
-        if (c == NULL) {
-            return 0;
-        }
-        ram_copy = c, ram_copy_room = n;
-    }
-    for (i = 0; i < RAM_BLOCKS; i++) {
-        ram_copy_at[i] = ram_in_set[i] ? (int32_t)k++ : -1;
-    }
-    ram_set = n;
-    return 1;
-}
-
-static void ram_hash_all(uint32_t* out) {
-    unsigned i;
-    for (i = 0; i < RAM_BLOCKS; i++) {
-        out[i] = block_hash((const uint32_t*)(uintptr_t)(NAOMI_RAM_BASE + i * RAM_BLOCK));
-    }
-}
-
-static int test_begin(void) {
-    uint32_t n = span_size();
-    regions_find();
-    span_s = malloc(n), span_a = malloc(n);
-    reg_s = malloc(regions_bytes), reg_a = malloc(regions_bytes);
-    ram_in_set = calloc(RAM_BLOCKS, 1);
-    ram_hash_s = malloc(RAM_BLOCKS * 4);
-    ram_hash_a = malloc(RAM_BLOCKS * 4);
-    ram_copy_at = malloc(RAM_BLOCKS * 4);
-    if (!span_s || !span_a || !reg_s || !reg_a || !ram_in_set || !ram_hash_s || !ram_hash_a || !ram_copy_at) {
-        host_log("state: ROLLBACK TEST: no memory for the copies (%u KB)", (unsigned)((2 * n + RAM_BLOCKS * 13) >> 10));
-        test_stop();
-        return 0;
-    }
-    ram_set_grow();
-    testing = 1, phase = 0, runs_left = TEST_RUNS, run_no = 0, passes = fails = learning = 0;
-    next_at = host_frame() + 30;
-    host_log("state: ROLLBACK TEST: %d runs, %d frames apart (the game's data and bss %u KB, the port's %u bytes in %d "
-             "pieces)", TEST_RUNS, TEST_EVERY, (unsigned)(n >> 10), (unsigned)regions_bytes, nregions);
-    return 1;
-}
-
-/* the spans' bytes that differ from a, as up to 12 ranges (the game's data or bss and their offsets: nm names them) */
-static int span_diff(const uint8_t* a) {
-    const HOST_SPAN* s = &dc_program.span;
-    uint32_t nd = (uint32_t)(s->data_end - s->data), n = span_size(), o = 0, told = 0, ranges = 0, bytes = 0;
-    while (o + 4 <= n) {
-        const uint8_t* p = o < nd ? (const uint8_t*)s->data + o : (const uint8_t*)s->bss + (o - nd);
-        uint32_t first, last;
-        if (memcmp(p, a + o, 4) == 0) {
-            o += 4;
-            continue;
-        }
-        first = last = o;
-        /* the range: on while the next difference is within 64 bytes */
-        while (o + 4 <= n && o - last <= 64) {
-            const uint8_t* q = o < nd ? (const uint8_t*)s->data + o : (const uint8_t*)s->bss + (o - nd);
-            if (memcmp(q, a + o, 4) != 0) {
-                last = o;
-                bytes += 4;
-            }
-            o += 4;
-        }
-        ranges++;
-        if (told < 12) {
-            host_log("state:   differs: the game's %s +%X..+%X", first < nd ? "data" : "bss",
-                     (unsigned)(first < nd ? first : first - nd), (unsigned)((last < nd ? last : last - nd) + 4));
-            told++;
-        }
-    }
-    if (ranges > 0) {
-        host_log("state:   the game's data and bss: %u bytes differ in %u ranges", (unsigned)bytes, (unsigned)ranges);
-    }
-    return ranges > 0;
-}
-
-static int regions_diff(const uint8_t* a) {
-    int i, bad = 0;
-    for (i = 0; i < nregions; i++) {
-        if (memcmp(regions[i].at, a, regions[i].size) != 0) {
-            host_log("state:   differs: the port's %s", regions[i].name);
-            bad = 1;
-        }
-        a += regions[i].size;
-    }
-    return bad;
-}
-
-static double ms(uint64_t a, uint64_t b) {
-    return (b - a) / 1000.0;
-}
-
-/* the main loop's frame: naomi_run_frame, and the test's work around it while one runs */
 void vita_state_frame(HOST_INPUT* in) {
-    const uint8_t* ram = (const uint8_t*)(uintptr_t)NAOMI_RAM_BASE;
-    if (test_asked && !testing) {
-        test_asked = 0;
-        if (vita_net_active()) {
-            host_log("state: ROLLBACK TEST: not in a session");
-        } else {
-            test_begin();
-        }
-    }
-    if (!testing) {
-        naomi_run_frame();
+    if (vita_gekko_stress_on()) {
+        vita_gekko_stress_frame(in);
         return;
     }
-    switch (phase) {
-    case 0:     /* the frame before T: the game thread keeps its registers and stack as it ends */
-        if (host_frame() >= next_at) {
-            have_ctx = 0;
-            want_ctx = 1;
-            phase = 1;
-        }
-        naomi_run_frame();
-        return;
-    case 1: {   /* T: the rest saved, then T run */
-        uint64_t t0, t1, t2, t3;
-        if (!thread_keep(&kept_thread)) {
-            host_log("state: ROLLBACK TEST: the game's registers not kept (a frame without nlWaitVSync)");
-            want_ctx = 0;
-            phase = 0;
-            next_at = host_frame() + TEST_EVERY;
-            naomi_run_frame();
-            return;
-        }
-        t0 = sceKernelGetProcessTimeWide();
-        span_save(span_s);
-        t1 = sceKernelGetProcessTimeWide();
-        span_save(span_a);      /* again, into a second buffer: a save's cost once the memory is warm */
-        t2 = sceKernelGetProcessTimeWide();
-        regions_save(reg_s);
-        {
-            uint64_t c0 = sceKernelGetProcessTimeWide(), c1;
-            unsigned i;
-            for (i = 0; i < RAM_BLOCKS; i++) {
-                if (ram_copy_at[i] >= 0) {
-                    memcpy(ram_copy + (size_t)ram_copy_at[i] * RAM_BLOCK, ram + (size_t)i * RAM_BLOCK, RAM_BLOCK);
-                }
-            }
-            c1 = sceKernelGetProcessTimeWide();
-            ram_hash_all(ram_hash_s);
-            t3 = sceKernelGetProcessTimeWide();
-            run_no++;
-            host_log("state: run %d at frame %u: the game's data and bss saved in %.2f ms (%.2f again), its stack %u "
-                     "bytes (the most %u), the RAM's set (%u KB) %.2f ms, the RAM hashed in %.1f ms", run_no,
-                     host_frame(), ms(t0, t1), ms(t1, t2), (unsigned)stack_len, (unsigned)stack_most, ram_set, ms(c0, c1),
-                     ms(c1, t3));
-        }
-        rec[0] = *in;
-        naomi_run_frame();
-        phase = 2;
-        return;
-    }
-    case 2:     /* T+1 */
-        rec[1] = *in;
-        naomi_run_frame();
-        phase = 3;
-        return;
-    case 3: {   /* T+2: the state A kept; T's put back, T and T+1 run again unseen; compared */
-        HOST_INPUT now = *in;
-        uint64_t t0, t1, t2, t3, t4;
-        unsigned i, changed = 0, fresh = 0, ram_bad = 0, first_bad = 0;
-        int bad;
-        t0 = sceKernelGetProcessTimeWide();
-        span_copy_all(span_a);
-        regions_save(reg_a);
-        ram_hash_all(ram_hash_a);
-        for (i = 0; i < RAM_BLOCKS; i++) {
-            if (ram_hash_a[i] != ram_hash_s[i]) {
-                changed++;
-                if (!ram_in_set[i]) {
-                    ram_in_set[i] = 1;
-                    fresh++;
-                }
-            }
-        }
-        t1 = sceKernelGetProcessTimeWide();
-        if (fresh > 0) {
-            /* blocks changed outside the set: they can't be put back this time; the set grown for the next run */
-            int ok = ram_set_grow();
-            learning++;
-            host_log("state: run %d: learning the RAM: %u KB changed in the two frames, %u KB of them new (the set now "
-                     "%u KB%s)", run_no, changed, fresh, ram_set, ok ? "" : ", too big: the test stops");
-            naomi_run_frame();
-            phase = 0;
-            next_at = host_frame() + TEST_EVERY;
-            if (--runs_left == 0 || !ok) {
-                test_stop();
-            }
-            return;
-        }
-        /* the restore: the spans, the port's, the RAM's changed blocks; the game thread's own when it is woken */
-        span_load(span_s);
-        regions_load(reg_s);
-        for (i = 0; i < RAM_BLOCKS; i++) {
-            if (ram_hash_a[i] != ram_hash_s[i]) {
-                memcpy((void*)(uintptr_t)(NAOMI_RAM_BASE + i * RAM_BLOCK),
-                       ram_copy + (size_t)ram_copy_at[i] * RAM_BLOCK, RAM_BLOCK);
-            }
-        }
-        restore_from = &kept_thread;
-        want_restore = 1;
-        t2 = sceKernelGetProcessTimeWide();
-        resim_set(1);
-        *in = rec[0];
-        naomi_run_frame();
-        *in = rec[1];
-        naomi_run_frame();
-        resim_set(0);
-        *in = now;
-        t3 = sceKernelGetProcessTimeWide();
-        host_log("state: run %d: the restore %.2f ms (%u KB of the RAM changed in the two frames), the two frames run "
-                 "again in %.2f ms", run_no, ms(t1, t2), changed, ms(t2, t3));
-        bad = span_diff(span_a);
-        bad |= regions_diff(reg_a);
-        for (i = 0; i < RAM_BLOCKS; i++) {
-            const uint32_t* p = (const uint32_t*)(const void*)(ram + (size_t)i * RAM_BLOCK);
-            if (block_hash(p) != ram_hash_a[i]) {
-                if (ram_bad++ < 8) {
-                    host_log("state:   differs: the RAM's block %08X (%s in the first run)",
-                             (unsigned)(NAOMI_RAM_BASE + i * RAM_BLOCK),
-                             ram_hash_a[i] != ram_hash_s[i] ? "changed" : "unchanged");
-                }
-                first_bad = first_bad ? first_bad : NAOMI_RAM_BASE + i * RAM_BLOCK;
-            }
-        }
-        if (ram_bad > 0) {
-            host_log("state:   the RAM: %u KB differ (the first at %08X)", ram_bad, first_bad);
-            bad = 1;
-        }
-        t4 = sceKernelGetProcessTimeWide();
-        if (bad) {
-            fails++;
-        } else {
-            passes++;
-        }
-        host_log("state: run %d: %s (compared in %.1f ms; the state A taken in %.1f ms)", run_no,
-                 bad ? "DIFFERENT after the restore" : "the same after the restore", ms(t3, t4), ms(t0, t1));
-        naomi_run_frame();      /* T+2, on the state the second run made */
-        phase = 0;
-        next_at = host_frame() + TEST_EVERY;
-        if (--runs_left == 0) {
-            test_stop();
-        }
-        return;
-    }
-    }
+    naomi_run_frame();
 }
 
 /* ---- the session's rollback (net_session.c): the frames run on a guess saved in a ring of SNAPS; put back when
@@ -815,8 +458,28 @@ static void snaps_invalidate(void) {
 static int sets_grow(void) {
     unsigned i, nr = 0;
     for (i = 0; i < RAM_BLOCKS; i++) {
+        nr += live_in_set[i] != 0;
+    }
+    /* the saves grown first: the runs stay those their room was made for when it can't be */
+    if (nr > snap_ram_room) {
+        unsigned rr = nr + 16;
+        for (i = 0; i < SNAPS; i++) {
+            uint8_t* b = realloc(snaps[i].ram, (size_t)rr * RAM_BLOCK);
+            if (b == NULL) {
+                unsigned k;
+                for (k = 0; k < RAM_BLOCKS; k++) {
+                    live_in_set[k] = live_in_set[k] == 2 ? 0 : live_in_set[k];     /* the new ones left out */
+                }
+                live_new = 0;
+                host_log("state: no memory to grow the rollback's RAM set to %u KB", nr);
+                return 0;
+            }
+            snaps[i].ram = b;
+        }
+        snap_ram_room = rr;
+    }
+    for (i = 0; i < RAM_BLOCKS; i++) {
         live_in_set[i] = live_in_set[i] ? 1 : 0;
-        nr += live_in_set[i];
     }
     nruns = 0;
     for (i = 0; i < RAM_BLOCKS && nruns < RUNS; i++) {
@@ -828,17 +491,6 @@ static int sets_grow(void) {
             runs[nruns].first = i, runs[nruns++].n = j - i;
             i = j;
         }
-    }
-    if (nr > snap_ram_room) {
-        unsigned rr = nr + 16;
-        for (i = 0; i < SNAPS; i++) {
-            uint8_t* b = realloc(snaps[i].ram, (size_t)rr * RAM_BLOCK);
-            if (b == NULL) {
-                return 0;
-            }
-            snaps[i].ram = b;
-        }
-        snap_ram_room = rr;
     }
     live_set = nr;
     live_new = 0;
@@ -1024,6 +676,76 @@ void vita_state_live_sample(int pending) {
     if (!pending) {
         vita_state_live_release();
     }
+}
+
+/* blocks seen changing outside the RAM's set, waiting to join it (which forgets every save) */
+int vita_state_live_growing(void) {
+    return live_on && live_new > 0;
+}
+
+/* a piece's bytes hashed in two lanes, as block_hash does (any tail of bytes last) */
+static uint32_t piece_hash(const uint8_t* p, size_t n) {
+    uint32_t a = 0x811C9DC5u, b = 0x9E3779B9u, w0, w1;
+    while (n >= 8) {
+        memcpy(&w0, p, 4);
+        memcpy(&w1, p + 4, 4);
+        a = (a ^ w0) * 0x01000193u;
+        b = (b ^ w1) * 0x85EBCA77u;
+        p += 8, n -= 8;
+    }
+    while (n > 0) {
+        a = (a ^ *p++) * 0x01000193u;
+        n--;
+    }
+    return a ^ (b << 13 | b >> 19);
+}
+
+/* the pieces of frame's save, each hashed into sum (the game's data and bss parts, the port's statics, the RAM's
+   runs; at most max): how many, -1 without that save. The game thread's stack is left out (what lies below the
+   frames it returns to is old) */
+int vita_state_live_sums(uint32_t frame, uint32_t* sum, int max) {
+    const SNAP* s = snap_of(frame);
+    const uint8_t* o;
+    int k, n = 0;
+    if (s == NULL) {
+        return -1;
+    }
+    for (k = 0, o = s->span; k < nparts && n < max; o += parts[k].len, k++) {
+        sum[n++] = piece_hash(o, parts[k].len);
+    }
+    for (k = 0, o = s->reg; k < nregions && n < max; o += regions[k].size, k++) {
+        sum[n++] = piece_hash(o, regions[k].size);
+    }
+    for (k = 0, o = s->ram; k < nruns && n < max; o += runs[k].n * RAM_BLOCK, k++) {
+        sum[n++] = piece_hash(o, (size_t)runs[k].n * RAM_BLOCK);
+    }
+    return n;
+}
+
+/* the name of vita_state_live_sums's piece i, for the log */
+void vita_state_live_sum_name(int i, char* out, size_t n) {
+    const HOST_SPAN* sp = &dc_program.span;
+    if (i < nparts) {
+        if (parts[i].at == (uint8_t*)sp->data) {
+            snprintf(out, n, "the game's data (%u bytes)", (unsigned)parts[i].len);
+        } else {
+            unsigned off = (unsigned)(parts[i].at - (uint8_t*)sp->bss);
+            snprintf(out, n, "the game's bss +%X..+%X", off, off + (unsigned)parts[i].len);
+        }
+        return;
+    }
+    i -= nparts;
+    if (i < nregions) {
+        snprintf(out, n, "the port's %s", regions[i].name);
+        return;
+    }
+    i -= nregions;
+    if (i < nruns) {
+        snprintf(out, n, "the RAM %08X..%08X", (unsigned)(NAOMI_RAM_BASE + runs[i].first * RAM_BLOCK),
+                 (unsigned)(NAOMI_RAM_BASE + (runs[i].first + runs[i].n) * RAM_BLOCK));
+        return;
+    }
+    snprintf(out, n, "piece %d", i);
 }
 
 /* the game's bss offsets a save leaves out (net_session.c's hash leaves them out too, both the same) */

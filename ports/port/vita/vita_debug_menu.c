@@ -9,7 +9,6 @@
 #include <stdlib.h>
 #include <psp2/ctrl.h>
 #include "vita_debug_menu.h"
-#include "net_session.h"
 
 extern int vita_debug;
 extern int host_test_flags(void);
@@ -27,9 +26,14 @@ static volatile int pending, game_state[4];
      4 Swamp (WIDE-widened)                                                      13 Swamp, other look (not widened)
      5 Cave (water in waves, falling drops; widened)                             14 Cave, other look (widened)
      6 Clock Tower (clock hands at the console's time; widened)                  15 Clock Tower, other look (widened)
-     7 not named yet (a path of 89 keys, shimmering swingers)                    16 stage 7's other look
+     7 Raft (a path of 89 keys the ground rides along, shimmering swingers)    16 Raft, other look (twice as fast)
      8 Abyss's stage (the last boss; its core is a stage object, never widened) */
 static int port_dbg_stage = -1;
+
+/* the STAGE line's names. 7 is the raft's (a path the ground rides along, its other look twice as fast) */
+static const char* const stage_name[9] = {
+    "AIRSHIP", "DESERT", "FACTORY", "CARNIVAL", "SWAMP", "CAVE", "CLOCK TOWER", "RAFT", "ABYSS",
+};
 
 int vita_net_active(void);
 
@@ -91,16 +95,18 @@ extern volatile int vita_prof_on;        /* vita_prof.c */
 extern int rd_vgl_overlay_shown(void);
 extern int rd_gpu_tl;                    /* render/rd.c: the models turned and lit by the GPU */
 extern int rd_vgl_gpu_tl_ok;             /* render/rd_vgl.c: its pool and shader made */
-extern int rd_vgl_tl_mode;
-extern int vita_measure_busy(void);      /* vita_measure.c: the online plan's measure of the game's state */
-extern int vita_state_test_busy(void);   /* net_state.c: rollback's save and restore checked */
-extern void vita_state_test_start(void);
-extern void vita_measure_start(void);
-extern int net_stun_running(void);       /* net_stun.c: the online plan's NAT test */
-extern int net_stun_start(void);
-extern const char* net_stun_verdict(void);               /* render/rd_vgl.c: 1 the GPU's vertex shader, 2 expanded on the render thread */
+extern int rd_vgl_tl_mode;               /* render/rd_vgl.c: 1 the GPU's vertex shader, 2 expanded on the render thread */
+/* net_gekko.c: GekkoNet's stress session, N frames back each frame (ports/GEKKONET.md's phase 2) */
+extern void vita_gekko_stress_start(int n);
+extern void vita_gekko_stress_stop(void);
+extern int vita_gekko_stress_busy(void);
+extern const char* vita_gekko_stress_status(void);
 
-enum { IT_LIFE, IT_CPU1, IT_GAUGE, IT_STAGE, IT_BOSS, IT_STAFF, IT_LOGO, IT_ATTRACT, IT_OVERLAY, IT_PROFILE, IT_GPU_TL, IT_MEASURE, IT_ROLLBACK, IT_NETTEST, IT_RESTART, IT_CLOSE, ITEMS };
+enum { IT_LIFE, IT_CPU1, IT_GAUGE, IT_STAGE, IT_BOSS, IT_STAFF, IT_LOGO, IT_ATTRACT, IT_OVERLAY, IT_PROFILE, IT_GPU_TL,
+       IT_STRESS, IT_CLOSE, ITEMS };
+
+#define STRESS_MOST 8           /* net_state.c's ring keeps 10 saves: N + 1 of them in use */
+static int stress_back = 4;
 
 static int open, sel;
 static unsigned prev;
@@ -128,7 +134,8 @@ static void line_of(int i, char* buf, int n) {
         if (port_dbg_stage < 0) {
             snprintf(buf, n, "STAGE  < GAME'S >     X: APPLY");
         } else {
-            snprintf(buf, n, "STAGE  < %2d >         X: APPLY", port_dbg_stage);
+            snprintf(buf, n, "STAGE  < %2d %s%s >  X: APPLY", port_dbg_stage, stage_name[port_dbg_stage % 9],
+                     port_dbg_stage >= 9 ? " (ALT)" : "");
         }
         break;
     case IT_BOSS:
@@ -153,17 +160,15 @@ static void line_of(int i, char* buf, int n) {
         snprintf(buf, n, "MODELS ON THE GPU  %s", !rd_vgl_gpu_tl_ok ? "     N/A" : !rd_gpu_tl ? "     OFF" :
                                                   rd_vgl_tl_mode == 2 ? "EXPANDED" : "      ON");
         break;
-    case IT_MEASURE:
-        snprintf(buf, n, "MEASURE GAME STATE (LOG) %s", vita_measure_busy() ? "..." : "");
-        break;
-    case IT_ROLLBACK:
-        snprintf(buf, n, "ROLLBACK TEST (LOG) %s", vita_state_test_busy() ? "..." : "");
-        break;
-    case IT_NETTEST:
-        snprintf(buf, n, "NET TEST: %s", net_stun_verdict()[0] ? net_stun_verdict() : "STUN / NAT (LOG)");
-        break;
-    case IT_RESTART:
-        snprintf(buf, n, "RESTART THE GAME (TEST)");
+    case IT_STRESS:
+        /* LEFT/RIGHT: the frames taken back each frame; X starts it (in a fight) or stops it */
+        if (vita_gekko_stress_busy()) {
+            snprintf(buf, n, "STRESS %d: %s", stress_back, vita_gekko_stress_status());
+        } else if (vita_gekko_stress_status()[0] != 0) {
+            snprintf(buf, n, "STRESS < %d > %s", stress_back, vita_gekko_stress_status());
+        } else {
+            snprintf(buf, n, "ROLLBACK STRESS  < %d >   X: START", stress_back);
+        }
         break;
     case IT_CLOSE:
         snprintf(buf, n, "CLOSE");
@@ -269,24 +274,19 @@ static void act(int i, int dir) {
             }
         }
         break;
-    case IT_MEASURE:
-        /* in a fight: 10 s, the game stuttering at each sample (the RAM hashed) */
-        vita_measure_start();
-        snprintf(note, sizeof note, "MEASURING: 10 S, SEE MVC2.LOG");
-        break;
-    case IT_ROLLBACK:
-        /* in a fight, alone: 12 runs 3 s apart, the game stopping about half a second at each */
-        vita_state_test_start();
-        snprintf(note, sizeof note, "ROLLBACK TEST: 40 S, SEE MVC2.LOG");
-        break;
-    case IT_NETTEST:
-        if (net_stun_start()) {
-            snprintf(note, sizeof note, "NET TEST: A FEW SECONDS");
+    case IT_STRESS:
+        if (dir != 0) {
+            if (!vita_gekko_stress_busy()) {
+                stress_back += dir;
+                stress_back = stress_back < 1 ? STRESS_MOST : stress_back > STRESS_MOST ? 1 : stress_back;
+            }
+        } else if (vita_gekko_stress_busy()) {
+            vita_gekko_stress_stop();
+        } else {
+            /* in a fight, alone: the game slower while it runs (N frames run again each frame) */
+            vita_gekko_stress_start(stress_back);
+            snprintf(note, sizeof note, "STRESS: IN A FIGHT, SEE MVC2.LOG");
         }
-        break;
-    case IT_RESTART:
-        net_session_test_restart();     /* the AdHoc session's start of the program again, alone */
-        open = 0;
         break;
     case IT_CLOSE:
         open = 0;
@@ -318,7 +318,7 @@ int dbg_menu_poll(unsigned raw) {
     if (edge & DBG_DOWN) {
         sel = (sel + 1) % ITEMS;
     }
-    if ((edge & (DBG_LEFT | DBG_RIGHT)) && (sel <= IT_STAGE || sel == IT_OVERLAY)) {    /* settings, not actions */
+    if ((edge & (DBG_LEFT | DBG_RIGHT)) && (sel <= IT_STAGE || sel == IT_OVERLAY || sel == IT_STRESS)) {    /* settings, not actions */
         act(sel, edge & DBG_LEFT ? -1 : 1);
     }
     if (edge & DBG_CROSS) {

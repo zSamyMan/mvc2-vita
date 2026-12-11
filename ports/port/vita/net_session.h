@@ -24,7 +24,6 @@ void net_session_tick(uint64_t now_us);    /* the rooms' thread, each pass: the 
 /* the session over (the program started again on this console's own card and settings) */
 void net_session_end(const char* why);
 int net_session_state(void);
-void net_session_test_restart(void);   /* the debug menu's: the program started again, no session */
 
 /* the front end's main loop: before each frame (a start of the program asked for), and the frame's controls */
 void vita_net_before_frame(void);

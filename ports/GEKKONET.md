@@ -77,6 +77,26 @@ Cada fase termina com uma build testável e um critério de saída medido no log
    ao `net_state.c` por ficha, voltando N = 1..6 quadros a cada quadro, em luta e nos menus.
    *Saída:* nenhuma dessincronia em lutas longas, com hypers e nos 3 cenários pesados; save, load e resimulação
    medidos (ms médio e pior).
+
+   **Construída (2026-12-11), aguardando teste no console.**
+   - `vita/net_gekko.c`: a linha ROLLBACK STRESS `< N >` do menu de debug, com N de 1 a 8 (o anel guarda 10
+     saves). O `vita_state_frame` do `net_state.c` chama o teste enquanto ele está ligado.
+   - Etapas:
+     1. espera uma luta (as barras desenhadas);
+     2. liga o anel e passa 2 s aprendendo os blocos de RAM da luta;
+     3. roda a sessão de estresse.
+
+     Quando o conjunto de RAM cresce, a sessão é refeita depois que os blocos novos entram. O teste termina pelo
+     menu ou 3 s depois que as barras somem (fim da luta ou pausa).
+   - Cada slot do GekkoNet guarda só o número do quadro; o save fica no anel do `net_state.c`. A soma de cada save
+     é feita por pedaço (`vita_state_live_sums`: partes de data/bss, estáticos do port, trechos da RAM). Um quadro
+     refeito que sai diferente tem os pedaços que diferem nomeados no log.
+   - Log: linhas `stress:` a cada 10 s e no fim, com as dessincronias (contadas pelo GekkoNet e pelos pedaços) e
+     o custo médio e pior de save, soma, load, quadro refeito e trabalho total do quadro.
+   - Removidos do menu os testes antigos: MEASURE GAME STATE (`vita_measure.c`), ROLLBACK TEST, NET TEST STUN/NAT
+     (`net_stun.c`) e RESTART THE GAME.
+   - `sets_grow` agora aumenta os buffers dos saves antes de mudar a lista de trechos da RAM. Antes, se o
+     `realloc` falhasse, um save podia copiar além do buffer.
 3. **Adapter sobre o NET_LINK:** o tipo `NET_GEKKO`, a fila SPSC e o envio de qualquer thread. No relay MQTT, juntar
    os pacotes do GekkoNet de um quadro numa mensagem só (hoje o relay aceita um pacote por quadro). Os de
    sincronia e saúde não podem ser descartados.
