@@ -97,6 +97,24 @@ Cada fase termina com uma build testável e um critério de saída medido no log
      (`net_stun.c`) e RESTART THE GAME.
    - `sets_grow` agora aumenta os buffers dos saves antes de mudar a lista de trechos da RAM. Antes, se o
      `realloc` falhasse, um save podia copiar além do buffer.
+
+   **Primeiro teste (2026-12-11).** 8 testes com N = 2, 4 e 6: cerca de 11.900 quadros mostrados e 19.900 refeitos.
+   - **Determinismo:** nenhuma dessincronia durante a luta.
+   - **Uma exceção, no KO:** quadros 1137 e 1139 diferiram no bss `+EA1D4..+F1AA0`, que guarda o estado do
+     carregamento do jogo (`load_*`, `dma_ctrl`, `snd_ctrl`, `gd_drv_req`). Foi no mesmo instante em que os
+     arquivos da tela de vitória eram lidos do disco. O teste roda fora de sessão, com as leituras assíncronas
+     normais, e não no modo de quadro fixo do `dc_gd.c` (`NET_READ_FRAMES`).
+   - **Custos:**
+
+     | Operação | Média | Pior |
+     |---|---|---|
+     | Save | 2,0 ms | 3 ms |
+     | Load | 3,3 ms (N=2), 5,3 ms (N=4), 6,1 ms (N=6) | 8,4 ms |
+     | Quadro refeito | 2,6–3,3 ms | 5–7,8 ms |
+     | Somas por pedaço | 3,65 ms | — |
+
+     O load cresce com N; a suspeita é o `tex_undo`, que recarrega cada textura uma vez por quadro desfeito. As
+     somas por pedaço servem só ao teste.
 3. **Adapter sobre o NET_LINK:** o tipo `NET_GEKKO`, a fila SPSC e o envio de qualquer thread. No relay MQTT, juntar
    os pacotes do GekkoNet de um quadro numa mensagem só (hoje o relay aceita um pacote por quadro). Os de
    sincronia e saúde não podem ser descartados.
@@ -107,6 +125,40 @@ Cada fase termina com uma build testável e um critério de saída medido no log
    - ritmo fixo de 60 Hz como o front do 3DS: segura um quadro quando o lado está à frente, nunca acelera.
 
    *Saída:* partidas completas por rollback, sem dessincronia, nos dois consoles.
+   **Fases 3 e 4 construídas no modo por atraso (2026-12-11), aguardando teste com dois consoles.**
+   - `net_proto.h`: versão 11, com o pacote `P_GEKKO` no lugar do `P_INPUT`. O `net_room.c` entrega esses
+     pacotes ao `net_gekko_packet`.
+   - `net_gekko.c`, a sessão:
+     - adapter sobre o `net_room_send`, com uma fila (um escritor, um leitor) da thread das salas para a do jogo;
+     - janela de predição 0, `limited_saving`, slot de 16 bytes, timeout de desconexão de 5 s;
+     - atraso do host, igual nos dois lados;
+     - soma rolante: 1/64 do data/bss do jogo por quadro (`vita_net_sum_part`, os mesmos intervalos excluídos de
+       antes), comparada pelas checagens de saúde do GekkoNet;
+     - ritmo pela regra do `net_step`: segura um quadro quando o lado está adiantado em quase todo o atraso;
+     - log `netplay:` a cada 10 s e no fim da sessão.
+   - `net_session.c`: ficou só o ciclo de vida (início, fim, reinício, cartão, relógio, CONNECTION LOST, HUD
+     "PING/DELAY"). Saíram o anel de entradas, o reenvio, a espera, a sincronia de tempo, o rollback próprio e a
+     comparação de hash por pedaço. A caixa NETCODE em ROLLBACK joga por atraso por enquanto.
+   - `net_online.c`: no relay, os pacotes do GekkoNet de um quadro vão numa mensagem selada ("MV2B"); o receptor
+     os separa de novo.
+   - Teste de estresse:
+     - usa o modo de leitura de quadro fixo;
+     - qualquer operação de disco (abrir, ler, fechar, iniciar ou parar música) vira barreira: a sessão de estresse
+       é refeita depois dela;
+     - o log separa a cópia do load e o `tex_undo`;
+     - o `tex_undo` recarrega cada textura uma vez por load.
+
+   **NET LOOPBACK TEST (2026-12-11), para testar a sessão com um console só.**
+   - Linha `NET LOOPBACK < ping >` no menu de debug, com ping de 0, 20, 60, 120 ou 200 ms.
+   - Ele reinicia o programa numa sessão como host. O outro lado é uma segunda sessão GekkoNet (o convidado) numa
+     thread no núcleo 2, a 60 Hz, que não roda o jogo e joga o jogador 2 como o jogador 1 jogou 8 quadros antes.
+   - Rede simulada: metade do ping mais até 1/5 dele, fora de ordem, com 2% de perda.
+   - As checagens de saúde do lado simulado usam as somas que o jogo calculou. Se a soma de um quadro ainda não
+     existe, ele espera só lendo e enviando.
+   - Com o teste rodando, X corta o enlace: a sessão cai como se o outro console tivesse sumido, e aparece a tela
+     CONNECTION LOST.
+   - Não cobre o determinismo entre dois jogos nem o rádio real.
+
 5. **Atraso e janela:**
    - atraso de cada lado escolhido do ping no começo de cada luta, como o `net_delay = auto` do upstream;
    - janela de predição limitada pelo orçamento de CPU (ver riscos), começando em 6;
@@ -129,6 +181,26 @@ Cada fase termina com uma build testável e um critério de saída medido no log
    - números do GekkoNet no HUD de quadros (ping, quadros de correção);
    - relatório no fim da partida;
    - atualizar o `MULTIPLAYER.md`.
+
+## O que o 3DS do upstream ensina (2026-12-11)
+
+O 3DS **não faz rollback**. O `ctr_net.c` declara `lockstep = 1` e o `3DS.md` diz: "rollback costs more than a
+frame here". Ele joga só por atraso (janela de predição 0, nada é refeito) e exige um New 3DS. Se o outro lado
+pedir rollback, os dois jogam por atraso. O que o faz caber em 60 FPS:
+
+- **Nenhum save:** com `state_sums_only`, o slot do GekkoNet tem 16 bytes e a checagem de saúde pede só a soma.
+- **Soma rolante barata:** `state_sum_rolling` soma 1/256 da RAM e das variáveis do jogo a cada quadro. O GekkoNet
+  compara essa soma, e uma dessincronia encerra a partida com mensagem; não há ressincronização.
+- **Atraso pelo ping:** meia ida e volta + 4 ms + 8 ms de folga para pacotes do Wi-Fi que chegam atrasados, de 1 a
+  10 quadros. É o maior dos dois lados, decidido uma vez no começo da partida e mantido.
+- **Ritmo fixo:** a tela roda a 59,83 Hz. O lado mais rápido segura um quadro de vez em quando, distribuído por
+  igual, para seguir a taxa combinada, e nunca pula nem acelera quadros (`catches_up = 0`).
+- **A rede fora do quadro:** o socket roda numa thread no núcleo 2, e o `net_poll` lê os pacotes enquanto um
+  quadro é segurado ou espera a entrada do outro lado.
+
+O rollback do upstream existe só no PC, no Linux e no MiSTer. Ele ficou barato com o log de páginas
+(`state_undo.c`, com `mprotect`, cerca de 30 páginas de 4 KB escritas por quadro) e com a lista mínima de variáveis
+(`state_min.c`), e não copiando o estado inteiro.
 
 ## Riscos
 

@@ -101,12 +101,19 @@ extern void vita_gekko_stress_start(int n);
 extern void vita_gekko_stress_stop(void);
 extern int vita_gekko_stress_busy(void);
 extern const char* vita_gekko_stress_status(void);
+/* net_gekko.c: a session on this console alone, the other side made up, through a network of this ping */
+extern int vita_net_loopback_start(int ping_ms);
+extern void vita_net_loopback_cut(void);
+extern int vita_net_loopback_on(void);
+extern const char* vita_net_loopback_status(void);
 
 enum { IT_LIFE, IT_CPU1, IT_GAUGE, IT_STAGE, IT_BOSS, IT_STAFF, IT_LOGO, IT_ATTRACT, IT_OVERLAY, IT_PROFILE, IT_GPU_TL,
-       IT_STRESS, IT_CLOSE, ITEMS };
+       IT_STRESS, IT_LOOPBACK, IT_CLOSE, ITEMS };
 
 #define STRESS_MOST 8           /* net_state.c's ring keeps 10 saves: N + 1 of them in use */
 static int stress_back = 4;
+static const int loop_pings[] = { 0, 20, 60, 120, 200 };
+static int loop_pick = 2;
 
 static int open, sel;
 static unsigned prev;
@@ -168,6 +175,14 @@ static void line_of(int i, char* buf, int n) {
             snprintf(buf, n, "STRESS < %d > %s", stress_back, vita_gekko_stress_status());
         } else {
             snprintf(buf, n, "ROLLBACK STRESS  < %d >   X: START", stress_back);
+        }
+        break;
+    case IT_LOOPBACK:
+        /* LEFT/RIGHT: the made-up network's ping; X starts the session (the game starts again), then cuts the link */
+        if (vita_net_loopback_on()) {
+            snprintf(buf, n, "LOOPBACK %s", vita_net_loopback_status());
+        } else {
+            snprintf(buf, n, "NET LOOPBACK  < %3d MS >   X: START", loop_pings[loop_pick]);
         }
         break;
     case IT_CLOSE:
@@ -288,6 +303,21 @@ static void act(int i, int dir) {
             snprintf(note, sizeof note, "STRESS: IN A FIGHT, SEE MVC2.LOG");
         }
         break;
+    case IT_LOOPBACK:
+        if (dir != 0) {
+            if (!vita_net_loopback_on()) {
+                int k = (int)(sizeof loop_pings / sizeof loop_pings[0]);
+                loop_pick = (loop_pick + dir + k) % k;
+            }
+        } else if (vita_net_loopback_on()) {
+            vita_net_loopback_cut();
+            snprintf(note, sizeof note, "LINK CUT: LOST IN ABOUT 5 S");
+        } else if (vita_net_loopback_start(loop_pings[loop_pick])) {
+            open = 0;       /* the game starts again: its buttons are the game's */
+        } else {
+            snprintf(note, sizeof note, "NOT WHILE A SESSION IS ON");
+        }
+        break;
     case IT_CLOSE:
         open = 0;
         break;
@@ -318,7 +348,7 @@ int dbg_menu_poll(unsigned raw) {
     if (edge & DBG_DOWN) {
         sel = (sel + 1) % ITEMS;
     }
-    if ((edge & (DBG_LEFT | DBG_RIGHT)) && (sel <= IT_STAGE || sel == IT_OVERLAY || sel == IT_STRESS)) {    /* settings, not actions */
+    if ((edge & (DBG_LEFT | DBG_RIGHT)) && (sel <= IT_STAGE || sel == IT_OVERLAY || sel == IT_STRESS || sel == IT_LOOPBACK)) {    /* settings, not actions */
         act(sel, edge & DBG_LEFT ? -1 : 1);
     }
     if (edge & DBG_CROSS) {

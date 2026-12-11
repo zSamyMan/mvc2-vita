@@ -1,7 +1,7 @@
 /*
- * net_session.h  A Versus between two consoles (net_session.c, ports/MULTIPLAYER.md): both start the game's program
- * again at once from the host's memory card and settings, then run in lockstep, frame by frame, on each other's
- * controls.
+ * net_session.h  A Versus between two consoles (net_session.c, ports/MULTIPLAYER.md, ports/GEKKONET.md): both start
+ * the game's program again at once from the host's memory card and settings, then run GekkoNet's delay-based session
+ * (net_gekko.c) on each other's controls.
  */
 
 #ifndef NET_SESSION_H
@@ -13,20 +13,20 @@
 
 enum { NS_OFF, NS_BOOT, NS_VERSUS };    /* none; the game starting, on its way to VERSUS; the Versus on */
 
-/* from the rooms' thread: the session's start (the program started again at the main loop's next frame) and its
-   packets */
+/* from the rooms' thread: the session's start (the program started again at the main loop's next frame); its packets
+   go to net_gekko_packet */
 void net_session_begin(int host, uint32_t session, uint32_t clock, int unlock, int delay, const char* card_path);
 /* before it: the host's netcode (1 rollback) and whether the link is the internet's (the ONLINE boxes apply) */
 void net_session_netcode(int rollback, int online);
 int vita_net_rollback_wanted(void);     /* the ONLINE box's netcode, for the host to send */
-void net_session_packet(const void* buf, int len);
-void net_session_tick(uint64_t now_us);    /* the rooms' thread, each pass: the last input packet sent again */
+void net_gekko_packet(const void* buf, int len);     /* net_gekko.c */
 /* the session over (the program started again on this console's own card and settings) */
 void net_session_end(const char* why);
 int net_session_state(void);
+int net_session_ending(void);           /* the session over, the program not yet started again */
 
-/* the front end's main loop: before each frame (a start of the program asked for), and the frame's controls */
+/* the front end's main loop: before each frame (a start of the program asked for); the frame itself then runs through
+   net_state.c's vita_state_frame (net_gekko.c's in a session) */
 void vita_net_before_frame(void);
-void vita_net_input(HOST_INPUT* in);
 
 #endif

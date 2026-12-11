@@ -18,8 +18,8 @@
  *                   its own. Both then send PUNCH datagrams to each other's addresses until each hears that the other
  *                   heard it (the hole is open both ways), PUNCH_US at most; failing that, the RELAY: the packets
  *                   sealed into the other's inbox. The JOIN held meanwhile goes out once a way is had.
- *   the packets     to a slot: by the hole (UDP), or sealed into the broker (the session's controls at most one a
- *                   frame: each carries the last half second's, so only the newest counts)
+ *   the packets     to a slot: by the hole (UDP), or sealed into the broker (the session's GekkoNet messages
+ *                   bundled, one broker message a frame at most: none is dropped)
  *
  * The addresses only travel sealed, for the one console they are meant for. The broker's connection, its TLS and
  * its reads are on a thread of its own (the lobby's, core 2, low priority): net_room's thread and the game's only
@@ -61,7 +61,7 @@
 #define KNOCK_MOST_US 10000000ull
 #define PUNCH_EVERY_US 100000ull
 #define PUNCH_US 6000000ull
-#define RELAY_INPUT_US 16000ull     /* the session's controls through the broker: one a frame at most */
+#define RELAY_BUNDLE_US 16000ull    /* the session's GekkoNet messages through the broker: bundled, a frame apart */
 #define BEACON_EVERY_US 250000ull
 #define PEER_IDLE_US 30000000ull
 
@@ -103,10 +103,11 @@ typedef struct {
     uint64_t since, last_send, last_rx;
     uint8_t pending[DGRAM_MOST];    /* a datagram for it held until there is a way (the JOIN) */
     int pending_len;
-    /* the session's controls for the relay, the newest */
-    uint8_t input[DGRAM_MOST];
-    int input_len, input_dirty;
-    uint64_t input_at;
+    /* the session's GekkoNet messages for the relay, bundled ("MV2B", then each one's length in 2 bytes and its bytes):
+       none of them can be dropped, and a message to the broker each costs far more than one with several */
+    uint8_t bundle[DGRAM_MOST];
+    int bundle_len;
+    uint64_t bundle_at;
 } PEER;
 
 typedef struct {
@@ -271,6 +272,8 @@ static void inbox_topic(const char* id, char* out, int n) {
     snprintf(out, (size_t)n, ROOT "/inbox/%s", id);
 }
 
+static void bundle_flush(PEER* p, uint64_t t);
+
 /* a datagram for peer p by its way (under lock) */
 static void deliver(int slot, const uint8_t* data, int len) {
     PEER* p = &peers[slot];
@@ -278,10 +281,18 @@ static void deliver(int slot, const uint8_t* data, int len) {
         udp_to(p->ip, p->port, data, len);
     } else if (p->way == W_RELAY) {
         const NET_HEAD* h = (const NET_HEAD*)data;
-        if (len >= (int)sizeof(NET_HEAD) && h->type == P_INPUT) {
-            memcpy(p->input, data, (size_t)len);    /* the newest only: the lobby's thread sends it, a frame apart */
-            p->input_len = len;
-            p->input_dirty = 1;
+        if (len >= (int)sizeof(NET_HEAD) && h->type == P_GEKKO && len + 6 <= DGRAM_MOST) {
+            /* into the bundle the lobby's thread sends a frame apart (sent first when it would overflow) */
+            if (p->bundle_len + 2 + len > DGRAM_MOST) {
+                bundle_flush(p, now_us());
+            }
+            if (p->bundle_len == 0) {
+                memcpy(p->bundle, "MV2B", 4);
+                p->bundle_len = 4;
+            }
+            p->bundle[p->bundle_len] = (uint8_t)len, p->bundle[p->bundle_len + 1] = (uint8_t)(len >> 8);
+            memcpy(p->bundle + p->bundle_len + 2, data, (size_t)len);
+            p->bundle_len += 2 + len;
         } else {
             uint8_t m[MSG_HEAD + MSG_SEAL + DGRAM_MOST];
             char t[96];
@@ -289,6 +300,18 @@ static void deliver(int slot, const uint8_t* data, int len) {
             out_put(t, m, seal(m, M_RELAY, p->key, data, len), 0);
         }
     }
+}
+
+/* peer p's bundle sealed into its inbox (under lock) */
+static void bundle_flush(PEER* p, uint64_t t) {
+    uint8_t m[MSG_HEAD + MSG_SEAL + DGRAM_MOST];
+    char topic[96];
+    if (p->bundle_len <= 4) {
+        return;
+    }
+    inbox_topic(p->id, topic, sizeof topic);
+    out_put(topic, m, seal(m, M_RELAY, p->key, p->bundle, p->bundle_len), 0);
+    p->bundle_len = 0, p->bundle_at = t;
 }
 
 static void way_set(int slot, int way, const char* why) {
@@ -484,7 +507,20 @@ static void on_message(const char* topic, const uint8_t* m, unsigned len) {
                     way_set(slot, W_RELAY, "its packets came by the relay");
                 }
                 peers[slot].last_rx = now_us();
-                in_put(slot, body, n);
+                if (n >= 4 && memcmp(body, "MV2B", 4) == 0) {
+                    /* a bundle: each of its messages handed on as a datagram of its own */
+                    int at = 4;
+                    while (at + 2 <= n) {
+                        int k = body[at] | body[at + 1] << 8;
+                        if (k <= 0 || at + 2 + k > n) {
+                            break;
+                        }
+                        in_put(slot, body + at + 2, k);
+                        at += 2 + k;
+                    }
+                } else {
+                    in_put(slot, body, n);
+                }
                 break;
             }
         }
@@ -562,15 +598,11 @@ static int lobby_main(SceSize args, void* argp) {
             room_published = 0;
             host_log("online: this console's room taken out of the lobby");
         }
-        /* the session's controls through the relay, a frame apart */
+        /* the session's GekkoNet messages through the relay, bundled a frame apart */
         for (i = 0; i < PEERS; i++) {
             PEER* p = &peers[i];
-            if (p->used && p->way == W_RELAY && p->input_dirty && t - p->input_at >= RELAY_INPUT_US) {
-                uint8_t m[MSG_HEAD + MSG_SEAL + DGRAM_MOST];
-                char topic[96];
-                inbox_topic(p->id, topic, sizeof topic);
-                out_put(topic, m, seal(m, M_RELAY, p->key, p->input, p->input_len), 0);
-                p->input_dirty = 0, p->input_at = t;
+            if (p->used && p->way == W_RELAY && p->bundle_len > 4 && t - p->bundle_at >= RELAY_BUNDLE_US) {
+                bundle_flush(p, t);
             }
         }
         pthread_mutex_unlock(&lock);
@@ -805,7 +837,7 @@ static void tick(uint64_t t) {
         if ((p->way == W_DIRECT || p->way == W_RELAY || p->way == W_REFUSED) && t - p->since > PEER_IDLE_US &&
             t - p->last_rx > PEER_IDLE_US) {
             if (p->is_room) {
-                p->way = W_NONE, p->ip = 0, p->pending_len = 0, p->input_dirty = 0;
+                p->way = W_NONE, p->ip = 0, p->pending_len = 0, p->bundle_len = 0;
             } else {
                 p->used = 0;
             }

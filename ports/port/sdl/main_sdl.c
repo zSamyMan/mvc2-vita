@@ -938,9 +938,6 @@ int main(int argc, char** argv) {
         vita_net_before_frame();    /* an AdHoc session's start or end: the program started again */
 #endif
         read_input();
-#ifdef __vita__
-        vita_net_input(&input);     /* in a session: both consoles' controls for the frame, in lockstep */
-#endif
         if (switch_req || restart_req) {
             int other = switch_req;
             switch_req = restart_req = 0;

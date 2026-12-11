@@ -421,6 +421,7 @@ static void gd_account(const char* what, uint64_t t0, size_t bytes, int open) {
 #include <psp2/kernel/threadmgr.h>
 static SceUID vreq;
 int vita_net_active(void) __attribute__((weak));
+int vita_gekko_fixed_reads(void) __attribute__((weak));  /* vita/net_gekko.c: the rollback stress test's */
 #define NET_READ_FRAMES 6           /* an AdHoc session's reads: complete this many frames after they are asked for */
 static GDFS volatile due_gd;
 static unsigned due_frame;
@@ -1280,9 +1281,14 @@ void gdFsFinish(void) {
     }
 }
 
+/* the game's opens, closes and reads of the disc (and dc_adx.c's song starts and stops), counted: a frame with one
+   is one a rollback must not run again (vita/net_gekko.c), as the port's side of them isn't in a save */
+unsigned dc_disc_ops;
+
 GDFS gdFsOpen(const char* fname, void* dirrec) {
     int i;
     (void)dirrec;
+    dc_disc_ops++;
     for (i = 0; i < GD_MAX_OPEN; i++) {
         if (files[i].f == NULL) {
             GDFS gd = &files[i];
@@ -1341,6 +1347,7 @@ GDFS gdFsOpen(const char* fname, void* dirrec) {
 }
 
 void gdFsClose(GDFS gd) {
+    dc_disc_ops++;
     async_wait(gd);
 #ifdef __vita__
     if (gd == due_gd) {
@@ -1489,6 +1496,7 @@ static void read_sectors(GDFS gd, Sint32 nsct, void* buf) {
 }
 
 Sint32 gdFsRead(GDFS gd, Sint32 nsct, void* buf) {
+    dc_disc_ops++;
     if (gd == NULL || gd->f == NULL) {
         return -1;
     }
@@ -1519,6 +1527,7 @@ Sint32 gdFsRead(GDFS gd, Sint32 nsct, void* buf) {
 }
 
 Sint32 gdFsReqRd32(GDFS gd, Sint32 nsct, void* buf) {
+    dc_disc_ops++;
     if (gd == NULL || gd->f == NULL) {
         return -1;
     }
@@ -1555,7 +1564,7 @@ Sint32 gdFsReqRd32(GDFS gd, Sint32 nsct, void* buf) {
         /* in an AdHoc session (vita/net_session.c) the frames the game sees a read take must be the same on both
            consoles, whatever their memory cards do: a read is complete NET_READ_FRAMES after it is asked for (waited
            for then if need be), and the drive busy until then */
-        int net = vita_net_active && vita_net_active();
+        int net = (vita_net_active && vita_net_active()) || (vita_gekko_fixed_reads && vita_gekko_fixed_reads());
         if (net && due_gd != NULL) {
             if ((int)(host_frame() - due_frame) < 0) {
                 return 0;               /* the drive busy: asked again */
@@ -1594,6 +1603,13 @@ Sint32 gdFsSeek(GDFS gd, Sint32 offset, Sint32 origin) {
     gd->pos = base + (long)offset * GDD_SCT_SIZE;
     return GDD_ERR_OK;
 }
+
+#ifdef __vita__
+/* a read asked for in an AdHoc session (or the stress test) not yet complete at its frame */
+int dc_gd_read_due(void) {
+    return due_gd != NULL;
+}
+#endif
 
 Sint32 gdFsGetStat(GDFS gd) {
 #ifdef __vita__

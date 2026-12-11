@@ -10,7 +10,7 @@
  *
  * START VERSUS (the host's): SESSION with the host's settings, its memory card in 1 KB pieces (CARD, each acked),
  * the guest's READY once it has it whole, the host's GO (again until GO_ACK); then both start the session
- * (net_session.c), whose controls and hashes (INPUT) come through here.
+ * (net_session.c), whose GekkoNet messages (P_GEKKO, net_gekko.c) come through here.
  *
  * A room is refused unless both have the same PRESET, ASPECT_RATIO and build (the guest sees why in the list, the
  * host checks again). The thread answers as packets come, so a round trip never waits for the game's frame; the
@@ -452,9 +452,6 @@ static int net_main(SceSize args, void* argp) {
             rooms_update(t);
             last_rooms = t;
         }
-        if (state == NR_GO) {
-            net_session_tick(t);
-        }
         len = link->recv(&from, buf, sizeof buf);
         if (len <= 0) {
             sceKernelDelayThread(1000);
@@ -641,9 +638,9 @@ static int net_main(SceSize args, void* argp) {
                 net_session_begin(1, sync.id, sync.clock, sync.unlock, sync.delay, NULL);
             }
             break;
-        case P_INPUT:
+        case P_GEKKO:
             if (state == NR_GO && same(&from, &peer)) {
-                net_session_packet(buf, len);
+                net_gekko_packet(buf, len);
             }
             break;
         case P_LEAVE:

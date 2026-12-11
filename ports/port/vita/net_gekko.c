@@ -1,6 +1,6 @@
 /*
- * net_gekko.c  GekkoNet on the PS Vita (ports/GEKKONET.md). For now its phase 2: the debug menu's ROLLBACK STRESS N,
- * GekkoNet's stress session on this console alone.
+ * net_gekko.c  GekkoNet on the PS Vita (ports/GEKKONET.md): the session's frames (below, delay-based), and the debug
+ * menu's ROLLBACK STRESS N, GekkoNet's stress session on this console alone.
  *
  * Each frame the session takes the game back N frames (net_state.c's ring: the save of the frame N back put back),
  * runs those frames again on the same controls, unseen and unheard, saving each again, then runs the new frame. A
@@ -14,6 +14,10 @@
  *   warming   the ring on, 2 s of plain frames so that the RAM's set learns the fight's blocks
  *   running   the stress session; when the RAM's set has new blocks to take (which forgets every save), the session
  *             is made again after they join
+ *   barrier   a frame that opened, read or closed a disc file, or started or stopped a song (dc_disc_ops), is one no
+ *             load may go back past (the port's side of it isn't saved): the session let go, plain frames run until
+ *             the read asked for is complete (the session's reads, complete at a fixed frame: dc_gd.c), then the
+ *             session made again
  * It ends when asked, or 3 s after the gauges were last drawn (the fight over, a pause). mvc2.log's "stress:" lines
  * report every 10 s and at the end.
  */
@@ -40,8 +44,11 @@ void vita_state_live_sample(int pending);
 int vita_state_live_growing(void);
 int vita_state_live_sums(uint32_t frame, uint32_t* sum, int max);
 void vita_state_live_sum_name(int i, char* out, size_t n);
+void vita_state_live_load_parts(uint32_t* copy_us, uint32_t* tex_us, unsigned* reloads, unsigned* entries);
+extern unsigned dc_disc_ops;    /* dc_gd.c */
+int dc_gd_read_due(void);
 
-enum { ST_OFF, ST_ASKED, ST_WARMING, ST_RUNNING };
+enum { ST_OFF, ST_ASKED, ST_WARMING, ST_RUNNING, ST_BARRIER };
 
 #define WARM_FRAMES 120
 #define HUD_GRACE 180           /* frames without the gauges before the test ends */
@@ -54,7 +61,7 @@ enum { ST_OFF, ST_ASKED, ST_WARMING, ST_RUNNING };
 static volatile int asked_back, asked_stop;
 static int state = ST_OFF, back;
 static GekkoSession* gs;
-static unsigned warm_left, hud_gone, restarts;
+static unsigned warm_left, hud_gone, restarts, barriers;
 static char status[40];
 
 static struct {
@@ -64,8 +71,9 @@ static struct {
 
 /* this report's counts, and the whole test's */
 typedef struct {
-    unsigned shown, resims, saves, loads, desyncs, mine;
+    unsigned shown, resims, saves, loads, desyncs, mine, reloads, entries;
     uint64_t save_us, save_most, hash_us, hash_most, load_us, load_most, resim_us, resim_most, update_us, update_most;
+    uint64_t copy_us, copy_most, tex_us, tex_most;
 } STATS;
 static STATS now_st, all_st;
 
@@ -86,8 +94,10 @@ static void stats_add(STATS* a, const STATS* b) {
     a->desyncs += b->desyncs, a->mine += b->mine;
     a->save_us += b->save_us, a->hash_us += b->hash_us, a->load_us += b->load_us, a->resim_us += b->resim_us;
     a->update_us += b->update_us;
+    a->reloads += b->reloads, a->entries += b->entries, a->copy_us += b->copy_us, a->tex_us += b->tex_us;
 #define MOST(f) a->f = b->f > a->f ? b->f : a->f
-    MOST(save_most), MOST(hash_most), MOST(load_most), MOST(resim_most), MOST(update_most);
+    MOST(save_most), MOST(hash_most), MOST(load_most), MOST(resim_most), MOST(update_most), MOST(copy_most);
+    MOST(tex_most);
 #undef MOST
 }
 
@@ -97,13 +107,17 @@ static double avg_ms(uint64_t total, unsigned n) {
 
 static void report(const STATS* s, const char* what) {
     host_log("stress: %s, %d back: %u frames shown, %u run again, %u saves, %u loads; %u desyncs by GekkoNet, %u by "
-             "the pieces; %u sessions made again (the RAM's set grew)",
-             what, back, s->shown, s->resims, s->saves, s->loads, s->desyncs, s->mine, restarts);
+             "the pieces; the session made again %u times for the RAM's set, %u at the disc's barriers",
+             what, back, s->shown, s->resims, s->saves, s->loads, s->desyncs, s->mine, restarts, barriers);
     host_log("stress: %s: a save %.2f ms (the most %.2f) and its sums %.2f ms (%.2f), a load %.2f ms (%.2f), a frame run "
              "again %.2f ms (%.2f); each frame's whole work %.2f ms (the most %.2f)",
              what, avg_ms(s->save_us, s->saves), s->save_most / 1000.0, avg_ms(s->hash_us, s->saves),
              s->hash_most / 1000.0, avg_ms(s->load_us, s->loads), s->load_most / 1000.0, avg_ms(s->resim_us, s->resims),
              s->resim_most / 1000.0, avg_ms(s->update_us, s->shown), s->update_most / 1000.0);
+    host_log("stress: %s: a load's copies %.2f ms (the most %.2f), its textures put back %.2f ms (the most %.2f; %.1f "
+             "reloads a load, of %.1f journal entries)",
+             what, avg_ms(s->copy_us, s->loads), s->copy_most / 1000.0, avg_ms(s->tex_us, s->loads), s->tex_most / 1000.0,
+             s->loads ? (double)s->reloads / s->loads : 0.0, s->loads ? (double)s->entries / s->loads : 0.0);
 }
 
 static void session_end(void) {
@@ -135,9 +149,9 @@ static int session_make(void) {
 }
 
 static void stop(const char* why) {
-    if (state == ST_RUNNING || state == ST_WARMING) {
+    if (state == ST_RUNNING || state == ST_WARMING || state == ST_BARRIER) {
         stats_add(&all_st, &now_st);
-        if (state == ST_RUNNING) {
+        if (state != ST_WARMING) {
             report(&all_st, "the whole test");
         }
         host_log("stress: over (%s)", why);
@@ -256,6 +270,14 @@ static void stress_frame(HOST_INPUT* in) {
             }
             timed(&now_st.load_us, &now_st.load_most, t0);
             now_st.loads++;
+            {
+                uint32_t cu, tu;
+                unsigned rl, en;
+                vita_state_live_load_parts(&cu, &tu, &rl, &en);
+                now_st.copy_us += cu, now_st.tex_us += tu, now_st.reloads += rl, now_st.entries += en;
+                now_st.copy_most = cu > now_st.copy_most ? cu : now_st.copy_most;
+                now_st.tex_most = tu > now_st.tex_most ? tu : now_st.tex_most;
+            }
         }
     }
     se = gekko_session_events(gs, &n);
@@ -277,6 +299,12 @@ static void stress_frame(HOST_INPUT* in) {
             memset(&now_st, 0, sizeof now_st);
         }
     }
+}
+
+/* the session's way of reading the disc (each read complete a fixed number of frames after it is asked), while the
+   test is on: as a session's frames run again, the reads do */
+int vita_gekko_fixed_reads(void) {
+    return state == ST_WARMING || state == ST_RUNNING || state == ST_BARRIER;
 }
 
 int vita_gekko_stress_on(void) {
@@ -315,7 +343,7 @@ void vita_gekko_stress_frame(HOST_INPUT* in) {
         }
         memset(&now_st, 0, sizeof now_st);
         memset(&all_st, 0, sizeof all_st);
-        restarts = 0;
+        restarts = barriers = 0;
         warm_left = WARM_FRAMES;
         state = ST_WARMING;
         snprintf(status, sizeof status, "LEARNING THE FIGHT'S RAM");
@@ -337,8 +365,7 @@ void vita_gekko_stress_frame(HOST_INPUT* in) {
         }
         return;
     }
-    /* ST_RUNNING */
-    if (vita_state_live_growing()) {
+    if (state == ST_RUNNING && vita_state_live_growing()) {
         session_end();
         vita_state_live_release();
         restarts++;
@@ -348,8 +375,37 @@ void vita_gekko_stress_frame(HOST_INPUT* in) {
         }
         return;
     }
-    stress_frame(in);
-    if (state == ST_RUNNING) {
+    if (state == ST_BARRIER) {
+        /* plain frames until the disc is still a frame and no read waits for its frame */
+        unsigned ops = dc_disc_ops;
+        naomi_run_frame();
+        vita_state_live_sample(1);
+        hud_gone = host_hud_drawn() ? 0 : hud_gone + 1;
+        if (hud_gone >= HUD_GRACE) {
+            stop("the fight is over");
+        } else if (ops == dc_disc_ops && !dc_gd_read_due()) {
+            if (vita_state_live_growing()) {
+                vita_state_live_release();      /* no session holds a save: the set's new blocks join now */
+                restarts++;
+            }
+            if (!session_make()) {
+                stop("no GekkoNet session");
+                return;
+            }
+            state = ST_RUNNING;
+        }
+        return;
+    }
+    {
+        unsigned ops = dc_disc_ops;
+        stress_frame(in);
+        if (state == ST_RUNNING && (ops != dc_disc_ops || dc_gd_read_due())) {
+            session_end();      /* no load back past this frame */
+            barriers++;
+            state = ST_BARRIER;
+        }
+    }
+    if (state == ST_RUNNING || state == ST_BARRIER) {
         snprintf(status, sizeof status, "%u FRAMES  %u DESYNCS", all_st.shown + now_st.shown,
                  all_st.desyncs + now_st.desyncs + all_st.mine + now_st.mine);
         if (hud_gone >= HUD_GRACE) {
@@ -376,4 +432,653 @@ int vita_gekko_stress_busy(void) {
 
 const char* vita_gekko_stress_status(void) {
     return status;
+}
+
+/* ---- the session (net_session.c starts and ends it): GekkoNet's, delay-based, as the upstream 3DS plays ----
+
+   Its messages go through the rooms' link (net_room_send: AdHoc, the Wi-Fi network, the hole or the relay) as
+   P_GEKKO packets; the rooms' thread hands the other's to net_gekko_packet, which queues them (one writer, one
+   reader) for GekkoNet's receive on the game's thread. A frame's turn: this side's controls given, GekkoNet updated;
+   its advance runs the frame on both sides' controls, once both are in for it (the delay's frames ahead: no guess, no
+   frame run again). Until then the turn waits, reading the other's messages as they come (net_room's thread), and
+   gives up after a while (the other gone). The side whose frames run ahead by most of the delay holds a frame now
+   and then (net_play.c's net_step, as the 3DS and the MiSTer do), never more than one at a time.
+
+   The check: GekkoNet's health checks compare, every few frames, a rolling sum: the game's data and bss in 64 parts,
+   one hashed again each frame (net_session.c's vita_net_sum_part), the sum of the 64 the frame's. Out of step: the
+   session ends. */
+
+#include <stdlib.h>
+#include <psp2/display.h>
+
+#include "net_proto.h"
+#include "net_session.h"
+
+int net_room_send(const void* data, int len);
+uint32_t vita_net_sum_part(unsigned k);
+void net_gekko_close(void);
+int net_gekko_ping_ms(void);
+
+#define NG_SLOTS 128                /* messages queued from the rooms' thread */
+#define NG_START_US 30000000ull     /* the other side in step within this, after the program's start */
+#define NG_SILENT_US 8000000ull     /* no frame for this long: the other gone (GekkoNet's own timeout is 5 s) */
+#define NG_PARTS 64
+
+static struct {
+    int len;
+    uint8_t data[NET_GEKKO_MOST];
+} ng_q[NG_SLOTS];
+static volatile unsigned ng_head, ng_tail;
+static volatile uint32_t ng_session;        /* the session whose messages are taken (0: none) */
+static volatile int ng_open;
+
+static GekkoSession* ng;
+static int ng_local, ng_delay, ng_started, ng_over;
+static unsigned ng_events_seen;
+static uint64_t ng_since, ng_shown_at;
+static uint32_t ng_part[NG_PARTS], ng_sum;
+static double ng_debt;
+static GekkoNetResult* ng_got[NG_SLOTS];
+static char ng_peer[] = "peer";             /* the one other side's address, to GekkoNet */
+static struct {
+    unsigned frames, holds, waits, desyncs;
+    uint64_t wait_us, wait_most, sum_us;
+} ng_st;
+
+/* a GekkoNet message from the other side queued for the game's thread (one writer: the rooms' thread, or the
+   loopback test's) */
+static void ng_enqueue(const uint8_t* d, int n) {
+    unsigned h = ng_head;
+    if (!ng_open || n <= 0 || n > NET_GEKKO_MOST || h - ng_tail >= NG_SLOTS) {
+        return;
+    }
+    memcpy(ng_q[h % NG_SLOTS].data, d, (size_t)n);
+    ng_q[h % NG_SLOTS].len = n;
+    __sync_synchronize();
+    ng_head = h + 1;
+}
+
+/* the rooms' thread: a P_GEKKO packet from the other console */
+void net_gekko_packet(const void* buf, int len) {
+    const NET_GEKKO* p = buf;
+    if (len < (int)sizeof(NET_GEKKO) || p->h.magic != NET_MAGIC || p->h.version != NET_VERSION ||
+        p->session != ng_session) {
+        return;
+    }
+    ng_enqueue((const uint8_t*)buf + sizeof(NET_GEKKO), len - (int)sizeof(NET_GEKKO));
+}
+
+/* the loopback test's (below) */
+static int lb_on, lb_want;
+static void lb_push(int to_ghost, const void* data, int n);
+static void lb_begin(int delay);
+static void lb_end(void);
+static volatile int ng_last_frame = -1;    /* the last frame the game ran in the session */
+static volatile uint32_t lb_sum[256], lb_sum_frame[256];
+static volatile uint16_t lb_pad[64];
+static volatile unsigned lb_pad_w;
+
+static void ng_send(GekkoNetAddress* to, const char* data, int n) {
+    uint8_t b[sizeof(NET_GEKKO) + NET_GEKKO_MOST];
+    NET_GEKKO* p = (NET_GEKKO*)b;
+    static uint32_t seq;
+    (void)to;
+    if (n <= 0 || n > NET_GEKKO_MOST) {
+        return;
+    }
+    if (lb_on) {
+        lb_push(1, data, n);    /* to the loopback test's other side */
+        return;
+    }
+    memset(p, 0, sizeof *p);
+    p->h.magic = NET_MAGIC, p->h.version = NET_VERSION, p->h.type = P_GEKKO, p->h.seq = ++seq;
+    p->session = ng_session;
+    memcpy(b + sizeof *p, data, (size_t)n);
+    net_room_send(b, (int)sizeof *p + n);
+}
+
+static GekkoNetResult** ng_receive(int* length) {
+    int k = 0;
+    while (ng_tail != ng_head && k < NG_SLOTS) {
+        unsigned t = ng_tail;
+        GekkoNetResult* r = malloc(sizeof *r);
+        void* d = malloc((size_t)ng_q[t % NG_SLOTS].len);
+        void* a = malloc(sizeof ng_peer - 1);
+        __sync_synchronize();
+        if (r == NULL || d == NULL || a == NULL) {
+            free(r), free(d), free(a);
+            break;
+        }
+        memcpy(d, ng_q[t % NG_SLOTS].data, (size_t)ng_q[t % NG_SLOTS].len);
+        memcpy(a, ng_peer, sizeof ng_peer - 1);
+        r->addr.data = a, r->addr.size = sizeof ng_peer - 1;
+        r->data = d, r->data_len = (unsigned)ng_q[t % NG_SLOTS].len;
+        ng_got[k++] = r;
+        __sync_synchronize();
+        ng_tail = t + 1;
+    }
+    *length = k;
+    return ng_got;
+}
+
+static void ng_free(void* p) {
+    free(p);
+}
+
+static GekkoNetAdapter ng_adapter = { ng_send, ng_receive, ng_free };
+
+/* the game thread, as the program starts again for a session (net_session.c) */
+void net_gekko_open(int host, uint32_t session, int delay) {
+    GekkoConfig c;
+    GekkoNetAddress a;
+    net_gekko_close();
+    memset(&c, 0, sizeof c);
+    c.num_players = 2;
+    c.input_size = 2;               /* the JVS switches' low 16 bits, as the game reads them */
+    c.state_size = 16;              /* nothing saved: the health checks' sums alone */
+    c.max_input_prediction_window = 0;
+    c.limited_saving = true;
+    c.desync_detection = true;
+    if (!gekko_create(&ng, GekkoGameSession)) {
+        host_log("netplay: no GekkoNet session");
+        net_session_end("GekkoNet's session couldn't be made");
+        return;
+    }
+    gekko_start(ng, &c);
+    gekko_net_adapter_set(ng, &ng_adapter);
+    a.data = ng_peer, a.size = sizeof ng_peer - 1;
+    if (host) {
+        ng_local = gekko_add_actor(ng, GekkoLocalPlayer, NULL);
+        gekko_add_actor(ng, GekkoRemotePlayer, &a);
+    } else {
+        gekko_add_actor(ng, GekkoRemotePlayer, &a);
+        ng_local = gekko_add_actor(ng, GekkoLocalPlayer, NULL);
+    }
+    ng_delay = delay;
+    gekko_set_local_delay(ng, ng_local, (unsigned char)delay);
+    gekko_set_disconnect_timeout(ng, 5000);
+    ng_started = ng_over = 0, ng_events_seen = 0;
+    ng_since = us(), ng_shown_at = 0;
+    memset(ng_part, 0, sizeof ng_part);
+    ng_sum = 0, ng_debt = 0;
+    memset(&ng_st, 0, sizeof ng_st);
+    ng_tail = ng_head;
+    ng_session = session;
+    __sync_synchronize();
+    ng_last_frame = -1;
+    ng_open = 1;
+    host_log("netplay: GekkoNet session as player %d, delay-based, %d frames of delay", host ? 1 : 2, delay);
+    if (lb_want) {
+        lb_begin(delay);
+    }
+}
+
+static void ng_report(const char* what) {
+    host_log("netplay: %s: %u frames, %u held to keep level, %u waits over 1 ms (%.1f ms in all, the worst %.1f), the "
+             "sums %.3f ms a frame; %u desyncs; ping %d ms",
+             what, ng_st.frames, ng_st.holds, ng_st.waits, ng_st.wait_us / 1000.0, ng_st.wait_most / 1000.0,
+             ng_st.frames ? ng_st.sum_us / 1000.0 / ng_st.frames : 0.0, ng_st.desyncs, net_gekko_ping_ms());
+}
+
+void net_gekko_close(void) {
+    if (ng == NULL) {
+        return;
+    }
+    ng_report("the session's end");
+    lb_end();
+    ng_open = 0;
+    __sync_synchronize();
+    gekko_destroy(&ng);
+    ng_session = 0;
+}
+
+int vita_gekko_net_on(void) {
+    return ng != NULL;
+}
+
+int net_gekko_ping_ms(void) {
+    GekkoNetworkStats s;
+    if (ng == NULL || !ng_started) {
+        return -1;
+    }
+    memset(&s, 0, sizeof s);
+    gekko_network_stats(ng, ng_local == 0 ? 1 : 0, &s);
+    return s.avg_ping > 0 ? (int)(s.avg_ping + 0.5f) : (int)s.last_ping;
+}
+
+static void ng_end(const char* why) {
+    if (!ng_over) {
+        ng_over = 1;
+        net_session_end(why);
+    }
+}
+
+/* GekkoNet's session events since the last look */
+static void ng_events(void) {
+    int n, i;
+    GekkoSessionEvent** se = gekko_session_events(ng, &n);
+    if ((unsigned)n < ng_events_seen) {
+        ng_events_seen = 0;     /* a new update's list */
+    }
+    for (i = (int)ng_events_seen; i < n; i++) {
+        switch (se[i]->type) {
+        case GekkoPlayerConnected:
+            host_log("netplay: player %d connected", se[i]->data.connected.handle + 1);
+            break;
+        case GekkoSessionStarted:
+            host_log("netplay: in step after %.0f ms", (us() - ng_since) / 1000.0);
+            ng_started = 1;
+            ng_shown_at = us();
+            break;
+        case GekkoPlayerDisconnected:
+            host_log("netplay: player %d left", se[i]->data.disconnected.handle + 1);
+            ng_end("the other console stopped answering");
+            break;
+        case GekkoDesyncDetected:
+            ng_st.desyncs++;
+            host_log("netplay: frame %d differs: %08X here, %08X there (the part hashed then: %d of 64)",
+                     se[i]->data.desynced.frame, se[i]->data.desynced.local_checksum,
+                     se[i]->data.desynced.remote_checksum, se[i]->data.desynced.frame % NG_PARTS);
+            ng_end("the two games went out of step");
+            break;
+        default:
+            break;
+        }
+    }
+    ng_events_seen = (unsigned)n;
+}
+
+/* a frame's time with the other side's messages read as they come (the frame left out) */
+static void ng_hold(void) {
+    ng_st.holds++;
+    sceDisplayWaitVblankStart();
+    gekko_network_poll(ng);
+    ng_events();
+}
+
+/* the main loop's frame in a session (net_state.c's vita_state_frame) */
+void vita_gekko_net_frame(HOST_INPUT* in) {
+    unsigned char mine[2];
+    uint16_t own = (uint16_t)in->player[0];     /* this console's pad, whichever side it plays */
+    uint64_t t0 = us();
+    int waited = 0;
+    if (ng_over || net_session_ending()) {
+        naomi_run_frame();      /* the program starts again before the next */
+        return;
+    }
+    /* ahead by most of the delay, a frame left out now and then (net_step's rule) */
+    if (ng_started) {
+        float ahead = gekko_frames_ahead(ng), from = ng_delay > 1 ? (float)ng_delay - 0.5f : 0.75f;
+        ahead = ahead > 4 ? 4 : ahead < -4 ? -4 : ahead;
+        ng_debt = ahead >= from ? ng_debt + 0.01 * ahead : 0;
+        if (ng_debt >= 1) {
+            ng_debt -= 1;
+            ng_hold();
+            return;
+        }
+    }
+    mine[0] = (unsigned char)own, mine[1] = (unsigned char)(own >> 8);
+    lb_pad[lb_pad_w % 64] = own;    /* the loopback test's other side plays this, a few frames later */
+    lb_pad_w++;
+    for (;;) {
+        GekkoGameEvent** ev;
+        int n, i, ran = 0;
+        uint64_t t;
+        gekko_add_local_input(ng, ng_local, mine);    /* the first for a frame counts, the rest are dropped */
+        ev = gekko_update_session(ng, &n);
+        ng_events_seen = 0;
+        for (i = 0; i < n; i++) {
+            GekkoGameEvent* e = ev[i];
+            if (e->type == GekkoAdvanceEvent) {
+                const unsigned char* p = e->data.adv.inputs;
+                unsigned f = (unsigned)e->data.adv.frame;
+                uint64_t s0;
+                in->player[0] = p[0] | (uint32_t)p[1] << 8;
+                in->player[1] = p[2] | (uint32_t)p[3] << 8;
+                in->coin = 0, in->test = 0;
+                naomi_run_frame();
+                s0 = us();
+                ng_part[f % NG_PARTS] = vita_net_sum_part(f % NG_PARTS);
+                {
+                    uint32_t h = 2166136261u;
+                    int k;
+                    for (k = 0; k < NG_PARTS; k++) {
+                        h = (h ^ ng_part[k]) * 16777619u;
+                    }
+                    ng_sum = h;
+                }
+                lb_sum[f % 256] = ng_sum;
+                __sync_synchronize();
+                lb_sum_frame[f % 256] = f;
+                ng_last_frame = (int)f;
+                ng_st.sum_us += us() - s0;
+                ng_st.frames++;
+                ng_shown_at = us();
+                ran = 1;
+            } else if (e->type == GekkoSaveEvent) {
+                *e->data.save.state_len = 0;
+                *e->data.save.checksum = ng_sum;
+            } else if (e->type == GekkoLoadEvent) {
+                host_log("netplay: GekkoNet asked for a load in a delay-based session (frame %d)", e->data.load.frame);
+                ng_end("the session went wrong");
+            }
+        }
+        ng_events();
+        if (ran || ng_over) {
+            break;
+        }
+        /* waiting: for the other side's controls, or for the session to be in step */
+        t = us();
+        if (ng_started ? t - ng_shown_at > NG_SILENT_US : t - ng_since > NG_START_US) {
+            host_log("netplay: %s", ng_started ? "no frame for 8 s" : "not in step after 30 s");
+            ng_end("the other console stopped answering");
+            break;
+        }
+        waited = 1;
+        sceKernelDelayThread(300);
+        gekko_network_poll(ng);
+        ng_events();
+        if (ng_over) {
+            break;
+        }
+    }
+    if (ng_over && !waited) {
+        return;
+    }
+    if (waited && ng_started) {
+        uint64_t w = us() - t0;
+        if (w > 1000) {
+            ng_st.waits++;
+            ng_st.wait_us += w;
+            ng_st.wait_most = w > ng_st.wait_most ? w : ng_st.wait_most;
+        }
+    }
+    if (ng_st.frames != 0 && ng_st.frames % 600 == 0 && ng_shown_at >= t0) {
+        ng_report("the last 10 s");
+        {
+            unsigned f = ng_st.frames, d = ng_st.desyncs;
+            memset(&ng_st, 0, sizeof ng_st);
+            ng_st.frames = f, ng_st.desyncs = d;
+        }
+    }
+}
+
+/* ---- the debug menu's NET LOOPBACK TEST: a session on this console alone ----
+
+   The session as two consoles play it (the program started again, GekkoNet's turns, the delay, the holds, the
+   checks, the HUD), the other side made up on a thread of its own (core 2): a second GekkoNet session, the guest,
+   that runs no game, its turns at 60 Hz. It plays player 2 as player 1 played 8 frames before, so that both choose
+   their fighters and the fight goes on. Between the two, a made-up network: each message held for half the ping
+   and up to a fifth of it more (out of order, as UDP may), 2% of them lost. Its health checks give the sums the game
+   made for the same frames: a frame's sum not made yet, the other side waits for it (it reads and sends meanwhile).
+   CUT THE LINK drops every message from then on: the session ends as when the other console is gone. */
+
+#include <psp2/kernel/threadmgr.h>
+
+#define LB_POOL 256
+#define LB_BYTES 512            /* a message's bytes at most through the made-up network (more is dropped, counted) */
+#define LB_LAG 8
+
+typedef struct {
+    int used, to_ghost, len;
+    uint64_t due;
+    uint8_t data[LB_BYTES];
+} LB_PKT;
+
+static LB_PKT* lb_pool;
+static SceUID lb_mutex = -1, lb_thread = -1;
+static volatile int lb_stop, lb_cut;
+static int lb_ping;
+static GekkoSession* lb_gs;
+static GekkoNetResult* lb_got[LB_POOL];
+static uint32_t lb_rand = 0x2545F491u;
+static unsigned lb_frames, lb_sent, lb_lost, lb_big, lb_full, lb_sum_waits;
+static unsigned* lb_pending_sum;    /* a health check's sum to fill, for frame lb_pending_frame */
+static int lb_pending_frame;
+static char lb_text[40];
+static char lb_host[] = "host";
+
+static uint32_t lb_next_rand(void) {
+    lb_rand ^= lb_rand << 13, lb_rand ^= lb_rand >> 17, lb_rand ^= lb_rand << 5;
+    return lb_rand;
+}
+
+/* a message into the made-up network, either way (any thread) */
+static void lb_push(int to_ghost, const void* data, int n) {
+    int i;
+    if (lb_pool == NULL) {
+        return;
+    }
+    sceKernelLockMutex(lb_mutex, 1, NULL);
+    lb_sent++;
+    if (lb_cut || lb_next_rand() % 100 < 2) {
+        lb_lost++;
+    } else if (n > LB_BYTES) {
+        lb_big++;
+    } else {
+        for (i = 0; i < LB_POOL && lb_pool[i].used; i++) {
+        }
+        if (i == LB_POOL) {
+            lb_full++;
+        } else {
+            uint64_t half = (uint64_t)lb_ping * 500u, jitter = (uint64_t)lb_ping * 200u;
+            lb_pool[i].used = 1, lb_pool[i].to_ghost = to_ghost, lb_pool[i].len = n;
+            lb_pool[i].due = us() + half + (jitter ? lb_next_rand() % jitter : 0);
+            memcpy(lb_pool[i].data, data, (size_t)n);
+        }
+    }
+    sceKernelUnlockMutex(lb_mutex, 1);
+}
+
+static void lb_send(GekkoNetAddress* to, const char* data, int n) {
+    (void)to;
+    lb_push(0, data, n);
+}
+
+/* the other side's GekkoNet receives the messages due for it */
+static GekkoNetResult** lb_receive(int* length) {
+    uint64_t now = us();
+    int i, k = 0;
+    sceKernelLockMutex(lb_mutex, 1, NULL);
+    for (i = 0; i < LB_POOL && k < LB_POOL; i++) {
+        LB_PKT* q = &lb_pool[i];
+        GekkoNetResult* r;
+        void *d, *a;
+        if (!q->used || !q->to_ghost || q->due > now) {
+            continue;
+        }
+        r = malloc(sizeof *r), d = malloc((size_t)q->len), a = malloc(sizeof lb_host - 1);
+        if (r == NULL || d == NULL || a == NULL) {
+            free(r), free(d), free(a);
+            break;
+        }
+        memcpy(d, q->data, (size_t)q->len);
+        memcpy(a, lb_host, sizeof lb_host - 1);
+        r->addr.data = a, r->addr.size = sizeof lb_host - 1;
+        r->data = d, r->data_len = (unsigned)q->len;
+        lb_got[k++] = r;
+        q->used = 0;
+    }
+    sceKernelUnlockMutex(lb_mutex, 1);
+    *length = k;
+    return lb_got;
+}
+
+static GekkoNetAdapter lb_adapter = { lb_send, lb_receive, ng_free };
+
+/* the game's sum for frame f, if it ran it yet. GekkoNet's first save is frame -1, before any frame runs (the
+   state the session starts from): the game's side gave it the sum as it was then, 0 */
+static int lb_sum_of(int frame, unsigned* sum) {
+    unsigned f = (unsigned)frame;
+    if (frame < 0) {
+        *sum = 0;
+        return 1;
+    }
+    if (lb_sum_frame[f % 256] != f || ng_last_frame < frame) {
+        return 0;
+    }
+    __sync_synchronize();
+    *sum = lb_sum[f % 256];
+    return 1;
+}
+
+/* a turn of the other side */
+static void lb_turn(void) {
+    unsigned char in[2];
+    uint16_t pad = lb_pad[(lb_pad_w - LB_LAG) % 64];
+    GekkoGameEvent** ev;
+    int n, i;
+    in[0] = (unsigned char)pad, in[1] = (unsigned char)(pad >> 8);
+    gekko_add_local_input(lb_gs, 1, in);
+    if (lb_pending_sum != NULL) {
+        unsigned sum;
+        if (!lb_sum_of(lb_pending_frame, &sum)) {
+            lb_sum_waits++;
+            gekko_network_poll(lb_gs);  /* read and sent, not advanced: the check would go out without its sum */
+            return;
+        }
+        *lb_pending_sum = sum;
+        lb_pending_sum = NULL;
+    }
+    ev = gekko_update_session(lb_gs, &n);
+    for (i = 0; i < n; i++) {
+        GekkoGameEvent* e = ev[i];
+        if (e->type == GekkoAdvanceEvent) {
+            lb_frames++;
+        } else if (e->type == GekkoSaveEvent) {
+            int f = e->data.save.frame;
+            *e->data.save.state_len = 0;
+            if (!lb_sum_of(f, e->data.save.checksum)) {
+                *e->data.save.checksum = 0;
+                lb_pending_sum = e->data.save.checksum, lb_pending_frame = f;
+            }
+        }
+    }
+}
+
+static int lb_main(SceSize args, void* argp) {
+    uint64_t next = us();
+    (void)args, (void)argp;
+    while (!lb_stop) {
+        uint64_t now = us();
+        int i;
+        /* the messages due for the game's side */
+        sceKernelLockMutex(lb_mutex, 1, NULL);
+        for (i = 0; i < LB_POOL; i++) {
+            LB_PKT* q = &lb_pool[i];
+            if (q->used && !q->to_ghost && q->due <= now) {
+                ng_enqueue(q->data, q->len);
+                q->used = 0;
+            }
+        }
+        sceKernelUnlockMutex(lb_mutex, 1);
+        if (now >= next) {
+            next += 16683;
+            if (now > next + 100000) {
+                next = now + 16683;     /* fallen far behind: no turns run back to back to catch up */
+            }
+            lb_turn();
+        }
+        sceKernelDelayThread(1000);
+    }
+    return sceKernelExitDeleteThread(0);
+}
+
+static void lb_begin(int delay) {
+    GekkoConfig c;
+    GekkoNetAddress a;
+    lb_pool = calloc(LB_POOL, sizeof *lb_pool);
+    lb_mutex = sceKernelCreateMutex("netloop", 0, 0, NULL);
+    if (lb_pool == NULL || lb_mutex < 0 || !gekko_create(&lb_gs, GekkoGameSession)) {
+        host_log("netplay: the loopback test couldn't start");
+        lb_end();
+        ng_end("the loopback test couldn't start");
+        return;
+    }
+    memset(&c, 0, sizeof c);
+    c.num_players = 2;
+    c.input_size = 2;
+    c.state_size = 16;
+    c.max_input_prediction_window = 0;
+    c.limited_saving = true;
+    c.desync_detection = true;
+    gekko_start(lb_gs, &c);
+    gekko_net_adapter_set(lb_gs, &lb_adapter);
+    a.data = lb_host, a.size = sizeof lb_host - 1;
+    gekko_add_actor(lb_gs, GekkoRemotePlayer, &a);
+    gekko_add_actor(lb_gs, GekkoLocalPlayer, NULL);
+    gekko_set_local_delay(lb_gs, 1, (unsigned char)delay);
+    gekko_set_disconnect_timeout(lb_gs, 5000);
+    lb_frames = lb_sent = lb_lost = lb_big = lb_full = lb_sum_waits = 0;
+    lb_pending_sum = NULL;
+    lb_stop = 0, lb_cut = 0;
+    lb_on = 1;
+    lb_thread = sceKernelCreateThread("netloop", lb_main, 165, 64 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
+    if (lb_thread < 0 || sceKernelStartThread(lb_thread, 0, NULL) < 0) {
+        host_log("netplay: the loopback test's thread couldn't start");
+        lb_end();
+        ng_end("the loopback test couldn't start");
+        return;
+    }
+    snprintf(lb_text, sizeof lb_text, "%d MS  X: CUT THE LINK", lb_ping);
+    host_log("netplay: the loopback test: a ping of %d ms (up to %d ms more), 2%% of the messages lost, player 2 as "
+             "player 1 %d frames later", lb_ping, lb_ping / 5, LB_LAG);
+}
+
+static void lb_end(void) {
+    if (lb_thread >= 0) {
+        lb_stop = 1;
+        sceKernelWaitThreadEnd(lb_thread, NULL, NULL);
+        lb_thread = -1;
+    }
+    if (lb_on) {
+        host_log("netplay: the loopback test over: the other side ran %u frames; %u messages, %u lost, %u too big, %u "
+                 "with no room; %u turns waited for a sum", lb_frames, lb_sent, lb_lost, lb_big, lb_full,
+                 lb_sum_waits);
+    }
+    lb_on = 0, lb_want = 0;
+    if (lb_gs != NULL) {
+        gekko_destroy(&lb_gs);
+    }
+    if (lb_mutex >= 0) {
+        sceKernelDeleteMutex(lb_mutex);
+        lb_mutex = -1;
+    }
+    free(lb_pool);
+    lb_pool = NULL;
+    snprintf(lb_text, sizeof lb_text, "OVER: SEE MVC2.LOG");
+}
+
+/* the debug menu's: the test started with this ping (0 when a session is on already) */
+void net_session_loopback(int delay);
+
+int vita_net_loopback_start(int ping_ms) {
+    int delay;
+    if (vita_net_active() || lb_want) {
+        return 0;
+    }
+    lb_ping = ping_ms;
+    lb_want = 1;
+    /* the delay as the rooms pick it from the round trip (net_room.c) */
+    delay = (ping_ms / 2 + 16) / 17 + 1;
+    delay = delay < NET_DELAY_MIN ? NET_DELAY_MIN : delay > NET_DELAY_MAX ? NET_DELAY_MAX : delay;
+    snprintf(lb_text, sizeof lb_text, "%d MS  STARTING", ping_ms);
+    net_session_loopback(delay);
+    return 1;
+}
+
+void vita_net_loopback_cut(void) {
+    if (lb_on && !lb_cut) {
+        lb_cut = 1;
+        snprintf(lb_text, sizeof lb_text, "%d MS  LINK CUT", lb_ping);
+        host_log("netplay: the loopback test's link cut");
+    }
+}
+
+int vita_net_loopback_on(void) {
+    return lb_on || lb_want;
+}
+
+const char* vita_net_loopback_status(void) {
+    return lb_text;
 }

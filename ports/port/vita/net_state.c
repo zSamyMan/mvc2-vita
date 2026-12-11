@@ -363,11 +363,18 @@ static uint32_t block_hash(const uint32_t* p) {
 }
 
 
-/* the main loop's frame: naomi_run_frame, or the debug menu's rollback stress test's frames (net_gekko.c) */
+/* the main loop's frame: naomi_run_frame; in a session, GekkoNet's turn; or the debug menu's rollback stress test's
+   frames (net_gekko.c) */
 int vita_gekko_stress_on(void);
 void vita_gekko_stress_frame(HOST_INPUT* in);
+int vita_gekko_net_on(void);
+void vita_gekko_net_frame(HOST_INPUT* in);
 
 void vita_state_frame(HOST_INPUT* in) {
+    if (vita_gekko_net_on()) {
+        vita_gekko_net_frame(in);
+        return;
+    }
     if (vita_gekko_stress_on()) {
         vita_gekko_stress_frame(in);
         return;
@@ -602,16 +609,26 @@ int vita_state_live_save(uint32_t frame) {
     return 1;
 }
 
-static void tex_undo(uint32_t frame);
+static unsigned tex_undo(uint32_t frame, unsigned* entries);
+
+/* the last load's parts: the copies, the textures put back (and how many reloads, of how many of the journal's) */
+static uint32_t load_copy_us, load_tex_us;
+static unsigned load_reloads, load_entries;
+
+void vita_state_live_load_parts(uint32_t* copy_us, uint32_t* tex_us, unsigned* reloads, unsigned* entries) {
+    *copy_us = load_copy_us, *tex_us = load_tex_us, *reloads = load_reloads, *entries = load_entries;
+}
 
 /* frame's save put back (the game thread's own when it is woken for the next frame): 0 without one */
 int vita_state_live_load(uint32_t frame) {
     SNAP* s = snap_of(frame);
     uint8_t* o;
+    uint64_t t0, t1;
     int k;
     if (s == NULL) {
         return 0;
     }
+    t0 = sceKernelGetProcessTimeWide();
     for (k = 0, o = s->span; k < nparts; o += parts[k].len, k++) {
         copy_fast(parts[k].at, o, parts[k].len);
     }
@@ -620,7 +637,10 @@ int vita_state_live_load(uint32_t frame) {
         copy_fast((void*)(uintptr_t)(NAOMI_RAM_BASE + runs[k].first * RAM_BLOCK), o, (size_t)runs[k].n * RAM_BLOCK);
     }
     /* the board's frame count is back to the saved frame's: the reloads made in the frames after it undone */
-    tex_undo(host_frame() + 1);
+    t1 = sceKernelGetProcessTimeWide();
+    load_reloads = tex_undo(host_frame() + 1, &load_entries);
+    load_copy_us = (uint32_t)(t1 - t0);
+    load_tex_us = (uint32_t)(sceKernelGetProcessTimeWide() - t1);
     restore_from = &s->th;
     want_restore = 1;
     return 1;
@@ -795,21 +815,45 @@ void vita_state_tex_reload(int index, const void* texels) {
     tex_src[index] = texels;
 }
 
-/* the reloads of frame and after undone, the latest first (each texture back to the texels it had before) */
-static void tex_undo(uint32_t frame) {
-    tex_undoing = 1;
+/* the reloads of frame and after undone: each texture reloaded once, with the texels it had before the first of
+   them (the journal walked from the latest, the earliest's "before" kept); the reloads made, the entries undone in
+   *entries. A texture reloaded each frame is reloaded once, not once a frame taken back */
+static uint32_t tex_seen[0x1000], tex_seen_no;
+static const void* tex_back[0x1000];
+static uint16_t tex_touched[TEX_JOURNAL];
+
+static unsigned tex_undo(uint32_t frame, unsigned* entries) {
+    unsigned n = 0, i, reloads = 0;
+    *entries = 0;
+    if (++tex_seen_no == 0) {
+        memset(tex_seen, 0, sizeof tex_seen);
+        tex_seen_no = 1;
+    }
     while (tex_n > 0) {
         unsigned k = (tex_head + tex_n - 1) % TEX_JOURNAL;
+        int index = tex_journal[k].index;
         if ((int32_t)(tex_journal[k].frame - frame) < 0) {
             break;
         }
-        if (tex_journal[k].before != NULL) {
-            nlCommonTextureReloadA(tex_journal[k].index, tex_journal[k].before);
+        if (tex_seen[index] != tex_seen_no) {
+            tex_seen[index] = tex_seen_no;
+            tex_touched[n++] = (uint16_t)index;
         }
-        tex_src[tex_journal[k].index] = tex_journal[k].before;
+        tex_back[index] = tex_journal[k].before;
         tex_n--;
+        (*entries)++;
+    }
+    tex_undoing = 1;
+    for (i = 0; i < n; i++) {
+        int index = tex_touched[i];
+        if (tex_back[index] != NULL) {
+            nlCommonTextureReloadA(index, tex_back[index]);
+            reloads++;
+        }
+        tex_src[index] = tex_back[index];
     }
     tex_undoing = 0;
+    return reloads;
 }
 
 /* ---- the sound requests (snd_nl.c asks): in a frame run again, one heard already in that frame is not again ---- */
