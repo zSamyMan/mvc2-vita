@@ -46,6 +46,7 @@ int vita_state_live_sums(uint32_t frame, uint32_t* sum, int max);
 void vita_state_live_sum_name(int i, char* out, size_t n);
 void vita_state_live_load_parts(uint32_t* copy_us, uint32_t* tex_us, unsigned* reloads, unsigned* entries);
 void vita_state_ram_look(uint32_t frame);
+void vita_state_live_save_parts(uint32_t* th_us, uint32_t* span_us, uint32_t* ram_us);
 void vita_state_ram_look_drop(void);
 int vita_state_ram_compare(uint32_t frame);
 extern unsigned dc_disc_ops;    /* dc_gd.c */
@@ -82,6 +83,7 @@ typedef struct {
     unsigned shown, resims, saves, loads, desyncs, mine, reloads, entries;
     uint64_t save_us, save_most, hash_us, hash_most, load_us, load_most, resim_us, resim_most, update_us, update_most;
     uint64_t copy_us, copy_most, tex_us, tex_most;
+    uint64_t sv_th_us, sv_span_us, sv_ram_us;     /* a save's parts: the thread and the port's regions, the spans, the RAM */
 } STATS;
 static STATS now_st, all_st;
 
@@ -103,6 +105,7 @@ static void stats_add(STATS* a, const STATS* b) {
     a->save_us += b->save_us, a->hash_us += b->hash_us, a->load_us += b->load_us, a->resim_us += b->resim_us;
     a->update_us += b->update_us;
     a->reloads += b->reloads, a->entries += b->entries, a->copy_us += b->copy_us, a->tex_us += b->tex_us;
+    a->sv_th_us += b->sv_th_us, a->sv_span_us += b->sv_span_us, a->sv_ram_us += b->sv_ram_us;
 #define MOST(f) a->f = b->f > a->f ? b->f : a->f
     MOST(save_most), MOST(hash_most), MOST(load_most), MOST(resim_most), MOST(update_most), MOST(copy_most);
     MOST(tex_most);
@@ -126,6 +129,8 @@ static void report(const STATS* s, const char* what) {
              "reloads a load, of %.1f journal entries)",
              what, avg_ms(s->copy_us, s->loads), s->copy_most / 1000.0, avg_ms(s->tex_us, s->loads), s->tex_most / 1000.0,
              s->loads ? (double)s->reloads / s->loads : 0.0, s->loads ? (double)s->entries / s->loads : 0.0);
+    host_log("stress: %s: a save's thread and regions %.2f ms, the game's data and bss %.2f ms, the RAM's set %.2f ms",
+             what, avg_ms(s->sv_th_us, s->saves), avg_ms(s->sv_span_us, s->saves), avg_ms(s->sv_ram_us, s->saves));
 }
 
 static void session_end(void) {
@@ -267,6 +272,11 @@ static void stress_frame(HOST_INPUT* in) {
                 return;
             }
             timed(&now_st.save_us, &now_st.save_most, t0);
+            {
+                uint32_t a, b, c;
+                vita_state_live_save_parts(&a, &b, &c);
+                now_st.sv_th_us += a, now_st.sv_span_us += b, now_st.sv_ram_us += c;
+            }
             t1 = us();
             *e->data.save.checksum = sums_check(f);
             timed(&now_st.hash_us, &now_st.hash_most, t1);

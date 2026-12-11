@@ -216,7 +216,7 @@ else()
         list(APPEND FRONT_SOURCES ${PORT}/vita/vita_sys.c ${PORT}/render/rd_vgl.c ${PORT}/vita/vita_code.c
             ${PORT}/vita/vita_debug_menu.c ${PORT}/vita/config_menu.c ${PORT}/vita/vita_trophy.c
             ${PORT}/vita/net_adhoc.c ${PORT}/vita/net_room.c ${PORT}/vita/net_menu.c
-            ${PORT}/vita/net_session.c ${PORT}/vita/net_state.c ${PORT}/vita/vita_prof.c
+            ${PORT}/vita/net_session.c ${PORT}/vita/net_state.c ${PORT}/vita/vita_prof.c ${PORT}/vita/vita_pagewatch.c
             ${PORT}/vita/net_mqtt.c ${PORT}/vita/net_online.c ${PORT}/vita/net_gekko.c ${PORT}/vita/net_build.c)
         # the sound CPU translated to the A9's own ARM code (MVC2_ARMJIT / MVC2_ARMJIT2), code memory from kubridge
         list(APPEND HOST_SOURCES ${PORT}/snd/arm7_jit.c ${PORT}/snd/arm7_jit2.c)

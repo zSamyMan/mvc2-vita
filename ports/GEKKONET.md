@@ -190,6 +190,15 @@ Cada fase termina com uma build testável e um critério de saída medido no log
    - ponteiros normalizados na soma, como o nosso `same_word` e o `state_peer_image`;
    - som acertado depois do rollback (`snd_state`, `s3l_settle` e `dc_adx_settle` do upstream).
 7. **Desempenho do save:**
+   - **Primeiro passo (2026-12-11):** a PAGE WATCH PROBE no menu de debug (`vita_pagewatch.c`) verifica se o log de
+     páginas é viável no Vita. Ela mede:
+     - se o `kuKernelMemProtect` deixa páginas de 4 KB só para leitura (no heap e num bloco do kubridge);
+     - quanto custa uma falta de escrita tratada no handler de abort, que devolve a escrita à página;
+     - se o handler vale para qualquer thread do processo;
+     - numa luta, as páginas que cada quadro escreve nas zonas do save, as threads que escrevem, as páginas quentes
+       e o custo de voltar a proteger.
+     O resultado vai para `pagewatch.txt`. O relatório do estresse agora também divide o custo do save (pilha e
+     regiões, partes do bss, RAM).
    - log de páginas como o `state_undo.c`, com a proteção de memória pelo kubridge (exceções de escrita) no lugar do
      `mprotect`, ou o modo por comparação;
    - a lista mínima do `state_min.c` adaptada ao nosso programa DC.

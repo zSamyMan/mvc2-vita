@@ -369,6 +369,8 @@ int vita_gekko_stress_on(void);
 void vita_gekko_stress_frame(HOST_INPUT* in);
 int vita_gekko_net_on(void);
 void vita_gekko_net_frame(HOST_INPUT* in);
+int vita_pagewatch_on(void);
+void vita_pagewatch_frame(void);
 
 void vita_state_frame(HOST_INPUT* in) {
     if (vita_gekko_net_on()) {
@@ -377,6 +379,10 @@ void vita_state_frame(HOST_INPUT* in) {
     }
     if (vita_gekko_stress_on()) {
         vita_gekko_stress_frame(in);
+        return;
+    }
+    if (vita_pagewatch_on()) {
+        vita_pagewatch_frame();     /* the debug menu's PAGE WATCH PROBE */
         return;
     }
     naomi_run_frame();
@@ -597,21 +603,33 @@ void vita_state_live_forget(uint32_t frame) {
 }
 
 /* frame (about to run) saved: the game thread's registers and stack from the last frame's end; 0 if it can't be */
+static uint32_t save_th_us, save_span_us, save_ram_us;
+
+/* the last save's time in its parts */
+void vita_state_live_save_parts(uint32_t* th_us, uint32_t* span_us, uint32_t* ram_us) {
+    *th_us = save_th_us, *span_us = save_span_us, *ram_us = save_ram_us;
+}
+
 int vita_state_live_save(uint32_t frame) {
     const uint8_t* ram = (const uint8_t*)(uintptr_t)NAOMI_RAM_BASE;
     SNAP* s = &snaps[frame % SNAPS];
     uint8_t* o;
+    uint64_t t0 = sceKernelGetProcessTimeWide(), t1, t2;
     int k;
     if (!live_on || !thread_keep(&s->th)) {
         return 0;
     }
+    regions_save(s->reg);
+    t1 = sceKernelGetProcessTimeWide();
     for (k = 0, o = s->span; k < nparts; o += parts[k].len, k++) {
         copy_fast(o, parts[k].at, parts[k].len);
     }
-    regions_save(s->reg);
+    t2 = sceKernelGetProcessTimeWide();
     for (k = 0, o = s->ram; k < nruns; o += runs[k].n * RAM_BLOCK, k++) {
         copy_fast(o, ram + (size_t)runs[k].first * RAM_BLOCK, (size_t)runs[k].n * RAM_BLOCK);
     }
+    save_th_us = (uint32_t)(t1 - t0), save_span_us = (uint32_t)(t2 - t1);
+    save_ram_us = (uint32_t)(sceKernelGetProcessTimeWide() - t2);
     s->frame = frame;
     s->valid = 1;
     return 1;
@@ -980,4 +998,44 @@ int vita_state_ram_compare(uint32_t frame) {
              "it, the set %u KB of %u at most), %u KB in it", (unsigned)frame, out, joined, live_set + live_new,
              RAM_LIVE_MOST, in);
     return (int)out;
+}
+
+/* ---- the page watch probe's zones (vita_pagewatch.c): what a save holds, in whole 4 KB pages: the game's data and
+   bss parts (bss_skip's buffers left out but for the pages they share), the RAM's set (its fight work when the
+   rollback is off). Merged, in order; how many ---- */
+int vita_state_watch_zones(uint32_t* lo, uint32_t* hi, int max) {
+    uint32_t a[PARTS + RUNS + 8], b[PARTS + RUNS + 8];
+    int n = 0, i, j, m = 0;
+    skip_check();
+    parts_find();
+    for (i = 0; i < nparts; i++) {
+        a[n] = (uint32_t)(uintptr_t)parts[i].at & ~0xFFFu;
+        b[n++] = ((uint32_t)(uintptr_t)parts[i].at + parts[i].len + 0xFFFu) & ~0xFFFu;
+    }
+    if (live_on) {
+        for (i = 0; i < nruns; i++) {
+            a[n] = (NAOMI_RAM_BASE + runs[i].first * RAM_BLOCK) & ~0xFFFu;
+            b[n++] = (NAOMI_RAM_BASE + (runs[i].first + runs[i].n) * RAM_BLOCK + 0xFFFu) & ~0xFFFu;
+        }
+    } else {
+        for (i = 0; i < (int)(sizeof live_seed / sizeof live_seed[0]); i++) {
+            a[n] = live_seed[i].from & ~0xFFFu;
+            b[n++] = (live_seed[i].to + 0xFFFu) & ~0xFFFu;
+        }
+    }
+    for (i = 1; i < n; i++) {   /* in order of address */
+        uint32_t x = a[i], y = b[i];
+        for (j = i; j > 0 && a[j - 1] > x; j--) {
+            a[j] = a[j - 1], b[j] = b[j - 1];
+        }
+        a[j] = x, b[j] = y;
+    }
+    for (i = 0; i < n; i++) {
+        if (m > 0 && a[i] <= hi[m - 1]) {
+            hi[m - 1] = b[i] > hi[m - 1] ? b[i] : hi[m - 1];
+        } else if (m < max) {
+            lo[m] = a[i], hi[m++] = b[i];
+        }
+    }
+    return m;
 }
