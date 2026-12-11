@@ -397,7 +397,7 @@ void vita_state_frame(HOST_INPUT* in) {
 #define SNAPS 10
 #define RAM_LIVE_MOST 192           /* blocks (KB) at most in the RAM's set */
 #define PARTS 8
-#define RUNS 64
+#define RUNS 256
 
 typedef struct {
     uint32_t frame;
@@ -497,6 +497,14 @@ static int sets_grow(void) {
             }
             runs[nruns].first = i, runs[nruns++].n = j - i;
             i = j;
+        }
+    }
+    if (nruns == RUNS && i < RAM_BLOCKS) {
+        host_log("state: the rollback's RAM set has more than %d runs: the blocks past them left out", RUNS);
+        for (; i < RAM_BLOCKS; i++) {
+            if (live_in_set[i]) {
+                live_in_set[i] = 0, nr--;
+            }
         }
     }
     live_set = nr;
@@ -891,4 +899,85 @@ int vita_state_sound(uint32_t request) {
         snd_heard[k].pass[snd_heard[k].n++] = resim ? snd_pass : 0;
     }
     return 1;
+}
+
+/* ---- the rollback stress test's look at the whole RAM (net_gekko.c), once a frame run again came out different:
+   every block's hash as a frame first runs, again as it is run again; a block outside the RAM's set that differs
+   then was written by the frames after it and not put back by the load (the set lacks it): named, and joining the
+   set. One inside it that differs was put back and made different by the frame itself. About 100 ms each. ---- */
+
+static uint32_t* look_first;
+static uint32_t look_frame;
+static int look_have;
+
+static void ram_hashes(uint32_t* h) {
+    unsigned i;
+    for (i = 0; i < RAM_BLOCKS; i++) {
+        h[i] = block_hash((const uint32_t*)(uintptr_t)(NAOMI_RAM_BASE + i * RAM_BLOCK));
+    }
+}
+
+/* as frame first runs (its save): every block's hash kept */
+void vita_state_ram_look(uint32_t frame) {
+    uint64_t t0 = sceKernelGetProcessTimeWide();
+    if (!live_on) {
+        return;
+    }
+    if (look_first == NULL && (look_first = malloc(RAM_BLOCKS * 4u)) == NULL) {
+        host_log("state: no memory for the look at the whole RAM");
+        return;
+    }
+    ram_hashes(look_first);
+    look_frame = frame, look_have = 1;
+    host_log("state: the whole RAM looked at as frame %u first ran (%.1f ms)", (unsigned)frame,
+             (sceKernelGetProcessTimeWide() - t0) / 1000.0);
+}
+
+void vita_state_ram_look_drop(void) {
+    look_have = 0;
+}
+
+/* as frame is run again (its save): the blocks that differ from its first run named, those outside the set joining
+   it (vita_state_live_growing then); how many KB outside the set differ, -1 without a look at frame */
+int vita_state_ram_compare(uint32_t frame) {
+    uint32_t* now;
+    unsigned i, out = 0, in = 0, joined = 0, told = 0;
+    if (!live_on || !look_have || frame != look_frame) {
+        return -1;
+    }
+    look_have = 0;
+    if ((now = malloc(RAM_BLOCKS * 4u)) == NULL) {
+        return -1;
+    }
+    ram_hashes(now);
+    for (i = 0; i < RAM_BLOCKS; i++) {
+        unsigned j;
+        int outside;
+        if (now[i] == look_first[i]) {
+            continue;
+        }
+        outside = live_in_set[i] != 1;
+        for (j = i; j < RAM_BLOCKS && now[j] != look_first[j] && (live_in_set[j] != 1) == outside; j++) {
+            if (outside) {
+                out++;
+                if (live_in_set[j] == 0 && live_set + live_new < RAM_LIVE_MOST) {
+                    live_in_set[j] = 2, live_new++, joined++;
+                }
+            } else {
+                in++;
+            }
+        }
+        if (told++ < 16) {
+            host_log("state:   the RAM %08X..%08X (%u KB) differs, %s", (unsigned)(NAOMI_RAM_BASE + i * RAM_BLOCK),
+                     (unsigned)(NAOMI_RAM_BASE + j * RAM_BLOCK), j - i,
+                     outside ? "outside the set: written by the frames after it, not put back"
+                             : "in the set: put back, then made different by the frame itself");
+        }
+        i = j - 1;
+    }
+    free(now);
+    host_log("state: frame %u run again against its first run: %u KB of the RAM outside the set differ (%u KB joining "
+             "it, the set %u KB of %u at most), %u KB in it", (unsigned)frame, out, joined, live_set + live_new,
+             RAM_LIVE_MOST, in);
+    return (int)out;
 }

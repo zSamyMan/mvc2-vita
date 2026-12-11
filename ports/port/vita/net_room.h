@@ -24,6 +24,8 @@ typedef struct {
     NR_ROOM room[NR_ROOMS];
     char self[32], peer[32];
     int ping_ms;        /* NR_PAIRED: the last second's round trip, -1 before one */
+    int ping_worst_ms;  /* NR_PAIRED: the last 3 s's slow round trips (each second's next to slowest, the slowest of
+                           them: one stray left out), -1 before one */
     char note[128];     /* the last thing that went wrong, for the menu to show ("" for none; 64 cut the online
                            lobby's longer ones short) */
     int progress;       /* NR_SYNC: the card's share had, 0 to 100 */
@@ -37,5 +39,6 @@ void net_room_leave(void);      /* back to NR_IDLE, the other told */
 void net_room_view(NR_VIEW* v);
 void net_room_start(void);      /* NR_PAIRED, the host: START VERSUS (NR_SYNC, then NR_GO) */
 int net_room_send(const void* data, int len);   /* NR_GO: a packet to the other console, from any thread */
+int net_room_delay_for(int worst_ms);           /* the frames of delay for a slow round trip of worst_ms */
 
 #endif

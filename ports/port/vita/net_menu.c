@@ -272,7 +272,7 @@ static void draw(void) {
     /* the round trip once two are in a room; the rooms heard otherwise */
     if (v->state == NR_PAIRED) {
         if (v->ping_ms >= 0) {
-            snprintf(line, sizeof line, "Ping: %d ms", v->ping_ms);
+            snprintf(line, sizeof line, "Ping: %d ms (slow ones %d)", v->ping_ms, v->ping_worst_ms);
         } else {
             snprintf(line, sizeof line, "Ping: ...");
         }

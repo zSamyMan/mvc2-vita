@@ -45,6 +45,9 @@ int vita_state_live_growing(void);
 int vita_state_live_sums(uint32_t frame, uint32_t* sum, int max);
 void vita_state_live_sum_name(int i, char* out, size_t n);
 void vita_state_live_load_parts(uint32_t* copy_us, uint32_t* tex_us, unsigned* reloads, unsigned* entries);
+void vita_state_ram_look(uint32_t frame);
+void vita_state_ram_look_drop(void);
+int vita_state_ram_compare(uint32_t frame);
 extern unsigned dc_disc_ops;    /* dc_gd.c */
 int dc_gd_read_due(void);
 
@@ -62,6 +65,11 @@ static volatile int asked_back, asked_stop;
 static int state = ST_OFF, back;
 static GekkoSession* gs;
 static unsigned warm_left, hud_gone, restarts, barriers;
+/* the look at the whole RAM once a frame run again came out different (net_state.c): 0 none, 1 wanted (at the next
+   frame's first run), 2 taken (at look_at's, compared as it is run again) */
+#define LOOKS_MOST 8
+static int look_state, look_at, last_again;
+static unsigned looks;
 static char status[40];
 
 static struct {
@@ -136,6 +144,8 @@ static int session_make(void) {
     c.max_input_prediction_window = (unsigned char)back;
     c.check_distance = (unsigned)back;
     c.desync_detection = true;
+    look_state = 0;     /* a new session's frames count from 0 again */
+    vita_state_ram_look_drop();
     if (!gekko_create(&gs, GekkoStressSession)) {
         return 0;
     }
@@ -193,6 +203,9 @@ static uint32_t sums_check(int f) {
         }
         if (bad > 0) {
             now_st.mine++;
+            if (look_state == 0 && looks < LOOKS_MOST) {
+                look_state = 1;
+            }
             host_log("stress: frame %d run again came out different (%d of %d pieces)", f, bad, n);
         }
     } else {
@@ -229,6 +242,7 @@ static void stress_frame(HOST_INPUT* in) {
         uint64_t t0 = us();
         if (e->type == GekkoAdvanceEvent) {
             int again = e->data.adv.rolling_back;
+            last_again = again;
             in->coin = in->test = 0;
             unpack(e->data.adv.inputs, &in->player[0], &in->coin, &in->test);
             unpack(e->data.adv.inputs + INPUT_SIZE, &in->player[1], &in->coin, &in->test);
@@ -259,6 +273,14 @@ static void stress_frame(HOST_INPUT* in) {
             memcpy(e->data.save.state, &token, sizeof token);
             *e->data.save.state_len = sizeof token;
             now_st.saves++;
+            if (look_state == 1 && !last_again) {
+                vita_state_ram_look((uint32_t)f);
+                look_state = 2, look_at = f;
+            } else if (look_state == 2 && last_again && f == look_at) {
+                vita_state_ram_compare((uint32_t)f);
+                look_state = 0;
+                looks++;
+            }
         } else if (e->type == GekkoLoadEvent) {
             uint32_t token;
             memcpy(&token, e->data.load.state, sizeof token);
@@ -343,7 +365,7 @@ void vita_gekko_stress_frame(HOST_INPUT* in) {
         }
         memset(&now_st, 0, sizeof now_st);
         memset(&all_st, 0, sizeof all_st);
-        restarts = barriers = 0;
+        restarts = barriers = looks = 0;
         warm_left = WARM_FRAMES;
         state = ST_WARMING;
         snprintf(status, sizeof status, "LEARNING THE FIGHT'S RAM");
@@ -455,6 +477,7 @@ const char* vita_gekko_stress_status(void) {
 #include "net_session.h"
 
 int net_room_send(const void* data, int len);
+int net_room_delay_for(int worst_ms);
 uint32_t vita_net_sum_part(unsigned k);
 void net_gekko_close(void);
 int net_gekko_ping_ms(void);
@@ -1059,9 +1082,9 @@ int vita_net_loopback_start(int ping_ms) {
     }
     lb_ping = ping_ms;
     lb_want = 1;
-    /* the delay as the rooms pick it from the round trip (net_room.c) */
-    delay = (ping_ms / 2 + 16) / 17 + 1;
-    delay = delay < NET_DELAY_MIN ? NET_DELAY_MIN : delay > NET_DELAY_MAX ? NET_DELAY_MAX : delay;
+    /* the delay as the rooms pick it from the slow round trips (net_room.c): the made-up network's both ways late by
+       most of their fifth */
+    delay = net_room_delay_for(ping_ms + 2 * (ping_ms / 5));
     snprintf(lb_text, sizeof lb_text, "%d MS  STARTING", ping_ms);
     net_session_loopback(delay);
     return 1;

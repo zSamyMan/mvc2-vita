@@ -159,6 +159,23 @@ Cada fase termina com uma build testável e um critério de saída medido no log
      CONNECTION LOST.
    - Não cobre o determinismo entre dois jogos nem o rádio real.
 
+   **Testes de 2026-12-11 e ajustes.**
+   - Loopback a 60, 120 e 200 ms: a sessão funciona, sem travar, e o corte do enlace leva à tela CONNECTION LOST.
+     Faltava margem para a variação da rede: a 200 ms o jogo ficou em 55–57 fps.
+     - Agora as salas guardam também as idas e voltas lentas: em cada segundo a penúltima mais lenta, e a pior dos
+       últimos 3 s.
+     - O atraso passa a ser `ceil((lenta/2 + 12 ms) / 16,7)`, de 2 a 12 quadros (`net_room_delay_for`), como a
+       margem de Wi-Fi do 3DS.
+     - O menu mostra "Ping: N ms (slow ones M)".
+   - Estresse N=4: a divergência do KO sumiu, e o load caiu de 5,3 para 4,4 ms. Apareceram duas rajadas de ~35
+     quadros em que toda a área de luta do bss diverge, com a suspeita de RAM fora do conjunto salvo.
+     - O diagnóstico novo, na primeira divergência, faz o hash da RAM inteira quando um quadro roda pela primeira vez
+       e de novo quando ele é refeito.
+     - Os blocos de fora do conjunto que diferem aparecem no log e entram no conjunto (a sessão é refeita).
+     - Até 8 olhadas por teste.
+   - O conjunto de RAM estava limitado a 64 trechos, e os blocos além disso ficavam sem ser salvos, sem nenhum aviso.
+     Agora são 256, com aviso no log quando passar.
+
 5. **Atraso e janela:**
    - atraso de cada lado escolhido do ping no começo de cada luta, como o `net_delay = auto` do upstream;
    - janela de predição limitada pelo orçamento de CPU (ver riscos), começando em 6;

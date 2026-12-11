@@ -136,7 +136,7 @@ static void set_state(int state, const char* note) {
     }
     if (state != NR_PAIRED && state != NR_SYNC && state != NR_GO) {
         view.peer[0] = 0;
-        view.ping_ms = -1;
+        view.ping_ms = -1, view.ping_worst_ms = -1;
     }
     pthread_mutex_unlock(&lock);
     host_log("net: state %d%s%s", state, note != NULL && note[0] != 0 ? ": " : "", note != NULL ? note : "");
@@ -240,12 +240,11 @@ static int sync_start_host(uint64_t t) {
     sync.clock = (uint32_t)time(NULL);
     sync.unlock = host_unlock;
     sync.rollback = vita_net_rollback_wanted();
-    /* the frames between a control's reading and its frame, from the round trip (naoh-ac's rule: half of it, a frame
-       of room, the rest by frames): 2 on AdHoc and a quiet network, more over the internet */
+    /* the frames between a control's reading and its frame, from the slow round trips (net_room_delay_for): 2 on
+       AdHoc and a quiet network, more over the internet */
     {
-        int rtt = view.ping_ms >= 0 ? view.ping_ms : 20;
-        sync.delay = (rtt / 2 + 16) / 17 + 1;
-        sync.delay = sync.delay < NET_DELAY_MIN ? NET_DELAY_MIN : sync.delay > NET_DELAY_MAX ? NET_DELAY_MAX : sync.delay;
+        int rtt = view.ping_worst_ms >= 0 ? view.ping_worst_ms : view.ping_ms >= 0 ? view.ping_ms : 20;
+        sync.delay = net_room_delay_for(rtt);
         if ((sync.rollback & 1) && (sync.rollback >> 4) != 0) {
             sync.delay = (sync.rollback >> 4) - 1;      /* the DELAY box's (0 to 3), rollback covering the rest */
         }
@@ -269,8 +268,9 @@ static int sync_start_host(uint64_t t) {
         }
         host_log("net: the card: %u of its %u pieces empty", zero, NET_CARD_PIECES);
     }
-    host_log("net: the session %08X: the host's card %s, unlock %d, controls %d frames ahead (round trip %d ms), %s",
-             (unsigned)sync.id, sync.card ? "sent" : "none", sync.unlock, sync.delay, view.ping_ms,
+    host_log("net: the session %08X: the host's card %s, unlock %d, controls %d frames ahead (round trip %d ms, the slow "
+             "ones %d), %s", (unsigned)sync.id, sync.card ? "sent" : "none", sync.unlock, sync.delay, view.ping_ms,
+             view.ping_worst_ms,
              (sync.rollback & 1) ? "rollback" : "delay");
     return 1;
 }
@@ -301,12 +301,20 @@ static void step_send(const NET_ADDR* to, int type) {
     link->send(to, &p, sizeof p);
 }
 
+/* the frames of delay for a slow round trip of worst_ms: a control must be there by its frame, so the way there (half
+   the trip) and the 3DS's 12 ms of room (Wi-Fi's lulls, a frame's poll), rounded up to frames */
+int net_room_delay_for(int worst_ms) {
+    int d = ((worst_ms < 0 ? 20 : worst_ms) * 1000 / 2 + 12000 + 16682) / 16683;
+    return d < NET_DELAY_MIN ? NET_DELAY_MIN : d > NET_DELAY_MAX ? NET_DELAY_MAX : d;
+}
+
 static int net_main(SceSize args, void* argp) {
     static uint8_t buf[1536];
     NET_ADDR peer, from;
     char why[48], peer_name[32] = "";
     const char* fail = "Not connected.";
     uint64_t t, last_send = 0, last_peer = 0, asked_at = 0, window = 0, rtt_sum = 0, last_rooms = 0;
+    uint64_t rtt_top[2] = { 0, 0 }, slow[3] = { 0, 0, 0 };   /* this second's two slowest; the last 3 s's */
     unsigned rtt_n = 0;
     int state = NR_DIALOG, len;
     (void)args, (void)argp;
@@ -435,11 +443,17 @@ static int net_main(SceSize args, void* argp) {
             }
             if (t - window > 1000000) {
                 if (rtt_n > 0) {
+                    uint64_t w;
+                    slow[2] = slow[1], slow[1] = slow[0];
+                    slow[0] = rtt_n > 1 ? rtt_top[1] : rtt_top[0];
+                    w = slow[0] > slow[1] ? slow[0] : slow[1];
+                    w = w > slow[2] ? w : slow[2];
                     pthread_mutex_lock(&lock);
                     view.ping_ms = (int)((rtt_sum / rtt_n + 500) / 1000);
+                    view.ping_worst_ms = (int)((w + 500) / 1000);
                     pthread_mutex_unlock(&lock);
                 }
-                rtt_sum = 0, rtt_n = 0, window = t;
+                rtt_sum = 0, rtt_n = 0, window = t, rtt_top[0] = rtt_top[1] = 0;
             }
             if (t - last_peer > 5000000) {
                 char note[64];
@@ -494,8 +508,9 @@ static int net_main(SceSize args, void* argp) {
                     snprintf(peer_name, sizeof peer_name, "%s", p->name);
                     state = NR_PAIRED;
                     last_peer = t, last_send = 0, window = t, rtt_sum = 0, rtt_n = 0;
+                    rtt_top[0] = rtt_top[1] = slow[0] = slow[1] = slow[2] = 0;
                     pthread_mutex_lock(&lock);
-                    view.state = NR_PAIRED, view.host = 1, view.ping_ms = -1, view.note[0] = 0;
+                    view.state = NR_PAIRED, view.host = 1, view.ping_ms = -1, view.ping_worst_ms = -1, view.note[0] = 0;
                     snprintf(view.peer, sizeof view.peer, "%s", peer_name);
                     pthread_mutex_unlock(&lock);
                     log_mac("guest in:", &from);
@@ -506,8 +521,9 @@ static int net_main(SceSize args, void* argp) {
             if (state == NR_JOINING && same(&from, &peer)) {
                 state = NR_PAIRED;
                 last_peer = t, last_send = 0, window = t, rtt_sum = 0, rtt_n = 0;
+                rtt_top[0] = rtt_top[1] = slow[0] = slow[1] = slow[2] = 0;
                 pthread_mutex_lock(&lock);
-                view.state = NR_PAIRED, view.host = 0, view.ping_ms = -1, view.note[0] = 0;
+                view.state = NR_PAIRED, view.host = 0, view.ping_ms = -1, view.ping_worst_ms = -1, view.note[0] = 0;
                 snprintf(view.peer, sizeof view.peer, "%s", peer_name);
                 pthread_mutex_unlock(&lock);
                 log_mac("in the room of", &from);
@@ -531,8 +547,14 @@ static int net_main(SceSize args, void* argp) {
             break;
         case P_PONG:
             if (state == NR_PAIRED && same(&from, &peer) && valid(buf, len, sizeof(PING))) {
-                rtt_sum += now_us() - ((PING*)buf)->sent;
+                uint64_t r = now_us() - ((PING*)buf)->sent;
+                rtt_sum += r;
                 rtt_n++;
+                if (r > rtt_top[0]) {
+                    rtt_top[1] = rtt_top[0], rtt_top[0] = r;
+                } else if (r > rtt_top[1]) {
+                    rtt_top[1] = r;
+                }
                 last_peer = t;
             }
             break;
@@ -672,7 +694,7 @@ void net_room_open(const NET_LINK* l) {
     link = l != NULL ? l : &net_link_adhoc;
     memset(&view, 0, sizeof view);
     memset(heard, 0, sizeof heard);
-    view.ping_ms = -1;
+    view.ping_ms = -1, view.ping_worst_ms = -1;
     {
         /* the system's settings read through AppUtil, started first (busy when it already is) */
         SceAppUtilInitParam ai;
