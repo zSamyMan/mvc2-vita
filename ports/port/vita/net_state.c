@@ -689,6 +689,8 @@ int vita_state_live_save(uint32_t frame) {
 
 static unsigned tex_undo(uint32_t frame, unsigned* entries);
 
+static int check_load_frame = -1;  /* the last load's frame: a surge told as so many frames after it */
+
 /* the last load's parts: the copies, the textures put back (and how many reloads, of how many of the journal's) */
 static uint32_t load_copy_us, load_tex_us;
 static unsigned load_reloads, load_entries;
@@ -721,6 +723,7 @@ int vita_state_live_load(uint32_t frame) {
     load_tex_us = (uint32_t)(sceKernelGetProcessTimeWide() - t1);
     restore_from = &s->th;
     want_restore = 1;
+    check_load_frame = (int)frame;
     return 1;
 }
 
@@ -910,6 +913,7 @@ static void check_words(const uint8_t* p, const uint8_t* was, uint32_t len) {
     const uint8_t* wb = state_min_work_buff ? bss + state_min_work_buff : NULL;
     uint32_t a;
     int told = 0;
+    unsigned slot_told = ~0u;
     for (a = 0; a + 4 <= len && told < 4; a += 4) {
         uint32_t x, y;
         char where[32];
@@ -926,6 +930,29 @@ static void check_words(const uint8_t* p, const uint8_t* was, uint32_t len) {
             host_log("state:     %s: %08X first, %08X again; work %u +%X (list %u, routine %08X: naomi_run_frame "
                      "%+d)", where, (unsigned)x, (unsigned)y, slot, at, w[3], (unsigned)func,
                      (int)(func - (uint32_t)(uintptr_t)&naomi_run_frame));
+            if (slot != slot_told) {
+                /* the whole work: every word that differs (the first run's copy of it is at was - (p - w)) */
+                const uint8_t* ww = was + a - at;
+                char line[400];
+                size_t used = 0;
+                unsigned o, nd = 0;
+                slot_told = slot;
+                for (o = 0; o + 4 <= WORK_SLOT; o += 4) {
+                    uint32_t u, v;
+                    if (p + a - at + o < p || ww + o < was || (p + a - at + o) + 4 > p + len) {
+                        continue;   /* outside the block compared */
+                    }
+                    memcpy(&u, ww + o, 4), memcpy(&v, w + o, 4);
+                    if (u != v) {
+                        nd++;
+                        if (used < sizeof line - 28) {
+                            used += (size_t)snprintf(line + used, sizeof line - used, " +%X:%X>%X", o, (unsigned)u,
+                                                     (unsigned)v);
+                        }
+                    }
+                }
+                host_log("state:     work %u: %u words differ in the block:%s", slot, nd, line);
+            }
         } else {
             host_log("state:     %s: %08X first, %08X again", where, (unsigned)x, (unsigned)y);
         }
@@ -981,8 +1008,8 @@ int vita_state_live_sums(uint32_t frame, uint32_t* sum, int max) {
         uint32_t at = 0;
         unsigned m;
         check_told++;
-        host_log("state: frame %u run again differs (a surge, %u of %u told):", (unsigned)frame, check_told,
-                 CHECK_SURGES);
+        host_log("state: frame %u run again differs (a surge, %u of %u told; %d frames after the load of frame %d):",
+                 (unsigned)frame, check_told, CHECK_SURGES, (int)frame - check_load_frame, check_load_frame);
         for (k = 0; k < nchecks && told < 10; at += checks[k].len, k++) {
             uint32_t off;
             for (off = 0; off < checks[k].len && told < 10; off += CHECK_BLOCK, i++) {

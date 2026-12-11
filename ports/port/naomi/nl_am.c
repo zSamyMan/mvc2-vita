@@ -225,6 +225,7 @@ void nlaGetBackupData(NLA_BACKUP_BANK* bank) {
 }
 
 int vita_net_clock(time_t* t) __attribute__((weak));     /* vita/net_session.c */
+int vita_gekko_fixed_reads(void) __attribute__((weak));   /* vita/net_gekko.c: the rollback stress test on */
 
 /* a test run's MVC2_CLOCK (seconds from 1970, UTC) fixes it; read once */
 void host_clock(struct tm* out) {
@@ -241,6 +242,12 @@ void host_clock(struct tm* out) {
     t = fixed ? fixed_t : time(NULL);
     if (!fixed && vita_net_clock && vita_net_clock(&t)) {
         fixed = 2;      /* an AdHoc session's: the same on both consoles */
+    } else if (!fixed && vita_gekko_fixed_reads && vita_gekko_fixed_reads()) {
+        /* the stress test's: on by the frames from 2000-01-01 10:10, so a frame run again reads the time its first
+           run did (the Clock Tower's hands, set06_02.c, read it each frame: run again a minute later, they had
+           turned on, the test's surges a minute apart) */
+        t = (time_t)946721400 + (time_t)(host_frame() / 60);
+        fixed = 2;
     }
     tm = fixed ? gmtime(&t) : localtime(&t);
     fixed = fixed == 2 ? 0 : fixed;

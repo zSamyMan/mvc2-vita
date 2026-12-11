@@ -233,6 +233,24 @@ static void unpack(const unsigned char* p, uint32_t* player, int* coin, int* tes
     *coin |= p[4], *test |= p[5];
 }
 
+/* each frame's inputs as first run, against a run again's (a run again given other inputs isn't the game's fault) */
+static unsigned char adv_in[HISTORY][2 * INPUT_SIZE];
+static int adv_frame[HISTORY] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+static unsigned adv_told;
+
+static void inputs_check(int f, int again, const unsigned char* inputs) {
+    unsigned k = (unsigned)f % HISTORY;
+    if (!again) {
+        adv_frame[k] = f;
+        memcpy(adv_in[k], inputs, sizeof adv_in[k]);
+    } else if (adv_frame[k] == f && memcmp(adv_in[k], inputs, sizeof adv_in[k]) != 0 && adv_told++ < 8) {
+        host_log("stress: frame %d run again with other inputs (%02X%02X%02X%02X/%02X%02X%02X%02X first, "
+                 "%02X%02X%02X%02X/%02X%02X%02X%02X again)", f, adv_in[k][3], adv_in[k][2], adv_in[k][1], adv_in[k][0],
+                 adv_in[k][9], adv_in[k][8], adv_in[k][7], adv_in[k][6], inputs[3], inputs[2], inputs[1], inputs[0],
+                 inputs[9], inputs[8], inputs[7], inputs[6]);
+    }
+}
+
 static void stress_frame(HOST_INPUT* in) {
     unsigned char a[INPUT_SIZE], b[INPUT_SIZE];
     GekkoGameEvent** ev;
@@ -250,6 +268,7 @@ static void stress_frame(HOST_INPUT* in) {
         if (e->type == GekkoAdvanceEvent) {
             int again = e->data.adv.rolling_back;
             last_again = again;
+            inputs_check(e->data.adv.frame, again, e->data.adv.inputs);
             in->coin = in->test = 0;
             unpack(e->data.adv.inputs, &in->player[0], &in->coin, &in->test);
             unpack(e->data.adv.inputs + INPUT_SIZE, &in->player[1], &in->coin, &in->test);

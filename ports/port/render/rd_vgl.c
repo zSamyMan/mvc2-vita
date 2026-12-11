@@ -5104,11 +5104,11 @@ static int render_main(SceSize args, void* argp) {
         t2 = now_us();
         perf.swap_us += t2 - t1;
         {
+            /* the count is 16 bits: it wraps every 18 minutes (a wrap was 4294901760 vblanks missed) */
             unsigned vc = sceDisplayGetVcount(), us = (unsigned)(t2 - (perf.last_swap ? perf.last_swap : t0));
-            vc_missed_now = vc - perf.last_vcount > 1 ? vc - perf.last_vcount - 1 : 0;
-            if (vc - perf.last_vcount > 1) {
-                perf.missed += vc - perf.last_vcount - 1;
-            }
+            unsigned dv = (vc - perf.last_vcount) & 0xFFFFu;
+            vc_missed_now = dv > 1 ? dv - 1 : 0;
+            perf.missed += vc_missed_now;
             perf.last_vcount = vc;
             perf.last_swap = t2;
             perf.worst_us = us > perf.worst_us ? us : perf.worst_us;
