@@ -160,6 +160,9 @@ def main(tool, program, rsp, listing, out, profile=None):
         f.write("};\n")
         f.write(f"const unsigned state_min_nruns = {len(runs)};\n")
         f.write(f"const uint32_t state_min_spans[2] = {{ 0x{sizes['d']:x}, 0x{sizes['b']:x} }};  /* data, bss */\n")
+        wb = by_key.get("work:work_buff#0")
+        f.write(f"const uint32_t state_min_work_buff = 0x{wb[1] if wb and wb[0] == 'b' else 0:x};  /* the works' pool, "
+                f"in the bss */\n")
         f.write(f"const unsigned state_min_missing = {len(missing)}, state_min_missing_bytes = {sum(missing.values())};\n")
     with open(re.sub(r"\.c$", ".txt", out), "w", newline="\n") as f:
         f.write(f"# {len(found)} of the list's names found, {len(missing)} not ({sum(missing.values())} bytes): "

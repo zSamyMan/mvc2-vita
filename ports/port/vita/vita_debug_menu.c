@@ -112,7 +112,7 @@ enum { IT_LIFE, IT_CPU1, IT_GAUGE, IT_STAGE, IT_BOSS, IT_STAFF, IT_LOGO, IT_ATTR
 
 #define STRESS_MOST 8           /* net_state.c's ring keeps 10 saves: N + 1 of them in use */
 static int stress_back = 4;
-static int save_minimal = 0;    /* the stress test's saves: the minimal list (net_state.c) or the full parts */
+static int save_minimal = 1;    /* the stress test's saves: the minimal list (net_state.c) or the full parts */
 extern void vita_state_live_minimal(int on);
 /* net_state.c: which blocks of the game's data and bss play writes, for the minimal save (saveprofile.txt) */
 extern void vita_state_profile(int on);

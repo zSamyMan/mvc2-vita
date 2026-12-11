@@ -225,6 +225,13 @@ Cada fase termina com uma build testável e um critério de saída medido no log
            não vem da lista.
        - **Custos:** save 2,3 → 0,58 ms; cópias do load 3,1 → 1,0 ms; load total 4,9 → 2,8 ms. A recarga de
          texturas (1,8 ms) passou a ser o maior custo do load.
+       - **2026-12-11:** a lista mínima virou o padrão do rollback, nas sessões e no estresse. FULL fica no menu.
+     - **Diagnóstico dos surtos:** a checagem do estresse guarda uma cópia das partes no primeiro run dos últimos 6
+       quadros (3,2 MB, só no teste). Para os 12 primeiros surtos, o log traz:
+       - as primeiras palavras que divergem (valor antes e depois);
+       - para o pool `work_buff`: o slot, a lista (`work_kind`) e a rotina (`work_func`, relativa a
+         `naomi_run_frame`);
+       - quais blocos de 4 KB dos buffers do `bss_skip` (não salvos, amostrados) também mudaram.
    - log de páginas como o `state_undo.c`, com a proteção de memória pelo kubridge (exceções de escrita) no lugar do
      `mprotect`, ou o modo por comparação;
    - a lista mínima do `state_min.c` adaptada ao nosso programa DC.

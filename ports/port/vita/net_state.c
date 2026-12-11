@@ -439,7 +439,7 @@ typedef struct {
 extern const STATE_MIN_RUN state_min_runs[];
 extern const unsigned state_min_nruns, state_min_missing, state_min_missing_bytes;
 extern const uint32_t state_min_spans[2];
-static int live_minimal = 0;
+static int live_minimal = 1;
 
 void vita_state_live_minimal(int on) {
     live_minimal = on;
@@ -563,12 +563,15 @@ static int sets_grow(void) {
     return 1;
 }
 
+static void check_free(void);
+
 static void live_free(void) {
     unsigned i;
     for (i = 0; i < SNAPS; i++) {
         free(snaps[i].span), free(snaps[i].ram), free(snaps[i].reg), free(snaps[i].th.stack);
         memset(&snaps[i], 0, sizeof snaps[i]);
     }
+    check_free();
     free(live_in_set), free(live_seen), free(live_hash);
     live_in_set = live_seen = NULL;
     live_hash = NULL;
@@ -800,21 +803,62 @@ static uint32_t piece_hash(const uint8_t* p, size_t n) {
    frames it returns to is old) */
 /* the stress test's check of frame's save (as it is made): the full save's parts as the memory holds them (what a
    minimal save leaves out too), the port's statics saved, the RAM's set: each a piece's sum in sum (at most max),
-   how many, -1 without that save. The parts' 1 KB blocks are kept for the frame's first save; a save of it run again
-   that differs names the blocks (in the log, the first few frames): offsets in the spans, those a minimal save leaves
-   out marked (port/tools/state_min_vita.py's .txt in the build names them). The game thread's stack is left out */
+   how many, -1 without that save. The game thread's stack is left out.
+
+   For the surges (frames run again that come out different though the save holds what differs), each frame's first
+   save keeps: the parts' 1 KB blocks' sums, a copy of the parts (the last CHECK_COPIES frames), and sampled sums of
+   bss_skip's buffers (never saved: a word in 16, by 4 KB). A save of it run again that differs is told in the log
+   (the first frame of each surge, CHECK_SURGES of them): the blocks, those a minimal save leaves out marked; the
+   first words that differ, before and after, and for one in the works' pool (work_buff) its work: the slot, its
+   list (work_kind) and routine (work_func, against naomi_run_frame's address: the ELF names it); and the skipped
+   buffers' blocks that differ too (what the game may read and the save doesn't put back) */
+#define CHECK_COPIES 6
+#define CHECK_SURGES 12
+#define SKIP_BLOCK 4096
+#define SKIP_BLOCKS 224             /* bss_skip's 840 KB in 4 KB blocks */
+#define WORK_SLOT 0x1D0             /* hit_work.h's WORK_SIZE; work_kind at +3, work_func at +0x10 (player.h) */
+#define WORK_SLOTS 256
+
+extern const uint32_t state_min_work_buff;   /* state_min_vita.py: work_buff's place in the bss, 0 not found */
+
 static struct {
     int frame;
     uint32_t block[CHECK_BLOCKS];
+    uint32_t skip[SKIP_BLOCKS];
 } check_hist[CHECK_HIST];
+static uint8_t* check_copy[CHECK_COPIES];
+static int check_copy_frame[CHECK_COPIES];
+static uint32_t check_bytes;
 static unsigned check_told;
+static int check_last = -100;
 
 void vita_state_check_reset(void) {
     unsigned i;
+    int k;
     for (i = 0; i < CHECK_HIST; i++) {
         check_hist[i].frame = -1;
     }
-    check_told = 0;
+    for (k = 0, check_bytes = 0; k < nchecks; k++) {
+        check_bytes += checks[k].len;
+    }
+    for (i = 0; i < CHECK_COPIES; i++) {
+        check_copy_frame[i] = -1;
+        if (check_copy[i] == NULL) {
+            check_copy[i] = malloc(check_bytes);
+            if (check_copy[i] == NULL) {
+                host_log("state: no memory for the check's copy %u (%u KB): words not told", i, check_bytes >> 10);
+                break;
+            }
+        }
+    }
+    check_told = 0, check_last = -100;
+}
+
+static void check_free(void) {
+    unsigned i;
+    for (i = 0; i < CHECK_COPIES; i++) {
+        free(check_copy[i]), check_copy[i] = NULL;
+    }
 }
 
 /* a block of the full parts: in a run the save holds? */
@@ -837,11 +881,63 @@ static void check_name(const uint8_t* p, char* out, size_t n) {
     }
 }
 
+/* bss_skip's buffers sampled: a word in 16, each 4 KB block's sum in out; how many */
+static int skip_sample(uint32_t* out) {
+    const uint8_t* bss = (const uint8_t*)dc_program.span.bss;
+    unsigned k;
+    int m = 0;
+    if (!skip_ok) {
+        return 0;
+    }
+    for (k = 0; k < sizeof bss_skip / sizeof bss_skip[0]; k++) {
+        uint32_t off;
+        for (off = bss_skip[k].from; off < bss_skip[k].to && m < SKIP_BLOCKS; off += SKIP_BLOCK) {
+            uint32_t end = off + SKIP_BLOCK < bss_skip[k].to ? off + SKIP_BLOCK : bss_skip[k].to, a, h = 2166136261u;
+            for (a = off; a + 4 <= end; a += 64) {
+                uint32_t w;
+                memcpy(&w, bss + a, 4);
+                h = (h ^ w) * 16777619u;
+            }
+            out[m++] = h;
+        }
+    }
+    return m;
+}
+
+/* the words that differ in [p, p + len) of the parts (copy: the first run's), at most 4; a work's slot named */
+static void check_words(const uint8_t* p, const uint8_t* was, uint32_t len) {
+    const uint8_t* bss = (const uint8_t*)dc_program.span.bss;
+    const uint8_t* wb = state_min_work_buff ? bss + state_min_work_buff : NULL;
+    uint32_t a;
+    int told = 0;
+    for (a = 0; a + 4 <= len && told < 4; a += 4) {
+        uint32_t x, y;
+        char where[32];
+        memcpy(&x, was + a, 4), memcpy(&y, p + a, 4);
+        if (x == y) {
+            continue;
+        }
+        check_name(p + a, where, sizeof where);
+        if (wb && p + a >= wb && p + a < wb + WORK_SLOT * WORK_SLOTS) {
+            unsigned slot = (unsigned)(p + a - wb) / WORK_SLOT, at = (unsigned)(p + a - wb) % WORK_SLOT;
+            const uint8_t* w = wb + slot * WORK_SLOT;
+            uint32_t func;
+            memcpy(&func, w + 0x10, 4);
+            host_log("state:     %s: %08X first, %08X again; work %u +%X (list %u, routine %08X: naomi_run_frame "
+                     "%+d)", where, (unsigned)x, (unsigned)y, slot, at, w[3], (unsigned)func,
+                     (int)(func - (uint32_t)(uintptr_t)&naomi_run_frame));
+        } else {
+            host_log("state:     %s: %08X first, %08X again", where, (unsigned)x, (unsigned)y);
+        }
+        told++;
+    }
+}
+
 int vita_state_live_sums(uint32_t frame, uint32_t* sum, int max) {
     const SNAP* s = snap_of(frame);
     const uint8_t* o;
-    uint32_t cur[CHECK_BLOCKS];
-    int k, n = 0, b = 0, slot = (int)(frame % CHECK_HIST), first;
+    uint32_t cur[CHECK_BLOCKS], skip[SKIP_BLOCKS];
+    int k, n = 0, b = 0, nskip, slot = (int)(frame % CHECK_HIST), first, copy = (int)(frame % CHECK_COPIES);
     if (s == NULL) {
         return -1;
     }
@@ -865,14 +961,29 @@ int vita_state_live_sums(uint32_t frame, uint32_t* sum, int max) {
         sum[n++] = piece_hash((const uint8_t*)(uintptr_t)(NAOMI_RAM_BASE + runs[k].first * RAM_BLOCK),
                               (size_t)runs[k].n * RAM_BLOCK);
     }
+    nskip = skip_sample(skip);
     if (first) {
+        uint32_t at = 0;
         check_hist[slot].frame = (int)frame;
         memcpy(check_hist[slot].block, cur, sizeof cur[0] * (size_t)b);
-    } else if (memcmp(check_hist[slot].block, cur, sizeof cur[0] * (size_t)b) != 0 && check_told < 6) {
-        /* the blocks that differ, in runs: where, and whether the save holds them */
-        int told = 0, i = 0;
+        memcpy(check_hist[slot].skip, skip, sizeof skip[0] * (size_t)nskip);
+        if (check_copy[copy]) {
+            for (k = 0; k < nchecks; at += checks[k].len, k++) {
+                memcpy(check_copy[copy] + at, checks[k].at, checks[k].len);
+            }
+            check_copy_frame[copy] = (int)frame;
+        }
+    } else if (memcmp(check_hist[slot].block, cur, sizeof cur[0] * (size_t)b) != 0 && check_told < CHECK_SURGES &&
+               (int)frame > check_last + 8) {
+        /* a surge's first frame: the blocks that differ, in runs; their words; the skipped buffers */
+        const uint8_t* was = check_copy_frame[copy] == (int)frame ? check_copy[copy] : NULL;
+        int told = 0, i = 0, d = 0;
+        uint32_t at = 0;
+        unsigned m;
         check_told++;
-        for (k = 0; k < nchecks && told < 10; k++) {
+        host_log("state: frame %u run again differs (a surge, %u of %u told):", (unsigned)frame, check_told,
+                 CHECK_SURGES);
+        for (k = 0; k < nchecks && told < 10; at += checks[k].len, k++) {
             uint32_t off;
             for (off = 0; off < checks[k].len && told < 10; off += CHECK_BLOCK, i++) {
                 if (i < b && cur[i] != check_hist[slot].block[i]) {
@@ -885,14 +996,43 @@ int vita_state_live_sums(uint32_t frame, uint32_t* sum, int max) {
                     end = end > checks[k].len ? checks[k].len : end;
                     saved = block_saved(checks[k].at + off, end - off);
                     check_name(checks[k].at + off, where, sizeof where);
-                    host_log("state:   frame %u run again: %s, %u KB differ (%s)", (unsigned)frame, where,
-                             (end - off + 1023) / 1024, saved ? "the save holds some of it" : "NOT IN THE SAVE");
+                    host_log("state:   %s, %u KB differ (%s)", where, (end - off + 1023) / 1024,
+                             saved ? "the save holds some of it" : "NOT IN THE SAVE");
+                    if (was) {
+                        check_words(checks[k].at + off, was + at + off, end - off);
+                    }
                     told++;
                     i = j - 1;
                     off = end - CHECK_BLOCK;
                 }
             }
         }
+        for (m = 0; m < (unsigned)nskip; m++) {
+            d += skip[m] != check_hist[slot].skip[m];
+        }
+        if (d > 0) {
+            const uint8_t* bss = (const uint8_t*)dc_program.span.bss;
+            unsigned kk;
+            int told_skip = 0;
+            m = 0;
+            host_log("state:   the skipped buffers (not saved): %d of %d 4 KB blocks differ (sampled)", d, nskip);
+            for (kk = 0; kk < sizeof bss_skip / sizeof bss_skip[0]; kk++) {
+                uint32_t off;
+                for (off = bss_skip[kk].from; off < bss_skip[kk].to && m < (unsigned)nskip; off += SKIP_BLOCK, m++) {
+                    if (skip[m] != check_hist[slot].skip[m] && told_skip < 12) {
+                        host_log("state:     bss +%X (skipped +%X..+%X)", (unsigned)off, (unsigned)bss_skip[kk].from,
+                                 (unsigned)bss_skip[kk].to);
+                        told_skip++;
+                    }
+                }
+            }
+            (void)bss;
+        } else {
+            host_log("state:   the skipped buffers (not saved): none differ (sampled)");
+        }
+    }
+    if (!first && memcmp(check_hist[slot].block, cur, sizeof cur[0] * (size_t)b) != 0) {
+        check_last = (int)frame;
     }
     return n;
 }
