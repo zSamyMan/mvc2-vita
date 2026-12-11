@@ -636,6 +636,7 @@ extern Float scr_wide_dx( void ) ;	/* the camera drawn with, from the game's (sc
 #define SCR_WIDE_LEFT	( scr_work.scr_left + host_wide_side_x( -1 ) + scr_wide_dx() )
 #define SCR_WIDE_RIGHT	( scr_work.scr_right + host_wide_side_x( 1 ) + scr_wide_dx() )
 /* the PS Vita port's: on a screen wider than 4:3 (ASPECT_RATIO=WIDE), drawn moved to its left or right side */
+#define OBJ_WIDE_MID	0x08000000	/* kept where it is, not moved out with the gauges it is drawn among (READY, FIGHT) */
 #define OBJ_WIDE_EDGE	0x10000000	/* its parts past the 4:3's sides pushed out to the wide screen's (a bar's ends) */
 #define OBJ_WIDE_L	0x20000000
 #define OBJ_WIDE_R	0x40000000

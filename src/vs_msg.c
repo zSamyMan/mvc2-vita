@@ -30,7 +30,7 @@ void vs_msg_set( int no )
 		ew->disp_flag = 0 ;
 		ew->work_func = vs_msg_main ;
 		ew->obj = obj_dm00->obj[vs_msg_obj_tbl[no]] ;
-		ew->obj_flag = OBJ_POS | OBJ_ROT_Y ;
+		ew->obj_flag = OBJ_POS | OBJ_ROT_Y | OBJ_WIDE_MID ;	/* drawn among the gauges, its place a little off the middle: not moved out with them (WIDE) */
 		ew->pos = vs_msg_pos_tbl[no * 3] ;
 		ew->rot[1] = vs_msg_rot_tbl[no] ;
 		ew->type = no ;

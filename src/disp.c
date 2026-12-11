@@ -171,11 +171,13 @@ extern Float host_wide_side_x( int side ) ;	/* how far a wide_side effect is dra
 extern void host_wide_edge( int on ) ;	/* the vertices past the 4:3's sides pushed out to the wide screen's */
 extern Float scr_wide_screen_dx( void ) ;	/* scr.c: the camera drawn with moved at a wall, on the screen */
 extern Float host_wide_pl_dx( int pl_no ) ;	/* a side's player and effects drawn moved (Jin's entrance) */
+extern void host_hud_hold( int on ) ;	/* the models drawn until host_hud_hold( 0 ) not moved with the gauges */
 
 static void obj_disp( PLAYER_WORK *w, Uint8 list )
 {
 	if( w->obj_flag & ( OBJ_WIDE_L | OBJ_WIDE_R ) ) host_wide_shift( w->obj_flag & OBJ_WIDE_R ? 1 : -1 ) ;
 	if( w->obj_flag & OBJ_WIDE_EDGE ) host_wide_edge( 1 ) ;
+	if( w->obj_flag & OBJ_WIDE_MID ) host_hud_hold( 1 ) ;
 	nlPushMatrix( 0 ) ;
 	nlLoadMatrix( &w->obj_mtx ) ;
 	if( w->obj_flag & OBJ_SCALE ) nlSetScaleFactor( obj_scale_max( &w->scale ) ) ;
@@ -196,6 +198,7 @@ static void obj_disp( PLAYER_WORK *w, Uint8 list )
 	nlPopMatrix( 1 ) ;
 	if( w->obj_flag & ( OBJ_WIDE_L | OBJ_WIDE_R ) ) host_wide_shift( 0 ) ;
 	if( w->obj_flag & OBJ_WIDE_EDGE ) host_wide_edge( 0 ) ;
+	if( w->obj_flag & OBJ_WIDE_MID ) host_hud_hold( 0 ) ;
 }
 
 /*==============================================================*/

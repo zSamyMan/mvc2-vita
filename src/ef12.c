@@ -795,6 +795,13 @@ void ef12_disp( PLAYER_WORK *ew )
 			nlTranslate( ew->spd.z, -6.0f, 0.0f ) ;
 		}
 		digit = EF12_NUM( ew )->num.bonus ;
+		/* the port's, on a screen wider than 4:3 ( WIDE; 4:3 as the game was ): the first side's hits, fewer than
+		   three digits, moved out by the blank places, the number against the edge as the second side's word is
+		   ( its blank places outside, at the left, kept a gap ) */
+		if( !i && chr == ef12_hit_chr && !ew->pl_no && host_wide_side_x( 1 ) != 0.0f ){
+			Sint32 b = ( digit[0] < 0 ) + ( digit[0] < 0 && digit[1] < 0 ) ;
+			nlTranslate( -5.25f * b, 0.0f, 0.0f ) ;	/* a place: 3.5 at the digits' scale of 1.5 */
+		}
 		for( ; chr->col >= 0 ; chr ++ ){
 			nlTranslate( chr->x, 0.0f, 0.0f ) ;
 			if( chr->scl ){

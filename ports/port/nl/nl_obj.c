@@ -510,6 +510,13 @@ int host_hud_drawn(void) {
     return hud_drawn_frame == host_frame() + 1;
 }
 static int hud_groups;          /* a gauge whose origin is in the middle: each group moved by its own place */
+static int hud_held;            /* host_hud_hold: a model among the gauges left where it is (OBJ_WIDE_MID) */
+
+/* disp.c, for a model flagged OBJ_WIDE_MID: READY and FIGHT rest a little off the middle and near the camera, their
+   origins some 50 pixels out, past hud_dz: moved out with the gauges, each word was the wide screen's extra off */
+void host_hud_hold(int on) {
+    hud_held = on;
+}
 static unsigned hud_frame;      /* the game's frame (+1) whose gauges were drawn last */
 static float hud_dz = 24.0f;    /* MVC2_HUD_DZ: the middle's half width, in the game's pixels */
 static float hud_dz2 = 64.0f;   /* MVC2_HUD_DZ2: the same for a middle model's groups (the clock's stay) */
@@ -1651,7 +1658,9 @@ static __attribute__((section(".text.nlhot"))) void put(const int* obj, float tr
         mul(to_screen, nl_view_matrix(), nl_cnv_proj_pers);
     } else {
         memcpy(to_screen, nl_cnv_proj_pers, sizeof to_screen);
-        if (hud_on) {
+        if (hud_on && hud_held) {
+            hud_groups = 0;
+        } else if (hud_on) {
             hud_shift(obj, to_screen);
         }
     }
