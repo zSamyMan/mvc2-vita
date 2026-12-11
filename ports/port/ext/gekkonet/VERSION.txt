@@ -1,0 +1,33 @@
+GekkoNet 236f9fd (github.com/HeatXD/GekkoNet, tag v20261118133023-236f9fd): its GekkoLib include, src and thirdparty
+as they are, but for asio (built with GEKKONET_NO_ASIO; port/net/net_udp.c sends its packets), and these changes for
+packets from a hostile peer, in src/backend.cpp, src/game_session.cpp and include/private (net.h, backend.h,
+compression.h, session/game_session.h):
+- OnInputs drops spectator inputs unless the session is a spectator's, and frames past INT_MAX / 2.
+- OnDisconnectClaim reckons the claimed range in 64 bits (a wrapped range read past the inputs and never ended).
+- OnSessionHealth keeps checksums only within 128 frames of the peer's inputs (the map grew without end).
+- The messages' two bool fields are bytes (a bool loaded from any other byte than 0 or 1 is undefined).
+- OnInputs drops a packet of no inputs or of more than a queue keeps (128; 600 for a spectator), one that starts
+  past the next frame wanted or ends before it, and one for a player that left; RLE decoding stops at the bytes the
+  packet's input count needs (a packet of 40,000 frames stopped the game for good and sent 128 acks a poll).
+- HandleReceivedInputs drops a remote (Disconnected, with its event) whose next frame is gone from the queue or
+  whose inputs run more than 64 frames past the current frame; it walks only the frames in the queue and sends one
+  ack a poll, for the newest frame taken.
+- OnInputAck takes no ack past the newest input sent (one stopped the inputs being sent).
+- A packet refreshes the receive timer only when its magic is the session's (any packet kept the timeout away).
+- The first magic a peer gives in a sync request or response is kept; a request with another is not answered (one
+  request changed the magic in the middle of a session and stopped it).
+- A sync response from a player that left does not connect it again.
+- A connected side answers a sync response only from that peer, once in 200 ms at most, and from a player only
+  till its inputs come (two connected sides answered a late or repeated response back and forth for good).
+- The session magic comes from std::random_device and the clock, and is never 0 (it was srand(time), rand()).
+- The time in a network check is sent with a random base added (it was the machine's uptime).
+- No printf for a packet that is dropped or can't be read.
+- The advance event says whether a player's input for its frame is a guess (predicted): a session can roll back
+  only to the frame before such a one, so the game keeps only those frames' states.
+- src/input.cpp: a raised input delay repeats the last input once for each frame the delay grows (it repeated it
+  as many times as the new delay, and dropped as many local inputs as the old delay: 1 to 3 repeated it 3 times and
+  dropped the next input).
+- gekko_newest_input: the newest frame a remote player's inputs are in for, read only (the port counts short stops
+  in the other side's input with it).
+- include/private/gekko_types.h: the 32-bit types are int and unsigned int, which newlib's int32_t (long) isn't.
+Built with NDEBUG, so an unknown message type is dropped rather than stopping the game.

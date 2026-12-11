@@ -369,6 +369,23 @@ if(VITA)
     # the front end's enums (the VitaSDK's short ones), not the game's: net_mqtt.c shares its structs (built with the
     # game's -fno-short-enums, mbedtls_ssl_setup took the config's fields at other places: BAD_CONFIG)
     target_compile_options(mvc2_mbedtls PRIVATE -O2 -w ${HOST_FLOAT})
+
+    # GekkoNet (port/ext/gekkonet, upstream's hardened copy: its VERSION.txt), for rollback netplay (ports/GEKKONET.md):
+    # C++20, its packets through the rooms' link (no asio). The front end's enums, as mbedTLS: vita/ includes it
+    enable_language(CXX)
+    set(GEKKO ${PORT}/ext/gekkonet)
+    file(GLOB GEKKO_SOURCES ${GEKKO}/src/*.cpp)
+    add_library(mvc2_gekkonet STATIC ${GEKKO_SOURCES})
+    target_compile_features(mvc2_gekkonet PRIVATE cxx_std_20)
+    target_include_directories(mvc2_gekkonet PUBLIC ${GEKKO}/include
+                               PRIVATE ${GEKKO}/include/private ${GEKKO}/thirdparty)
+    target_compile_definitions(mvc2_gekkonet PUBLIC GEKKONET_STATIC GEKKONET_NO_ASIO PRIVATE NDEBUG)
+    target_compile_options(mvc2_gekkonet PRIVATE -O2 -w -ffp-contract=off)
+    # a link check, built when asked (ninja gekko_link_test): a stress session's frames on dummy state, so that the
+    # library's needs (libstdc++, newlib) are known to resolve before the game calls it
+    add_executable(gekko_link_test EXCLUDE_FROM_ALL ${PORT}/vita/gekko_link_test.c)
+    target_compile_options(gekko_link_test PRIVATE -O2 -Wall)
+    target_link_libraries(gekko_link_test PRIVATE mvc2_gekkonet stdc++ m)
 endif()
 
 # an executable of the host and one or more programs (arc, dc), with the front end told which

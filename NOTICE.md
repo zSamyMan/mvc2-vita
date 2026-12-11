@@ -25,3 +25,6 @@ hold the relevant rights.
   `mvc2_mbedtls_config.h`.
 - **Monocypher** (`ports/port/ext/monocypher`), BSD-2-Clause or CC0, copyright Loup Vaillant and contributors; see
   `ports/port/ext/monocypher/LICENCE.md`.
+- **GekkoNet** (`ports/port/ext/gekkonet`), BSD-2-Clause, copyright Jamie Meyer; the hardened copy kept by
+  gibletto/mvc2-naomi-dc (its `VERSION.txt` lists the changes); see `ports/port/ext/gekkonet/LICENSE`. Its
+  `thirdparty/zpp/zpp_bits.h` is MIT, copyright Eyal Z; see `ports/port/ext/gekkonet/thirdparty/zpp/LICENSE`.
