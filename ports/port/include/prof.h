@@ -116,6 +116,13 @@ void vita_prof_add(int zone, uint32_t us);
 enum { VC_GROUPS, VC_CULLED, VC_GPU, VC_CPU, VC_REJ_TRANS, VC_REJ_LIGHT, VC_REJ_MESH, VC_REJ_EDGE, VC_REJ_NEAR, VC_REJ_LEVEL, VC_CPU_TRIS,
        VC_CPU_VERTS, VC_CPU_CACHED, VC_OBJS, VC_COUNT };
 void vita_prof_count(int what, uint32_t n);
+/* the rollback stress test's frames run again: models, sprites, strips, texture loads, disc, setup, interrupts,
+   the sound's mix */
+#define VITA_PROF_RESIM_N 8
+void vita_prof_resim(int on);
+void vita_prof_resim_take(uint64_t* out);
+/* the last one by the game's routines (resim_parts.h): each part's time in it, its whole time; the clock's reads */
+const uint32_t* vita_prof_resim_parts(uint32_t* whole, uint32_t* reads);
 extern uint32_t vita_prof_read_x100;       /* a tick read's cost, in hundredths of a microsecond */
 #define PROF_NOW() 0u
 #define PROF_START(v) uint32_t v = vita_prof_on ? (vita_prof_now() | 1u) : 0u

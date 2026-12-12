@@ -177,6 +177,16 @@ if(NINTENDO_3DS AND MVC2_PROF)
         set_source_files_properties(${UNTIMED} PROPERTIES COMPILE_OPTIONS -fno-instrument-functions)
     endif()
 endif()
+if(VITA)
+    # the rollback stress test's frames run again timed by the game's routines: the calls between its modules to these
+    # go through port/vita/resim_wrap.c, inside the program
+    foreach(fn System_Main SysTrans SysTrans2 load_main sound_vsync vms_check pl_work_move scr_move stage_frame bg_move
+               fog_set pl_hit_work_set hit_ck0 vs_sys_move flash_move disp_prio_clr pl_work_disp game_disp sprite_disp
+               sprite_tex_set lz_unpack nlCommonTextureReloadA work_list_move work_list_disp)
+        list(APPEND PROGRAM_WRAPS -Wl,--wrap=${fn})
+    endforeach()
+    set(PROGRAM_WRAP_SOURCES ${PORT}/vita/resim_wrap.c)
+endif()
 if(NINTENDO_3DS)
     set(HOST_SOURCES)
     if(CTR_SOFT)

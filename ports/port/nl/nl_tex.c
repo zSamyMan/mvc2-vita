@@ -831,6 +831,19 @@ int nl_tex_reload(NL_TEX* t, const void* texels) {
     return 1;
 }
 
+/* the rollback's look at a slot reloaded (vita/net_state.c): do its texels' memory still hold what was loaded from
+   it? -1 when not known (its source isn't hashed) */
+int nl_tex_source_same(int index, const void* texels) {
+    const NL_TEX* t;
+    size_t n;
+    if (index < 0 || index >= NL_MAX_TEX || !nl_tex[index].loaded || !hash_ok[index]) {
+        return -1;
+    }
+    t = &nl_tex[index];
+    n = source_bytes(t->type >> 8 & 0xff, t->tex.width, t->tex.height);
+    return n == 0 || n > CACHE_SOURCE ? -1 : source_hash64(texels, n) == loaded_hash[index];
+}
+
 /* Texels the game has freed, given back once RETIRE_FRAMES more frames have gone to the renderer: a frame in flight
    may still read them. */
 #define RETIRE_FRAMES 3

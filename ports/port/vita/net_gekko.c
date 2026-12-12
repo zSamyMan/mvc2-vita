@@ -31,6 +31,8 @@
 #include "gekkonet.h"
 #include "naomi_host.h"
 #include "naomi_input.h"
+#include "prof.h"
+#include "resim_parts.h"
 
 void naomi_run_frame(void);
 int vita_net_active(void);
@@ -40,6 +42,8 @@ int vita_state_live_save(uint32_t frame);
 int vita_state_live_load(uint32_t frame);
 void vita_state_live_release(void);
 void vita_state_live_resim(int on);
+void vita_state_tex_look(int on);
+void vita_state_tex_looked(unsigned* slots, unsigned* changed, unsigned* unknown, unsigned* again);
 unsigned vita_state_tex_settle(uint32_t* us);
 void vita_state_live_sample(int pending);
 int vita_state_live_growing(void);
@@ -88,6 +92,11 @@ typedef struct {
     uint64_t settle_us, settle_most;
     unsigned settles, settle_reloads;      /* before a frame shown: a load's textures the frames run again left */
     uint64_t sv_th_us, sv_span_us, sv_ram_us;     /* a save's parts: the thread and the port's regions, the spans, the RAM */
+    uint64_t rz[VITA_PROF_RESIM_N], rz_us;  /* the frames run again with the profile on: their zones (vita_prof.c), */
+    unsigned rz_frames;                     /* and their whole time */
+    uint64_t rp[RP_COUNT], rp_us, rp_reads; /* and by the game's routines (resim_parts.h) */
+    uint32_t rp_most[RP_COUNT], rp_most_us; /* the longest of them */
+    unsigned tl_frames, tl_slots, tl_changed, tl_unknown, tl_again;     /* the reloads looked at, a frame in 7 (not the same of the 3 each time) */
 } STATS;
 static STATS now_st, all_st;
 
@@ -111,6 +120,23 @@ static void stats_add(STATS* a, const STATS* b) {
     a->reloads += b->reloads, a->entries += b->entries, a->copy_us += b->copy_us, a->tex_us += b->tex_us;
     a->settle_us += b->settle_us, a->settles += b->settles, a->settle_reloads += b->settle_reloads;
     a->sv_th_us += b->sv_th_us, a->sv_span_us += b->sv_span_us, a->sv_ram_us += b->sv_ram_us;
+    {
+        int i;
+        for (i = 0; i < VITA_PROF_RESIM_N; i++) {
+            a->rz[i] += b->rz[i];
+        }
+        a->rz_us += b->rz_us, a->rz_frames += b->rz_frames;
+        for (i = 0; i < RP_COUNT; i++) {
+            a->rp[i] += b->rp[i];
+        }
+        a->rp_us += b->rp_us, a->rp_reads += b->rp_reads;
+        if (b->rp_most_us > a->rp_most_us) {
+            a->rp_most_us = b->rp_most_us;
+            memcpy(a->rp_most, b->rp_most, sizeof a->rp_most);
+        }
+        a->tl_frames += b->tl_frames, a->tl_slots += b->tl_slots, a->tl_changed += b->tl_changed;
+        a->tl_unknown += b->tl_unknown, a->tl_again += b->tl_again;
+    }
 #define MOST(f) a->f = b->f > a->f ? b->f : a->f
     MOST(save_most), MOST(hash_most), MOST(load_most), MOST(resim_most), MOST(update_most), MOST(copy_most);
     MOST(tex_most), MOST(settle_most);
@@ -119,6 +145,22 @@ static void stats_add(STATS* a, const STATS* b) {
 
 static double avg_ms(uint64_t total, unsigned n) {
     return n ? total / 1000.0 / n : 0.0;
+}
+
+/* a frame run again, by the game's routines */
+static void report_parts(const char* what, const char* which, const double* ms, double whole) {
+    static const char* const names[RP_COUNT] = {
+        "system", "players", "shots", "player effects", "stage objects", "effects", "gauges", "stage", "hit check",
+        "rules", "draw lists", "tiles", "unpacking", "reloads", "drawing", "sprites", "text", "other"
+    };
+    char line[640];
+    double known = 0;
+    int i, n = 0;
+    for (i = 0; i < RP_COUNT; i++) {
+        known += ms[i];
+        n += snprintf(line + n, sizeof line - (size_t)n, "%s%s %.3f", i ? ", " : "", names[i], ms[i]);
+    }
+    host_log("stress: %s: %s %.2f ms by routine = %s, outside them %.3f", what, which, whole, line, whole - known);
 }
 
 static void report(const STATS* s, const char* what) {
@@ -137,6 +179,39 @@ static void report(const STATS* s, const char* what) {
              s->loads ? (double)s->reloads / s->loads : 0.0, s->loads ? (double)s->entries / s->loads : 0.0,
              avg_ms(s->settle_us, s->settles), s->settle_most / 1000.0,
              s->settles ? (double)s->settle_reloads / s->settles : 0.0);
+    if (s->rz_frames == 0) {
+        host_log("stress: %s: a frame run again's parts not timed (the debug menu's PROFILE THE GAME off)", what);
+    } else {
+        double n = s->rz_frames, z[VITA_PROF_RESIM_N], known = 0, whole = s->rz_us / 1000.0 / n;
+        int i;
+        for (i = 0; i < VITA_PROF_RESIM_N; i++) {
+            z[i] = s->rz[i] / 1000.0 / n;
+            known += z[i];
+        }
+        host_log("stress: %s: a frame run again %.2f ms = models %.2f, sprites %.2f, strips %.2f, texture loads %.2f, "
+                 "disc %.2f, setup %.2f, interrupts %.2f, the sound's mix %.2f, the game's own code and the rest %.2f "
+                 "(%u frames timed)", what, whole, z[0], z[1], z[2], z[3], z[4], z[5], z[6], z[7],
+                 whole > known ? whole - known : 0.0, s->rz_frames);
+        {
+            double ms[RP_COUNT];
+            for (i = 0; i < RP_COUNT; i++) {
+                ms[i] = s->rp[i] / 1000.0 / n;
+            }
+            report_parts(what, "a frame run again", ms, s->rp_us / 1000.0 / n);
+            for (i = 0; i < RP_COUNT; i++) {
+                ms[i] = s->rp_most[i] / 1000.0;
+            }
+            report_parts(what, "the longest", ms, s->rp_most_us / 1000.0);
+            host_log("stress: %s: the timing itself %.0f clock reads a frame, about %.3f ms", what, s->rp_reads / n,
+                     s->rp_reads / n * vita_prof_read_x100 / 100000.0);
+        }
+        if (s->tl_frames != 0) {
+            double f = s->tl_frames;
+            host_log("stress: %s: a frame run again's texture reloads (%u frames looked at): %.1f slots, the memory of "
+                     "%.1f holding other texels by the frame's end, %.1f not known; %.1f reloads more of the same slots",
+                     what, s->tl_frames, s->tl_slots / f, s->tl_changed / f, s->tl_unknown / f, s->tl_again / f);
+        }
+    }
     host_log("stress: %s: a save's thread and regions %.2f ms, the game's data and bss %.2f ms, the RAM's set %.2f ms",
              what, avg_ms(s->sv_th_us, s->saves), avg_ms(s->sv_span_us, s->saves), avg_ms(s->sv_ram_us, s->saves));
 }
@@ -277,7 +352,7 @@ static void stress_frame(HOST_INPUT* in) {
         GekkoGameEvent* e = ev[i];
         uint64_t t0 = us();
         if (e->type == GekkoAdvanceEvent) {
-            int again = e->data.adv.rolling_back;
+            int again = e->data.adv.rolling_back, looked = 0;
             last_again = again;
             inputs_check(e->data.adv.frame, again, e->data.adv.inputs);
             in->coin = in->test = 0;
@@ -292,11 +367,47 @@ static void stress_frame(HOST_INPUT* in) {
                 }
             }
             vita_state_live_resim(again);
-            naomi_run_frame();
+            {
+                int profiled = again && vita_prof_on, look = profiled && now_st.resims % 7 == 0;
+                uint64_t t2 = us();
+                looked = look;
+                if (look) {
+                    vita_state_tex_look(1);
+                }
+                vita_prof_resim(again);
+                naomi_run_frame();
+                vita_prof_resim(0);
+                if (profiled && vita_prof_on) {
+                    vita_prof_resim_take(now_st.rz);
+                    uint32_t whole, reads;
+                    const uint32_t* parts = vita_prof_resim_parts(&whole, &reads);
+                    int k;
+                    now_st.rz_us += us() - t2;
+                    now_st.rz_frames++;
+                    for (k = 0; k < RP_COUNT; k++) {
+                        now_st.rp[k] += parts[k];
+                    }
+                    now_st.rp_us += whole, now_st.rp_reads += reads;
+                    if (whole > now_st.rp_most_us) {
+                        now_st.rp_most_us = whole;
+                        memcpy(now_st.rp_most, parts, sizeof now_st.rp_most);
+                    }
+                } else if (again) {
+                    uint64_t drop[VITA_PROF_RESIM_N] = { 0 };
+                    vita_prof_resim_take(drop);
+                }
+            }
             vita_state_live_resim(0);
             if (again) {
                 now_st.resims++;
                 timed(&now_st.resim_us, &now_st.resim_most, t0);
+                if (looked) {
+                    unsigned slots, changed, unknown, more;     /* after the frame's time is taken */
+                    vita_state_tex_look(0);
+                    vita_state_tex_looked(&slots, &changed, &unknown, &more);
+                    now_st.tl_frames++, now_st.tl_slots += slots, now_st.tl_changed += changed;
+                    now_st.tl_unknown += unknown, now_st.tl_again += more;
+                }
             } else {
                 shown = 1;
                 vita_state_live_sample(1);      /* the set grows between sessions only */

@@ -1125,10 +1125,55 @@ static uint8_t tex_pending[0x1000];
 static uint16_t tex_pend_list[0x1000];
 static unsigned tex_npend;
 
+/* the stress test's question: could a frame run again leave its reloads for later? Only where their memory still
+   holds the same texels at the frame's end. Each one's slot and address kept while a frame is looked at */
+#define TEX_LOOK 1024
+int nl_tex_source_same(int index, const void* texels);
+static struct {
+    int index;
+    const void* texels;
+} tex_look[TEX_LOOK];
+static int tex_looking;
+static unsigned tex_nlook;
+
+void vita_state_tex_look(int on) {
+    tex_looking = on;
+    if (on) {
+        tex_nlook = 0;
+    }
+}
+
+/* the frame's reloads: slots (each once, its last reload), of them those whose memory changed since, those not
+   known, and those reloaded more than once */
+void vita_state_tex_looked(unsigned* slots, unsigned* changed, unsigned* unknown, unsigned* again) {
+    static uint8_t seen[0x1000];
+    unsigned i;
+    *slots = *changed = *unknown = *again = 0;
+    for (i = tex_nlook; i-- > 0;) {
+        int index = tex_look[i].index, same;
+        if (seen[index]) {
+            ++*again;
+            continue;
+        }
+        seen[index] = 1;
+        ++*slots;
+        same = nl_tex_source_same(index, tex_look[i].texels);
+        *changed += same == 0;
+        *unknown += same < 0;
+    }
+    for (i = 0; i < tex_nlook; i++) {
+        seen[tex_look[i].index] = 0;
+    }
+}
+
 void vita_state_tex_reload(int index, const void* texels) {
     unsigned k;
     if (index < 0 || index >= 0x1000 || tex_undoing) {
         return;
+    }
+    if (tex_looking && tex_nlook < TEX_LOOK) {
+        tex_look[tex_nlook].index = index;
+        tex_look[tex_nlook++].texels = texels;
     }
     if (live_on) {
         k = (tex_head + tex_n) % TEX_JOURNAL;

@@ -14,6 +14,7 @@
 
 #include "naomi_host.h"
 #include "prof.h"
+#include "resim_parts.h"
 
 volatile int vita_prof_on;
 static volatile uint32_t zone_us[PZ_COUNT];
@@ -46,8 +47,89 @@ uint32_t vita_prof_now(void) {
    frame's share */
 static volatile uint32_t known_total;
 
+/* the rollback stress test's frames run again (net_gekko.c): the game thread's zones while one runs, kept apart */
+static volatile int resim_on;
+static const int resim_zones[VITA_PROF_RESIM_N] = { PZ_NL_OBJ, PZ_NL_SPRITE, PZ_NL_STRIP, PZ_NL_TEX, PZ_GD_READ,
+                                                     PZ_GAME_SETUP, PZ_GAME_IRQ, PZ_SND_PREPARE };
+static uint32_t resim_us[VITA_PROF_RESIM_N];
+
+/* and by the game's routines (resim_wrap.c): each moment given to the innermost part running, on the game's thread.
+   A routine left by a restore, or begun before the timing, has no token that fits the depth: nothing is taken off */
+#define PART_DEPTH 24
+volatile int resim_parts_on;
+static uint32_t part_us[RP_COUNT], part_at, part_begun, part_whole, part_reads;
+static uint8_t part_stack[PART_DEPTH];
+static int part_depth;
+
+static void part_mark(void) {
+    uint32_t t = sceKernelGetProcessTimeLow();
+    if (part_depth > 0) {
+        part_us[part_stack[part_depth - 1]] += t - part_at;
+    }
+    part_at = t;
+    part_reads++;
+}
+
+int resim_part_in(int part) {
+    if (part_depth >= PART_DEPTH) {
+        return 0;
+    }
+    part_mark();
+    part_stack[part_depth++] = (uint8_t)part;
+    return part_depth;
+}
+
+void resim_part_out(int token) {
+    if (!resim_parts_on || token > part_depth) {
+        return;
+    }
+    part_mark();
+    part_depth = token - 1;
+}
+
+const uint32_t* vita_prof_resim_parts(uint32_t* whole, uint32_t* reads) {
+    *whole = part_whole;
+    *reads = part_reads;
+    return part_us;
+}
+
+void vita_prof_resim(int on) {
+    if (on && vita_prof_on) {
+        memset(part_us, 0, sizeof part_us);
+        part_depth = 0;
+        part_reads = 0;
+        part_begun = part_at = sceKernelGetProcessTimeLow();
+        resim_parts_on = 1;
+    } else if (resim_parts_on) {
+        part_mark();
+        part_whole = part_at - part_begun;
+        resim_parts_on = 0;
+    }
+    resim_on = on;
+}
+
+/* the frames run again since the last take: each zone's microseconds, added to out and cleared */
+void vita_prof_resim_take(uint64_t* out) {
+    int i;
+    for (i = 0; i < VITA_PROF_RESIM_N; i++) {
+        out[i] += __sync_fetch_and_and(&resim_us[i], 0);
+    }
+}
+
 void vita_prof_add(int zone, uint32_t us) {
+    if ((int32_t)us < 0) {
+        us = 0;             /* PROF_START's time has its low bit set: stopped in the same microsecond, it is -1 */
+    }
     if (zone >= 0 && zone < PZ_COUNT) {
+        if (resim_on) {
+            int i;
+            for (i = 0; i < VITA_PROF_RESIM_N; i++) {
+                if (resim_zones[i] == zone || (i == 4 && zone == PZ_GD_OPEN)) {
+                    __sync_fetch_and_add(&resim_us[i], us);
+                    break;
+                }
+            }
+        }
         __sync_fetch_and_add(&zone_us[zone], us);   /* the disc's zones come from its reader too */
         if (zone == PZ_NL_OBJ || zone == PZ_NL_SPRITE || zone == PZ_NL_STRIP || zone == PZ_GD_READ ||
             zone == PZ_GD_OPEN || zone == PZ_GAME_SETUP) {
