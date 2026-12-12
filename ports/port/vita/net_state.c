@@ -1108,7 +1108,7 @@ int vita_state_bss_skipped(uint32_t off) {
 
 int nlCommonTextureReloadA(int index, const void* texels);
 
-#define TEX_JOURNAL 256
+#define TEX_JOURNAL 1024        /* some 45 reloads a frame: 10 saves' frames and room (256 ran over past 5) */
 
 static struct {
     uint32_t frame;
@@ -1118,6 +1118,12 @@ static struct {
 static unsigned tex_head, tex_n;
 static const void* tex_src[0x1000];     /* NL_MAX_TEX: each texture's last texels */
 static int tex_undoing;
+/* a load's textures put back only as their texels say (tex_src), the reload itself left until the frame shown next
+   (vita_state_tex_settle): the frames run again reload most of them themselves (a sprite's tiles each frame), and a
+   texture they reload is not reloaded again; the frames run again are not drawn */
+static uint8_t tex_pending[0x1000];
+static uint16_t tex_pend_list[0x1000];
+static unsigned tex_npend;
 
 void vita_state_tex_reload(int index, const void* texels) {
     unsigned k;
@@ -1137,6 +1143,34 @@ void vita_state_tex_reload(int index, const void* texels) {
         tex_journal[k].after = texels;
     }
     tex_src[index] = texels;
+    tex_pending[index] = 0;     /* reloaded as its texels say: nothing left to put back */
+}
+
+/* before a frame that is shown: the textures a load put back that the frames run again didn't reload, reloaded; how
+   many, the time in *us */
+unsigned vita_state_tex_settle(uint32_t* us) {
+    unsigned i, reloads = 0;
+    uint64_t t0;
+    *us = 0;
+    if (tex_npend == 0) {
+        return 0;
+    }
+    t0 = sceKernelGetProcessTimeWide();
+    tex_undoing = 1;
+    for (i = 0; i < tex_npend; i++) {
+        int index = tex_pend_list[i];
+        if (tex_pending[index]) {
+            tex_pending[index] = 0;
+            if (tex_src[index] != NULL) {
+                nlCommonTextureReloadA(index, tex_src[index]);
+                reloads++;
+            }
+        }
+    }
+    tex_undoing = 0;
+    tex_npend = 0;
+    *us = (uint32_t)(sceKernelGetProcessTimeWide() - t0);
+    return reloads;
 }
 
 /* the reloads of frame and after undone: each texture reloaded once, with the texels it had before the first of
@@ -1167,16 +1201,17 @@ static unsigned tex_undo(uint32_t frame, unsigned* entries) {
         tex_n--;
         (*entries)++;
     }
-    tex_undoing = 1;
     for (i = 0; i < n; i++) {
         int index = tex_touched[i];
         if (tex_back[index] != NULL) {
-            nlCommonTextureReloadA(index, tex_back[index]);
             reloads++;
         }
         tex_src[index] = tex_back[index];
+        if (!tex_pending[index]) {
+            tex_pending[index] = 1;
+            tex_pend_list[tex_npend++] = (uint16_t)index;
+        }
     }
-    tex_undoing = 0;
     return reloads;
 }
 

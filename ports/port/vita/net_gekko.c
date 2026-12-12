@@ -40,6 +40,7 @@ int vita_state_live_save(uint32_t frame);
 int vita_state_live_load(uint32_t frame);
 void vita_state_live_release(void);
 void vita_state_live_resim(int on);
+unsigned vita_state_tex_settle(uint32_t* us);
 void vita_state_live_sample(int pending);
 int vita_state_live_growing(void);
 int vita_state_live_sums(uint32_t frame, uint32_t* sum, int max);
@@ -84,6 +85,8 @@ typedef struct {
     unsigned shown, resims, saves, loads, desyncs, mine, reloads, entries;
     uint64_t save_us, save_most, hash_us, hash_most, load_us, load_most, resim_us, resim_most, update_us, update_most;
     uint64_t copy_us, copy_most, tex_us, tex_most;
+    uint64_t settle_us, settle_most;
+    unsigned settles, settle_reloads;      /* before a frame shown: a load's textures the frames run again left */
     uint64_t sv_th_us, sv_span_us, sv_ram_us;     /* a save's parts: the thread and the port's regions, the spans, the RAM */
 } STATS;
 static STATS now_st, all_st;
@@ -106,10 +109,11 @@ static void stats_add(STATS* a, const STATS* b) {
     a->save_us += b->save_us, a->hash_us += b->hash_us, a->load_us += b->load_us, a->resim_us += b->resim_us;
     a->update_us += b->update_us;
     a->reloads += b->reloads, a->entries += b->entries, a->copy_us += b->copy_us, a->tex_us += b->tex_us;
+    a->settle_us += b->settle_us, a->settles += b->settles, a->settle_reloads += b->settle_reloads;
     a->sv_th_us += b->sv_th_us, a->sv_span_us += b->sv_span_us, a->sv_ram_us += b->sv_ram_us;
 #define MOST(f) a->f = b->f > a->f ? b->f : a->f
     MOST(save_most), MOST(hash_most), MOST(load_most), MOST(resim_most), MOST(update_most), MOST(copy_most);
-    MOST(tex_most);
+    MOST(tex_most), MOST(settle_most);
 #undef MOST
 }
 
@@ -126,10 +130,13 @@ static void report(const STATS* s, const char* what) {
              what, avg_ms(s->save_us, s->saves), s->save_most / 1000.0, avg_ms(s->hash_us, s->saves),
              s->hash_most / 1000.0, avg_ms(s->load_us, s->loads), s->load_most / 1000.0, avg_ms(s->resim_us, s->resims),
              s->resim_most / 1000.0, avg_ms(s->update_us, s->shown), s->update_most / 1000.0);
-    host_log("stress: %s: a load's copies %.2f ms (the most %.2f), its textures put back %.2f ms (the most %.2f; %.1f "
-             "reloads a load, of %.1f journal entries)",
+    host_log("stress: %s: a load's copies %.2f ms (the most %.2f), its textures marked %.2f ms (the most %.2f; %.1f "
+             "a load, of %.1f journal entries); left by the frames run again, reloaded before a frame shown %.2f ms "
+             "(the most %.2f; %.1f reloads)",
              what, avg_ms(s->copy_us, s->loads), s->copy_most / 1000.0, avg_ms(s->tex_us, s->loads), s->tex_most / 1000.0,
-             s->loads ? (double)s->reloads / s->loads : 0.0, s->loads ? (double)s->entries / s->loads : 0.0);
+             s->loads ? (double)s->reloads / s->loads : 0.0, s->loads ? (double)s->entries / s->loads : 0.0,
+             avg_ms(s->settle_us, s->settles), s->settle_most / 1000.0,
+             s->settles ? (double)s->settle_reloads / s->settles : 0.0);
     host_log("stress: %s: a save's thread and regions %.2f ms, the game's data and bss %.2f ms, the RAM's set %.2f ms",
              what, avg_ms(s->sv_th_us, s->saves), avg_ms(s->sv_span_us, s->saves), avg_ms(s->sv_ram_us, s->saves));
 }
@@ -182,6 +189,10 @@ static void stop(const char* why) {
     }
     session_end();
     vita_state_live_resim(0);
+    {
+        uint32_t su;
+        vita_state_tex_settle(&su);     /* a load's textures not reloaded yet */
+    }
     vita_state_live(0);
     state = ST_OFF;
 }
@@ -272,6 +283,14 @@ static void stress_frame(HOST_INPUT* in) {
             in->coin = in->test = 0;
             unpack(e->data.adv.inputs, &in->player[0], &in->coin, &in->test);
             unpack(e->data.adv.inputs + INPUT_SIZE, &in->player[1], &in->coin, &in->test);
+            if (!again) {
+                uint32_t su;
+                unsigned sr = vita_state_tex_settle(&su);
+                if (su != 0) {
+                    now_st.settles++, now_st.settle_reloads += sr, now_st.settle_us += su;
+                    now_st.settle_most = su > now_st.settle_most ? su : now_st.settle_most;
+                }
+            }
             vita_state_live_resim(again);
             naomi_run_frame();
             vita_state_live_resim(0);
