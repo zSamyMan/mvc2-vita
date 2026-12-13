@@ -104,7 +104,11 @@ static void mismatch(const HELLO* other, char* why, int n) {
     why[0] = 0;
     if (strncmp(me.build, other->build, sizeof me.build) != 0) {
         snprintf(why, n, "Another version of the game");
+#ifdef MVC2_PC_GUEST
+    } else if (setenv("PRESET", other->preset, 1) != 0) {   /* only the console's clocks: the host's taken */
+#else
     } else if (strncmp(me.preset, other->preset, sizeof me.preset) != 0) {
+#endif
         snprintf(why, n, "PRESET: %.15s there, %s here", other->preset, me.preset);
     } else if (strncmp(me.aspect, other->aspect, sizeof me.aspect) != 0) {
         snprintf(why, n, "ASPECT RATIO: %.15s there, %s here", other->aspect, me.aspect);
@@ -703,6 +707,10 @@ void net_room_open(const NET_LINK* l) {
         memset(&ab, 0, sizeof ab);
         sceAppUtilInit(&ai, &ab);
     }
+#ifdef MVC2_PC_GUEST
+    snprintf(view.self, sizeof view.self, "PC (CPU)");
+    if (0)
+#endif
     if (sceAppUtilSystemParamGetString(SCE_SYSTEM_PARAM_ID_USERNAME, (SceChar8*)view.self, sizeof view.self) < 0) {
         snprintf(view.self, sizeof view.self, "PS Vita");
     }

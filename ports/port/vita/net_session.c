@@ -117,6 +117,12 @@ int net_session_state(void) {
     return state;
 }
 
+#ifdef MVC2_PC_GUEST
+int vita_net_delay(void) {      /* pc_guest.c */
+    return delay;
+}
+#endif
+
 /* ---- what the port's layers ask in a session ---- */
 
 int vita_net_active(void) {
@@ -349,6 +355,29 @@ static uint32_t chunk_hash(int k, uint32_t* at, uint32_t* len, uint32_t* sub) {
 uint32_t vita_net_sum_part(unsigned k) {
     uint32_t at, len;
     return chunk_hash((int)(k % CHUNKS), &at, &len, NULL);
+}
+
+/* the words the k-th 64th's hash takes, as they are (net_record.c) */
+unsigned vita_net_part_words(unsigned k, uint32_t* out, unsigned most) {
+    const HOST_SPAN* s = &dc_program.span;
+    uint32_t total = span_bytes(), size = (total / CHUNKS + 3) & ~3u, from = k % CHUNKS * size, to = from + size;
+    uint32_t data = (uint32_t)(s->data_end - s->data), in_data;
+    to = to > total ? total : to;
+    to = to > from + most * 4 ? from + most * 4 : to;
+    if (to <= from) {
+        return 0;
+    }
+    in_data = from >= data ? 0 : to <= data ? to - from : data - from;
+    memcpy(out, s->data + from, in_data);
+    if (to - from > in_data) {
+        memcpy((char*)out + in_data, s->bss + (from + in_data - data), to - from - in_data);
+    }
+    return (to - from) / 4;
+}
+
+/* what the session started with (net_record.c) */
+void vita_net_params(uint32_t* clock, uint32_t* unlock) {
+    *clock = clock_base, *unlock = (uint32_t)session_unlock;
 }
 
 /* ---- the game's hooks (host_net.c) ---- */

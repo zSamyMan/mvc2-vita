@@ -4,4 +4,9 @@
  * its own way: every frame a "desync").
  */
 
+#ifdef MVC2_PC_GUEST
+#include "pc_guest_stamp.h"     /* the console's build's own (VITA/pc-guest/build.sh): the guest is of that build */
+const char net_build_stamp[] = PC_GUEST_STAMP;
+#else
 const char net_build_stamp[] = __DATE__ " " __TIME__;
+#endif

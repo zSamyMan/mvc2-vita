@@ -494,6 +494,15 @@ static void on_message(const char* topic, const uint8_t* m, unsigned len) {
             if (p->used && strcmp(p->id, id) == 0 && p->way == W_KNOCKING && n >= 20 && memcmp(body + 12, p->token, 8) == 0) {
                 memcpy(&p->pub_ip, body, 4), memcpy(&p->pub_port, body + 4, 2);
                 memcpy(&p->lan_ip, body + 6, 4), memcpy(&p->lan_port, body + 10, 2);
+#ifdef MVC2_PC_GUEST
+                /* the lobby is public: only a console on this PC's own network is played */
+                if (p->lan_ip == 0 || ((p->lan_ip ^ my_lan_ip) & 0x00FFFFFFu) != 0 ||
+                    (my_pub_ip != 0 && p->pub_ip != 0 && p->pub_ip != my_pub_ip)) {
+                    way_set(slot, W_REFUSED, "a room of another network: not joined");
+                    p->pending_len = 0;
+                    break;
+                }
+#endif
                 p->since = now_us(), p->last_send = 0;
                 way_set(slot, W_PUNCHING, "the host answered");
                 break;
@@ -503,7 +512,11 @@ static void on_message(const char* topic, const uint8_t* m, unsigned len) {
     case M_RELAY:
         for (slot = 0; slot < PEERS; slot++) {
             if (peers[slot].used && strcmp(peers[slot].id, id) == 0) {
-                if (peers[slot].way == W_PUNCHING || peers[slot].way == W_KNOCKING) {
+                if (peers[slot].way == W_PUNCHING
+#ifndef MVC2_PC_GUEST
+                    || peers[slot].way == W_KNOCKING
+#endif
+                ) {
                     way_set(slot, W_RELAY, "its packets came by the relay");
                 }
                 peers[slot].last_rx = now_us();
@@ -531,11 +544,20 @@ static void on_message(const char* topic, const uint8_t* m, unsigned len) {
 
 /* ---- the lobby's thread ---- */
 
+#ifdef MVC2_PC_GUEST
+int net_online_first;   /* pc_guest.c: the broker tried first (a room is only on its host's) */
+#endif
+
 static int lobby_connect(void) {
     char will[96], filter[96];
-    int i;
-    for (i = 0; i < NBROKERS && !lobby_quit; i++) {
+    int k, i;
+    for (k = 0; k < NBROKERS && !lobby_quit; k++) {
         uint32_t ip;
+#ifdef MVC2_PC_GUEST
+        i = (k + net_online_first) % NBROKERS;
+#else
+        i = k;
+#endif
         if (!resolve(brokers[i].host, &ip)) {
             continue;
         }

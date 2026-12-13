@@ -625,7 +625,12 @@ const char* vita_gekko_stress_status(void) {
 #include <psp2/display.h>
 
 #include "net_proto.h"
+#include "net_record.h"
 #include "net_session.h"
+#ifdef MVC2_PC_GUEST
+#include "pc_guest.h"
+static int ng_replay;                       /* a recorded session running again */
+#endif
 
 int net_room_send(const void* data, int len);
 int net_room_delay_for(int worst_ms);
@@ -652,6 +657,7 @@ static unsigned ng_events_seen;
 static uint64_t ng_since, ng_shown_at;
 static uint32_t ng_part[NG_PARTS], ng_sum;
 static double ng_debt;
+static unsigned ng_holds_told;              /* long waits in the log */
 static GekkoNetResult* ng_got[NG_SLOTS];
 static char ng_peer[] = "peer";             /* the one other side's address, to GekkoNet */
 static struct {
@@ -746,6 +752,16 @@ void net_gekko_open(int host, uint32_t session, int delay) {
     GekkoConfig c;
     GekkoNetAddress a;
     net_gekko_close();
+    memset(ng_part, 0, sizeof ng_part);
+    ng_sum = 0, ng_debt = 0, ng_holds_told = 0;
+    ng_last_frame = -1;
+    net_rec_open(session, host, delay);
+#ifdef MVC2_PC_GUEST
+    if (pc_guest_replaying()) {
+        ng_replay = 1;
+        return;
+    }
+#endif
     memset(&c, 0, sizeof c);
     c.num_players = 2;
     c.input_size = 2;               /* the JVS switches' low 16 bits, as the game reads them */
@@ -773,13 +789,10 @@ void net_gekko_open(int host, uint32_t session, int delay) {
     gekko_set_disconnect_timeout(ng, 5000);
     ng_started = ng_over = 0, ng_events_seen = 0;
     ng_since = us(), ng_shown_at = 0;
-    memset(ng_part, 0, sizeof ng_part);
-    ng_sum = 0, ng_debt = 0;
     memset(&ng_st, 0, sizeof ng_st);
     ng_tail = ng_head;
     ng_session = session;
     __sync_synchronize();
-    ng_last_frame = -1;
     ng_open = 1;
     host_log("netplay: GekkoNet session as player %d, delay-based, %d frames of delay", host ? 1 : 2, delay);
     if (lb_want) {
@@ -795,9 +808,17 @@ static void ng_report(const char* what) {
 }
 
 void net_gekko_close(void) {
+#ifdef MVC2_PC_GUEST
+    if (ng_replay) {
+        ng_replay = 0;
+        net_rec_close(1);       /* the state as it stopped, to hold against the console's */
+        pc_guest_replay_over();
+    }
+#endif
     if (ng == NULL) {
         return;
     }
+    net_rec_close(ng_over);
     ng_report("the session's end");
     lb_end();
     ng_open = 0;
@@ -807,6 +828,11 @@ void net_gekko_close(void) {
 }
 
 int vita_gekko_net_on(void) {
+#ifdef MVC2_PC_GUEST
+    if (ng_replay) {
+        return 1;
+    }
+#endif
     return ng != NULL;
 }
 
@@ -853,6 +879,8 @@ static void ng_events(void) {
             host_log("netplay: frame %d differs: %08X here, %08X there (the part hashed then: %d of 64)",
                      se[i]->data.desynced.frame, se[i]->data.desynced.local_checksum,
                      se[i]->data.desynced.remote_checksum, se[i]->data.desynced.frame % NG_PARTS);
+            net_rec_desync((unsigned)se[i]->data.desynced.frame, se[i]->data.desynced.local_checksum,
+                           se[i]->data.desynced.remote_checksum);
             ng_end("the two games went out of step");
             break;
         default:
@@ -870,12 +898,50 @@ static void ng_hold(void) {
     ng_events();
 }
 
+/* a frame just run: the next 64th hashed, the rolling sum, the record */
+static void ng_sum_frame(unsigned f, const HOST_INPUT* in) {
+    uint32_t h = 2166136261u;
+    int k;
+    ng_part[f % NG_PARTS] = vita_net_sum_part(f % NG_PARTS);
+    for (k = 0; k < NG_PARTS; k++) {
+        h = (h ^ ng_part[k]) * 16777619u;
+    }
+    ng_sum = h;
+    net_rec_frame(f, (in->player[0] & 0xffffu) | in->player[1] << 16, ng_sum, ng_part[f % NG_PARTS]);
+}
+
+#ifdef MVC2_PC_GUEST
+/* a recorded session run again (pc_guest.c), no other side and no GekkoNet: each frame's sum against the record's */
+static void ng_replay_frame(HOST_INPUT* in) {
+    unsigned f = (unsigned)(ng_last_frame + 1);
+    uint32_t pads;
+    if (net_session_ending() || !pc_guest_replay_pads(f, &pads)) {
+        naomi_run_frame();
+        return;
+    }
+    in->player[0] = pads & 0xffffu, in->player[1] = pads >> 16;
+    in->coin = 0, in->test = 0;
+    naomi_run_frame();
+    ng_sum_frame(f, in);
+    ng_last_frame = (int)f;
+    pc_guest_replay_sum(f, ng_sum);
+}
+#endif
+
 /* the main loop's frame in a session (net_state.c's vita_state_frame) */
 void vita_gekko_net_frame(HOST_INPUT* in) {
     unsigned char mine[2];
     uint16_t own = (uint16_t)in->player[0];     /* this console's pad, whichever side it plays */
     uint64_t t0 = us();
     int waited = 0;
+    unsigned came = ng_head;        /* the other side's messages before the wait */
+    uint64_t came_at = 0;
+#ifdef MVC2_PC_GUEST
+    if (ng == NULL) {
+        ng_replay_frame(in);
+        return;
+    }
+#endif
     if (ng_over || net_session_ending()) {
         naomi_run_frame();      /* the program starts again before the next */
         return;
@@ -912,15 +978,7 @@ void vita_gekko_net_frame(HOST_INPUT* in) {
                 in->coin = 0, in->test = 0;
                 naomi_run_frame();
                 s0 = us();
-                ng_part[f % NG_PARTS] = vita_net_sum_part(f % NG_PARTS);
-                {
-                    uint32_t h = 2166136261u;
-                    int k;
-                    for (k = 0; k < NG_PARTS; k++) {
-                        h = (h ^ ng_part[k]) * 16777619u;
-                    }
-                    ng_sum = h;
-                }
+                ng_sum_frame(f, in);
                 lb_sum[f % 256] = ng_sum;
                 __sync_synchronize();
                 lb_sum_frame[f % 256] = f;
@@ -950,6 +1008,9 @@ void vita_gekko_net_frame(HOST_INPUT* in) {
         }
         waited = 1;
         sceKernelDelayThread(300);
+        if (came_at == 0 && ng_head != came) {
+            came_at = us();
+        }
         gekko_network_poll(ng);
         ng_events();
         if (ng_over) {
@@ -965,6 +1026,12 @@ void vita_gekko_net_frame(HOST_INPUT* in) {
             ng_st.waits++;
             ng_st.wait_us += w;
             ng_st.wait_most = w > ng_st.wait_most ? w : ng_st.wait_most;
+        }
+        if (w > 100000 && ng_holds_told < 40) {
+            /* none came at all: the link itself stood still; some did: the controls' own were lost */
+            ng_holds_told++;
+            host_log("netplay: frame %d held %.0f ms: %u messages came meanwhile, the first after %.0f ms",
+                     ng_last_frame, w / 1000.0, ng_head - came, came_at ? (came_at - t0) / 1000.0 : 0.0);
         }
     }
     if (ng_st.frames != 0 && ng_st.frames % 600 == 0 && ng_shown_at >= t0) {

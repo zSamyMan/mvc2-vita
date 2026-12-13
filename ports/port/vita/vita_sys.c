@@ -248,6 +248,47 @@ static void on_data_abort(KuKernelExceptionContext* c) {
     kuKernelReleaseExceptionHandler(KU_KERNEL_EXCEPTION_TYPE_DATA_ABORT);
 }
 
+#ifdef MVC2_PC_GUEST
+SceUID taiInjectAbs(void* dest, const void* src, size_t size);     /* taihen.h, whose kernel types clash here */
+/* A console's threads flush denormals to zero. Vita3K's do at first, but a system call that returns at once (the time,
+   a free semaphore) leaves the emulated CPU without it, though FPSCR still says so: the camera's smallest steps
+   (scr_work) then differ from the console's, the desync at frame 112 of every session (-6e-40 here, -0 there). FPSCR
+   written again puts it right, so each import's way back (Vita3K's stub: svc 0; mov pc, lr; the NID) goes by it */
+extern char _init[], __exidx_end[];
+void guest_svc_back(void);
+__asm__(".pushsection .text.guest_svc_back,\"ax\",%progbits\n"
+        ".balign 4\n.arm\n.global guest_svc_back\n.type guest_svc_back, %function\n"
+        "guest_svc_back:\n"
+        "    mov r12, #0x03000000\n"    /* FZ, DN; the nearest */
+        "    vmsr fpscr, r12\n"
+        "    bx lr\n"
+        ".size guest_svc_back, . - guest_svc_back\n.popsection\n");
+
+/* a denormal's sum after a system call, 0 once the flushing holds */
+static uint32_t denormal_left(void) {
+    uint32_t out;
+    sceKernelGetProcessTimeWide();
+    __asm__ volatile("vmov s0, %1\n vmov s1, %2\n vdiv.f32 s2, s0, s1\n vmov %0, s2"
+                     : "=r"(out) : "r"(0x8082A8B3u), "r"(0x41A00000u) : "s0", "s1", "s2");
+    return out & 0x7FFFFFFFu;
+}
+
+static void console_floats(void) {
+    uint32_t* p = (uint32_t*)(((uintptr_t)_init + 3) & ~3u);
+    uint32_t to = (uint32_t)(uintptr_t)guest_svc_back & ~1u, before = denormal_left();
+    unsigned n = 0;
+    for (; p + 2 < (uint32_t*)__exidx_end; p++) {
+        if (p[0] == 0xEF000000u && p[1] == 0xE1A0F00Eu) {
+            uint32_t b = 0xEA000000u | (((to - (uint32_t)(uintptr_t)&p[1] - 8) >> 2) & 0x00FFFFFFu);
+            taiInjectAbs(&p[1], &b, 4);     /* the one way Vita3K has to write code it may have run already */
+            n += p[1] == b;
+        }
+    }
+    say("guest: denormals flushed as on a console: %u imports put right; after a system call %08X before, %08X now%s", n,
+        before, denormal_left(), denormal_left() ? ": NOT RIGHT, sessions with a console will go out of step" : "");
+}
+#endif
+
 /* for each thread that runs the game's code (port/sys/coro_vita.c): kubridge's handler may be the thread's */
 void vita_thread_start(void) {
     KuKernelExceptionHandler old = NULL;
@@ -388,6 +429,26 @@ int vita_map_ram(void) {
     opt.size = sizeof opt;
     opt.attr = 0x1;                 /* SCE_KERNEL_ALLOC_MEMBLOCK_ATTR_HAS_VBASE: field_C is the address */
     opt.field_C = P1_BASE;
+#ifdef MVC2_PC_GUEST
+    /* Vita3K's kubridge has no block at an address nor mirrors: main RAM reserved and committed at 0x8C000000, the
+       0xAC000000 mirror (which the game never uses) left out */
+    {
+        void* p1 = (void*)P1_BASE;
+        (void)opt, (void)alias, (void)p2;
+        block = kuKernelMemReserve(&p1, NAOMI_RAM_SIZE, SCE_KERNEL_MEMBLOCK_TYPE_USER_RW);
+        memset(&commit, 0, sizeof commit);
+        commit.size = sizeof commit;
+        if (block < 0 || p1 != (void*)P1_BASE ||
+            (rc = kuKernelMemCommit(p1, NAOMI_RAM_SIZE, KU_KERNEL_PROT_READ | KU_KERNEL_PROT_WRITE, &commit)) < 0) {
+            say("guest: main RAM at %08X: error %08X", P1_BASE, block < 0 ? block : rc);
+            return 0;
+        }
+        memset((void*)P1_BASE, 0, NAOMI_RAM_SIZE);
+        rc = kuKernelRegisterExceptionHandler(KU_KERNEL_EXCEPTION_TYPE_DATA_ABORT, on_data_abort, &old_abort, NULL);
+        say("guest: main RAM at %08X, 0x0C addresses fixed on a fault (%08X)", P1_BASE, rc);
+        return 1;
+    }
+#endif
     block = kuKernelAllocMemBlock("mvc2_ram", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, NAOMI_RAM_SIZE, &opt);
     if (block < 0) {
         say("vita: main RAM at %08X: error %08X (is kubridge 0.3 or later in ur0:tai/config.txt?)", P1_BASE, block);
@@ -468,7 +529,11 @@ int vita_debug = 0;     /* the release's: off unless env.txt (or the settings me
 extern volatile int vita_prof_on;   /* vita_prof.c: on with DEBUG_OPTIONS (the debug menu's PROFILE THE GAME turns it off) */
 static const char* const player_vars[] = { "ASPECT_RATIO", "BORDERS", "PRESET", "DEBUG_OPTIONS", "CONTROL_SCHEME",
                                             "RIGHT_STICK", "SECRET_FACTOR", "CONFIG_MENU" };
-static const char* const debug_vars[] = { "MVC2_STAGE", "MVC2_BOSS", "MVC2_TEST", "MVC2_PSTV" };
+static const char* const debug_vars[] = { "MVC2_STAGE", "MVC2_BOSS", "MVC2_TEST", "MVC2_PSTV",
+#ifdef MVC2_PC_GUEST
+                                           "MVC2_CONTROL",      /* the emulator's pictures, for the tests */
+#endif
+};
 
 static int listed_in(const char* name, const char* const* list, int n) {
     int i;
@@ -656,6 +721,9 @@ void vita_early_init(void) {
         debug_tools_on();
     }
     say("Marvel vs. Capcom 2 for the PS Vita, built " __DATE__ " " __TIME__);
+#ifdef MVC2_PC_GUEST
+    console_floats();
+#endif
     for (i = 0; i < nenv; i++) {
         say("vita: env.txt: %s", env_lines[i]);
     }

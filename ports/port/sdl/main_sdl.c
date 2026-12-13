@@ -938,6 +938,13 @@ int main(int argc, char** argv) {
         vita_net_before_frame();    /* an AdHoc session's start or end: the program started again */
 #endif
         read_input();
+#ifdef MVC2_PC_GUEST
+        {
+            extern void pc_guest_rooms(void), pc_guest_pad(uint32_t * player1);     /* vita/pc_guest.c */
+            pc_guest_rooms();
+            pc_guest_pad(&input.player[0]);
+        }
+#endif
         if (switch_req || restart_req) {
             int other = switch_req;
             switch_req = restart_req = 0;

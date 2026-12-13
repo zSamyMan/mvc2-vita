@@ -280,6 +280,12 @@ void rd_begin_frame(void);
 
 void nlWaitVSync(void) {
     x87_check();
+#ifdef MVC2_PC_GUEST
+    extern int vita_pc_guest_hidden(void);      /* vita/pc_guest.c: a frame not drawn, its time waited out */
+    if (vita_pc_guest_hidden()) {
+        rd_begin_frame();
+    } else
+#endif
     if (vita_state_resim != NULL && vita_state_resim()) {
         rd_begin_frame();       /* its triangles dropped: the frame is run again only for its state */
     } else {

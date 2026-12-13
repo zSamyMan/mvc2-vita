@@ -187,6 +187,21 @@ if(VITA)
         list(APPEND PROGRAM_WRAPS -Wl,--wrap=${fn})
     endforeach()
     set(PROGRAM_WRAP_SOURCES ${PORT}/vita/resim_wrap.c)
+    # the PC guest (ports/PCGUEST.md): this build for an emulator on the PC, standing in for a second console
+    option(MVC2_PC_GUEST "Vita: the PC guest, not a build for a console" OFF)
+    if(MVC2_PC_GUEST)
+        add_compile_definitions(MVC2_PC_GUEST)
+        foreach(fn com_nml_ck com_tame_ck com_renda_ck com_rot_ck com_seq_ck com_hold_ck pl_act_set Rnd
+                   SelectMainMove_yu)
+            list(APPEND PROGRAM_WRAPS -Wl,--wrap=${fn})
+        endforeach()
+        # the game's C, compiled as its modules are (GAME_OPTIONS), and no data of its own
+        list(APPEND PROGRAM_WRAP_SOURCES ${PORT}/vita/pc_guest_ai.c)
+        set_source_files_properties(${PORT}/vita/pc_guest_ai.c PROPERTIES
+            COMPILE_OPTIONS "${GAME_OPTIONS}" COMPILE_DEFINITIONS TARGET_DC
+            INCLUDE_DIRECTORIES "${GAME}/include;${PORT}/vita")
+        set(PROGRAM_KEEP -G ${SYM_PREFIX}pc_guest_think -G ${SYM_PREFIX}pc_guest_size)
+    endif()
 endif()
 if(NINTENDO_3DS)
     set(HOST_SOURCES)
@@ -228,7 +243,11 @@ else()
             ${PORT}/vita/vita_debug_menu.c ${PORT}/vita/config_menu.c ${PORT}/vita/vita_trophy.c
             ${PORT}/vita/net_adhoc.c ${PORT}/vita/net_room.c ${PORT}/vita/net_menu.c
             ${PORT}/vita/net_session.c ${PORT}/vita/net_state.c ${PORT}/vita/net_tiles.c ${PORT}/vita/vita_prof.c
-            ${PORT}/vita/net_mqtt.c ${PORT}/vita/net_online.c ${PORT}/vita/net_gekko.c ${PORT}/vita/net_build.c)
+            ${PORT}/vita/net_mqtt.c ${PORT}/vita/net_online.c ${PORT}/vita/net_gekko.c ${PORT}/vita/net_record.c
+            ${PORT}/vita/net_build.c)
+        if(MVC2_PC_GUEST)
+            list(APPEND FRONT_SOURCES ${PORT}/vita/pc_guest.c)
+        endif()
         # the sound CPU translated to the A9's own ARM code (MVC2_ARMJIT / MVC2_ARMJIT2), code memory from kubridge
         list(APPEND HOST_SOURCES ${PORT}/snd/arm7_jit.c ${PORT}/snd/arm7_jit2.c)
         set_source_files_properties(${PORT}/snd/arm7.c PROPERTIES COMPILE_DEFINITIONS ARM7_JIT)
@@ -330,7 +349,7 @@ function(mvc2_program NAME)
          CONTENT "$<TARGET_OBJECTS:mvc2_span_begin>\n$<JOIN:$<TARGET_OBJECTS:${NAME}_game>,\n>\n$<JOIN:$<TARGET_OBJECTS:${NAME}_gen>,\n>\n$<TARGET_OBJECTS:mvc2_span_end>\n")
     add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/${NAME}.o
         COMMAND ${CMAKE_C_COMPILER} -r -nostdlib -Wl,-d ${RELOC_FLAGS} ${PROGRAM_WRAPS} @${OUT}/objects.rsp -o ${OUT}/all.o
-        COMMAND ${CMAKE_OBJCOPY} --redefine-syms=${OUT}/host_rename.txt -G ${SYM_PREFIX}${NAME}_program
+        COMMAND ${CMAKE_OBJCOPY} --redefine-syms=${OUT}/host_rename.txt -G ${SYM_PREFIX}${NAME}_program ${PROGRAM_KEEP}
                 ${OUT}/all.o ${CMAKE_BINARY_DIR}/${NAME}.o
         DEPENDS ${NAME}_game ${NAME}_gen $<TARGET_OBJECTS:${NAME}_game> $<TARGET_OBJECTS:${NAME}_gen>
                 mvc2_span_begin mvc2_span_end $<TARGET_OBJECTS:mvc2_span_begin> $<TARGET_OBJECTS:mvc2_span_end>
@@ -451,11 +470,11 @@ function(mvc2_executable TARGET)
         COMMENT "Making the host's layers one relocatable for ${TARGET}")
     set_source_files_properties(${CMAKE_BINARY_DIR}/${TARGET}_host.o PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
     add_executable(${TARGET} ${OBJECTS} ${FRONT_SOURCES} ${PORT}/sys/restart.c)
-    if(VITA AND NOT TARGET net_build_stamp)
+    if(VITA AND NOT MVC2_PC_GUEST AND NOT TARGET net_build_stamp)
         # the rooms' build stamp (vita/net_build.c) compiled again at every build: two consoles pair only on the same
         add_custom_target(net_build_stamp ALL COMMAND ${CMAKE_COMMAND} -E touch ${PORT}/vita/net_build.c)
     endif()
-    if(VITA)
+    if(VITA AND NOT MVC2_PC_GUEST)
         add_dependencies(${TARGET} net_build_stamp)
     endif()
     target_include_directories(${TARGET} PRIVATE ${PORT}/include ${PORT}/render ${PORT}/snd)
