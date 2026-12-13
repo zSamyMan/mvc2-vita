@@ -425,10 +425,6 @@ void vita_tiles_live(int on) {
     live = on;
 }
 
-int vita_tiles_is_live(void) {
-    return live;
-}
-
 void vita_tiles_put_back(void) {
     int i;
     for (i = TILE_FIRST; i < VITA_TILE_SLOTS; i++) {

@@ -241,6 +241,19 @@ Cada fase termina com uma build testável e um critério de saída medido no log
    - relatório no fim da partida;
    - atualizar o `MULTIPLAYER.md`.
 
+## Situação em 2026-12-12
+
+- **Fases 1 e 2:** feitas. O último estresse (N=4, 7.907 quadros mostrados, 23.661 refeitos) deu 0 dessincronias.
+- **Fases 3 e 4:** prontas no modo por atraso e testadas só no loopback. Falta o teste com dois consoles. A sessão
+  real ainda usa janela 0: a opção ROLLBACK do menu joga por atraso.
+- **Fase 7:** feita para uma janela curta. Load 1,06 ms, quadro refeito 1,88 ms, save 0,73 ms (eram 3,3–6,1, 2,6–3,3
+  e 2,0 ms). Cortes nos quadros refeitos: `vita/net_tiles.c`.
+- **Próxima, fase 5:** rollback de até 2 quadros na sessão real, com atraso local, testado no loopback:
+  - adapter com save/load do `net_state.c` (hoje só a soma) e disco como barreira;
+  - correção só quando o palpite erra; `limited_saving`;
+  - custo médio da correção: cerca de 1,1 + 2,6 ms por quadro; 3 quadros já encostam nos 16,7 ms.
+- **Depois:** fase 6 nos dois consoles (só o estresse local foi validado) e fase 8.
+
 ## O que o 3DS do upstream ensina (2026-12-11)
 
 O 3DS **não faz rollback**. O `ctr_net.c` declara `lockstep = 1` e o `3DS.md` diz: "rollback costs more than a

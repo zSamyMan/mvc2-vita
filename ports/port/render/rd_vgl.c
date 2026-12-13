@@ -144,6 +144,8 @@ typedef struct {
     int vmax, bmax;
     int last_w, last_h;         /* sprite_fit's half texel, by the texture's size */
     float iw, ih;
+    int first_b;                /* a batch from here on may be added to; one before it is another chunk's */
+    int st_batch, st_state;     /* the batch (its number + 1; 0: none) last found to be of the frame's state st_state */
 } VBUF;
 static VBUF vb_main;
 static uint32_t palette[1024], palette_serial = ~0u, palette_uploaded = ~1u;
@@ -233,6 +235,8 @@ void rd_vgl_trace_game(unsigned frame, unsigned game_us, unsigned sound_us) {
 }
 
 static unsigned guard_cuts, cut_count, order_moves, order_checks, order_planes, order_adds;
+static unsigned add_mine, add_all;      /* the translucent list's chunks: the render thread's, all */
+static uint64_t add_wait_us;
 static uint64_t order_us, order_init_us, tl_us[5], cut_stats[3], cut_us[3];   /* cut_us: index (sort, grid), the deep ones cut, the rest put */   /* deep, shallow, the cuts' candidates looked at */
 
 static void perf_report(int now) {
@@ -256,9 +260,11 @@ static void perf_report(int now) {
     guard_cuts = cut_count = order_moves = order_checks = order_planes = order_adds = 0;
     order_us = order_init_us = 0;
     host_log("vgl: translucent list's steps a frame: info %.2f, bounds and cuts %.2f, sort %.2f, order %.2f ms (%u tris; "
-             "%u deep, %u shallow, %u candidates; index %.2f, pieces %.2f, waiting for the cutting thread %.2f ms)", tl_us[0] / 1000.0 / n, tl_us[1] / 1000.0 / n, tl_us[2] / 1000.0 / n,
+             "%u deep, %u shallow, %u candidates; index %.2f, pieces %.2f, waiting for the cutting thread %.2f ms; %u of %u chunks added by the render thread, waited %.2f ms)", tl_us[0] / 1000.0 / n, tl_us[1] / 1000.0 / n, tl_us[2] / 1000.0 / n,
              tl_us[3] / 1000.0 / n, (unsigned)(tl_us[4] / n), (unsigned)(cut_stats[0] / n), (unsigned)(cut_stats[1] / n),
-             (unsigned)(cut_stats[2] / n), cut_us[0] / 1000.0 / n, cut_us[1] / 1000.0 / n, cut_us[2] / 1000.0 / n);
+             (unsigned)(cut_stats[2] / n), cut_us[0] / 1000.0 / n, cut_us[1] / 1000.0 / n, cut_us[2] / 1000.0 / n, add_mine / n, add_all / n,
+             add_wait_us / 1000.0 / n);
+    add_mine = add_all = 0, add_wait_us = 0;
     memset(tl_us, 0, sizeof tl_us);
     memset(cut_us, 0, sizeof cut_us);
     memset(cut_stats, 0, sizeof cut_stats);
@@ -771,8 +777,29 @@ static void tex_sweep(void) {
 
 /* ---- depth ---- */
 
-static int z_ok(float z) {
-    return z > 0.0f && z < 3.0e38f;
+/* a float's and a double's bits: compared as integers, with no wait for the FPU's flags (some 15 cycles each) */
+static inline int32_t fbits(float v) {
+    int32_t b;
+    memcpy(&b, &v, sizeof b);
+    return b;
+}
+
+static inline int64_t dbits(double v) {
+    int64_t b;
+    memcpy(&b, &v, sizeof b);
+    return b;
+}
+
+/* a 1/w that is drawn (above 0, under 3e38), by its bits */
+static inline int z_ok_bits(int32_t b) {
+    return (uint32_t)b - 1u < (uint32_t)fbits(3.0e38f) - 1u;
+}
+
+/* a triangle's three cache lines: one prefetch brought a third of it */
+static inline void tri_prefetch(const RD_TRI* t) {
+    __builtin_prefetch(t);
+    __builtin_prefetch((const char*)t + 32);
+    __builtin_prefetch((const char*)t + 64);
 }
 
 /* every vertex's depth, by list (vbase), then the background's three */
@@ -802,7 +829,8 @@ static float tl_depth_scale = 1.0f;
 /* the triangles g0..g1-1 counted through the lists (the background's three corners last), their 1/w in vdepth; their
    largest 1/w */
 static float depth_part(const RD_FRAME* f, int g0, int g1) {
-    float zmax = 0.0f;
+    int32_t most = 0;           /* the largest's bits: positive floats are in their bits' order */
+    float zmax;
     int l, g = 0;
     for (l = 0; l <= RD_LISTS && g < g1; l++) {
         int nt = l < RD_LISTS ? f->ntris[l] : 1, i = g0 > g ? g0 - g : 0;
@@ -810,21 +838,19 @@ static float depth_part(const RD_FRAME* f, int g0, int g1) {
         for (; i < nt && g + i < g1; i++) {
             const RD_VTX* v3 = l < RD_LISTS ? f->tris[l][i].v : f->background;
             if (l < RD_LISTS && i + 6 < nt) {
-                __builtin_prefetch(&f->tris[l][i + 6]);     /* the frame read cold: a line at a time without */
+                tri_prefetch(&f->tris[l][i + 6]);       /* the frame read cold: a line at a time without */
             }
             int k;
             for (k = 0; k < 3; k++) {
-                float z = v3[k].z;
-                if (z_ok(z)) {
-                    zmax = z > zmax ? z : zmax;
-                    out[i * 3 + k] = z;
-                } else {
-                    out[i * 3 + k] = 0.0f;
-                }
+                int32_t z = fbits(v3[k].z);
+                z = z_ok_bits(z) ? z : 0;
+                most = z > most ? z : most;
+                memcpy(&out[i * 3 + k], &z, sizeof z);
             }
         }
         g += nt;
     }
+    memcpy(&zmax, &most, sizeof zmax);
     return zmax;
 }
 
@@ -1325,33 +1351,42 @@ static float ndc_kx = 2.0f / RD_WIDTH, ndc_bx = -1.0f;    /* x in the game's pix
    which could round two layers the game puts a float's step apart into one */
 static int depth_mode;  /* MVC2_DEPTHMODE: 0 d as it is (depth range -1 to 1); 1 2 d - 1 (range 0 to 1), w kept */
 
-static void put_vtx(VTX* o, const RD_VTX* v, const RD_VTX* colours, const RD_STATE* s, float d, const float* cl,
-                    int level) {
-    float w = 1.0f / v->z, pw = level && depth_mode == 0 ? 1.0f : w;
-    d *= depth_scale;
+/* w: 1 over v's 1/w (a level triangle's corners share it: one division for the three). The fields written in order:
+   the arrays are the GPU's memory */
+static inline void put_vtx(VTX* o, const RD_VTX* v, const RD_VTX* colours, const RD_STATE* s, float d, float w,
+                           float32x4_t cl, int level) {
     uint32_t b = colours->base, k = s->offset ? colours->offset : 0;
-    o->x = (v->x * ndc_kx + ndc_bx) * pw;
-    o->y = (1.0f - v->y * (2.0f / RD_HEIGHT)) * pw;
-    o->z = (depth_mode == 1 ? 2.0f * d - 1.0f : depth_mode == 2 ? 0.5f + 0.5f * d : d) * pw;
-    o->w = pw;
-    o->fw = w;
+    float x = v->x * ndc_kx + ndc_bx, y = 1.0f - v->y * (2.0f / RD_HEIGHT);
+    d *= depth_scale;
+    d = depth_mode == 0 ? d : depth_mode == 1 ? 2.0f * d - 1.0f : depth_mode == 2 ? 0.5f + 0.5f * d : d;
+    if (level && depth_mode == 0) {
+        o->x = x, o->y = y, o->z = d, o->w = 1.0f;
+    } else {
+        o->x = x * w, o->y = y * w, o->z = d * w, o->w = w;
+    }
     o->u = v->u;
     o->v = v->v;
-    o->base[0] = (uint8_t)(b >> 16), o->base[1] = (uint8_t)(b >> 8), o->base[2] = (uint8_t)b;
-    o->base[3] = s->use_alpha ? (uint8_t)(b >> 24) : 255;
-    o->offs[0] = (uint8_t)(k >> 16), o->offs[1] = (uint8_t)(k >> 8), o->offs[2] = (uint8_t)k, o->offs[3] = 0;
-    memcpy(o->clamp, cl, sizeof o->clamp);
+    /* r, g, b, a in memory, from ARGB */
+    b = (b >> 16 & 0xff) | (b & 0xff00) | (b & 0xff) << 16 | (s->use_alpha ? b & 0xff000000u : 0xff000000u);
+    k = (k >> 16 & 0xff) | (k & 0xff00) | (k & 0xff) << 16;
+    memcpy(o->base, &b, sizeof b);
+    memcpy(o->offs, &k, sizeof k);
+    vst1q_f32(o->clamp, cl);
+    o->fw = w;
 }
 
 /* rd_soft's setup_tri: what it leaves undrawn */
 static int tri_drawn(const RD_STATE* s, const RD_TRI* t) {
     const RD_VTX *a = &t->v[0], *b = &t->v[1], *c = &t->v[2];
     double area = ((double)b->x - a->x) * ((double)c->y - a->y) - ((double)b->y - a->y) * ((double)c->x - a->x);
-    if (area == 0.0 || !(area == area) || (s->cull != 0 && fabs(area) < RD_CULL_VAL) || (s->cull == 2 && area < 0) ||
-        (s->cull == 3 && area > 0)) {
+    int64_t bits = dbits(area), size = bits & 0x7fffffffffffffffll;
+    if (size == 0 || size > 0x7ff0000000000000ll) {     /* none, or not a number */
         return 0;
     }
-    return z_ok(a->z) && z_ok(b->z) && z_ok(c->z);
+    if (s->cull != 0 && (size < dbits(RD_CULL_VAL) || (s->cull == 2 && bits < 0) || (s->cull == 3 && bits > 0))) {
+        return 0;
+    }
+    return z_ok_bits(fbits(a->z)) & z_ok_bits(fbits(b->z)) & z_ok_bits(fbits(c->z));
 }
 
 static SNAP* snap_of(const RD_STATE* s) {
@@ -1464,8 +1499,17 @@ static int add_tri_guarded(VBUF* o, const RD_FRAME* f, int list, const RD_TRI* t
     return 1;
 }
 
+/* every corner within the guard band (nearly every triangle), in one test; 0: add_tri_guarded looks corner by corner */
+static inline int in_guard_band(const RD_TRI* t) {
+    static const float lim[4] = { GUARD_X0, GUARD_Y0, -GUARD_X1, -GUARD_Y1 };
+    float32x2_t a = vld1_f32(&t->v[0].x), b = vld1_f32(&t->v[1].x), c = vld1_f32(&t->v[2].x);
+    float32x2_t lo = vmin_f32(vmin_f32(a, b), c), hi = vmax_f32(vmax_f32(a, b), c);
+    uint16x4_t in = vmovn_u32(vcgeq_f32(vcombine_f32(lo, vneg_f32(hi)), vld1q_f32(lim)));
+    return vget_lane_u64(vreinterpret_u64_u16(in), 0) == ~0ull;
+}
+
 static void add_tri_v(VBUF* o, const RD_FRAME* f, int list, const RD_TRI* t, const float* d) {
-    if (!add_tri_guarded(o, f, list, t, d)) {
+    if (in_guard_band(t) || !add_tri_guarded(o, f, list, t, d)) {
         add_tri_raw(o, f, list, t, d);
     }
 }
@@ -1482,90 +1526,89 @@ static void add_tri_v(VBUF* o, const RD_FRAME* f, int list, const RD_TRI* t, con
 static const float no_clamp[4] = { -16384.0f, -16384.0f, 16384.0f, 16384.0f };   /* within a half float: a varying may be one */
 static int seams_fix = -1;
 
-/* floor of v (|v| well under 2^31) by the FPU's conversion, not libm's floorf: a call each, sixteen a sprite's
-   triangle, had tripled the opaque list's time on the menu */
-static inline int floor_i(float v) {
-    int i = (int)v;
-    return v < (float)i ? i - 1 : i;
-}
-
-/* the game pixel whose edge rd_soft's coverage gives a corner at x: on a sixteenth first (neighbours a float's
-   rounding apart then agree), then the nearest whole one */
-static inline float pixel_edge(float x) {
-    if (!(x > -65536.0f && x < 65536.0f)) {
-        return x;
-    }
-    return (float)((floor_i(x * 16.0f + 0.5f) + 8) >> 4);
-}
-
-static inline float min3f(float a, float b, float c) {
-    float m = a < b ? a : b;
-    return m < c ? m : c;
-}
-
-static inline float max3f(float a, float b, float c) {
-    float m = a > b ? a : b;
-    return m > c ? m : c;
+/* the game pixel whose edge rd_soft's coverage gives a corner at x, y: on a sixteenth first (neighbours a float's
+   rounding apart then agree), then the nearest whole one. In NEON, both at once and no flags waited for (within the
+   guard band, so well within an int) */
+static inline float32x2_t pixel_edges(float32x2_t p) {
+    float32x2_t v = vadd_f32(vmul_n_f32(p, 16.0f), vdup_n_f32(0.5f));
+    int32x2_t i = vcvt_s32_f32(v);
+    i = vadd_s32(i, vreinterpret_s32_u32(vclt_f32(v, vcvt_f32_s32(i))));    /* the floor: one less when v is below */
+    return vcvt_f32_s32(vshr_n_s32(vadd_s32(i, vdup_n_s32(8)), 4));
 }
 
 /* 2 when t is a sprite put on whole game pixels in out, 1 a sprite already on them (out not written), 0 not a
    sprite; cl its texels' bounds */
 static int sprite_fit(VBUF* o, const RD_STATE* s, const RD_TRI* t, RD_TRI* out, float* cl) {
     const RD_VTX *a = &t->v[0], *b = &t->v[1], *c = &t->v[2];
-    float area, dux = 0, duy = 0, dvx = 0, dvy = 0;
-    int k, slopes = 0, moved = 0;
-    if (s->tex == NULL || a->z != b->z || b->z != c->z || s->tex->width <= 0 || s->tex->height <= 0) {
+    float32x2_t pa, pb, pc, ea, eb, ec, half, lo, hi;
+    uint64_t kept;      /* a byte a coordinate, not 0 where it stays: a's x and y, b's, c's, c's again */
+    int k, moved = 0;
+    if (s->tex == NULL || ((fbits(a->z) ^ fbits(b->z)) | (fbits(b->z) ^ fbits(c->z))) != 0 || s->tex->width <= 0 ||
+        s->tex->height <= 0) {
         return 0;
     }
-    for (k = 0; k < 3; k++) {
-        const RD_VTX* o = &t->v[k];
-        RD_VTX* v = &out->v[k];
-        float x = pixel_edge(o->x), y = pixel_edge(o->y);
-        if (x != o->x || y != o->y) {
-            float mx = x - o->x, my = y - o->y;
-            if (!moved) {
-                *out = *t;
-                moved = 1;
-            }
-            if (!slopes) {
-                area = (b->x - a->x) * (c->y - a->y) - (b->y - a->y) * (c->x - a->x);
-                if (area == 0.0f) {
-                    return 0;
-                }
-                area = 1.0f / area;
-                dux = ((b->u - a->u) * (c->y - a->y) - (c->u - a->u) * (b->y - a->y)) * area;
-                duy = ((c->u - a->u) * (b->x - a->x) - (b->u - a->u) * (c->x - a->x)) * area;
-                dvx = ((b->v - a->v) * (c->y - a->y) - (c->v - a->v) * (b->y - a->y)) * area;
-                dvy = ((c->v - a->v) * (b->x - a->x) - (b->v - a->v) * (c->x - a->x)) * area;
-                slopes = 1;
-            }
-            v->u += dux * mx + duy * my;
-            v->v += dvx * mx + dvy * my;
-            v->x = x, v->y = y;
+    pa = vld1_f32(&a->x), pb = vld1_f32(&b->x), pc = vld1_f32(&c->x);
+    ea = pixel_edges(pa), eb = pixel_edges(pb), ec = pixel_edges(pc);
+    {
+        uint32x2_t sc = vceq_f32(pc, ec);
+        uint16x4_t ab = vmovn_u32(vcombine_u32(vceq_f32(pa, ea), vceq_f32(pb, eb))), cc = vmovn_u32(vcombine_u32(sc, sc));
+        kept = vget_lane_u64(vreinterpret_u64_u8(vmovn_u16(vcombine_u16(ab, cc))), 0);
+    }
+    if (kept != ~0ull) {
+        float edge[3][2];
+        float area = (b->x - a->x) * (c->y - a->y) - (b->y - a->y) * (c->x - a->x), dux, duy, dvx, dvy;
+        if (area == 0.0f) {
+            return 0;
         }
+        area = 1.0f / area;
+        dux = ((b->u - a->u) * (c->y - a->y) - (c->u - a->u) * (b->y - a->y)) * area;
+        duy = ((c->u - a->u) * (b->x - a->x) - (b->u - a->u) * (c->x - a->x)) * area;
+        dvx = ((b->v - a->v) * (c->y - a->y) - (c->v - a->v) * (b->y - a->y)) * area;
+        dvy = ((c->v - a->v) * (b->x - a->x) - (b->v - a->v) * (c->x - a->x)) * area;
+        vst1_f32(edge[0], ea), vst1_f32(edge[1], eb), vst1_f32(edge[2], ec);
+        *out = *t;
+        for (k = 0; k < 3; k++) {
+            RD_VTX* v = &out->v[k];
+            if ((kept >> (16 * k) & 0xffff) != 0xffff) {
+                float mx = edge[k][0] - v->x, my = edge[k][1] - v->y;
+                v->u += dux * mx + duy * my;
+                v->v += dvx * mx + dvy * my;
+                v->x = edge[k][0], v->y = edge[k][1];
+            }
+        }
+        moved = 1;
     }
     if (s->tex->width != o->last_w || s->tex->height != o->last_h) {   /* by size: a snapshot's slot changes */
         o->last_w = s->tex->width, o->last_h = s->tex->height;
         o->iw = 0.5f / (float)o->last_w, o->ih = 0.5f / (float)o->last_h;
     }
-    cl[0] = min3f(a->u, b->u, c->u) + o->iw, cl[1] = min3f(a->v, b->v, c->v) + o->ih;
-    cl[2] = max3f(a->u, b->u, c->u) - o->iw, cl[3] = max3f(a->v, b->v, c->v) - o->ih;
-    if (cl[0] > cl[2]) {
-        cl[0] = cl[2] = (cl[0] + cl[2]) * 0.5f;
-    }
-    if (cl[1] > cl[3]) {
-        cl[1] = cl[3] = (cl[1] + cl[3]) * 0.5f;
+    /* (the texels the triangle as sent spans) */
+    half = vld1_f32(&o->iw);
+    lo = vmin_f32(vmin_f32(vld1_f32(&a->u), vld1_f32(&b->u)), vld1_f32(&c->u));
+    hi = vmax_f32(vmax_f32(vld1_f32(&a->u), vld1_f32(&b->u)), vld1_f32(&c->u));
+    lo = vadd_f32(lo, half), hi = vsub_f32(hi, half);
+    vst1q_f32(cl, vcombine_f32(lo, hi));
+    if (vget_lane_u64(vreinterpret_u64_u32(vcgt_f32(lo, hi)), 0) != 0) {
+        if (cl[0] > cl[2]) {
+            cl[0] = cl[2] = (cl[0] + cl[2]) * 0.5f;
+        }
+        if (cl[1] > cl[3]) {
+            cl[1] = cl[3] = (cl[1] + cl[3]) * 0.5f;
+        }
     }
     return moved ? 2 : 1;
 }
 
 static void add_tri_raw(VBUF* o, const RD_FRAME* f, int list, const RD_TRI* t, const float* d) {
     const RD_STATE* s = &f->states[t->state];
-    BATCH* b = *o->nb > 0 ? &o->b[*o->nb - 1] : NULL;
+    BATCH* b = *o->nb > o->first_b ? &o->b[*o->nb - 1] : NULL;
     const float* cl = no_clamp;
     float fit_cl[4];
     RD_TRI fitted;
     int k, level, nv = *o->nv;
+    int32_t z0, z1, z2;
+    float w;
+    float32x4_t clv;
     if (nv + 3 > o->vmax) {
         return;
     }
@@ -1576,8 +1619,11 @@ static void add_tri_raw(VBUF* o, const RD_FRAME* f, int list, const RD_TRI* t, c
             t = fit == 2 ? &fitted : t;
         }
     }
-    level = t->v[0].z == t->v[1].z && t->v[1].z == t->v[2].z;
-    if (b == NULL || b->tl != 0 || b->list != list || !rd_same_state(&b->s, s)) {
+    z0 = fbits(t->v[0].z), z1 = fbits(t->v[1].z), z2 = fbits(t->v[2].z);
+    level = ((z0 ^ z1) | (z1 ^ z2)) == 0;
+    /* (the frame's state number the batch's last had: the same state, not compared again) */
+    if (b == NULL || b->tl != 0 || b->list != list ||
+        !((o->st_batch == *o->nb && o->st_state == t->state) || rd_same_state(&b->s, s))) {
         if (*o->nb == o->bmax) {
             return;
         }
@@ -1590,13 +1636,19 @@ static void add_tri_raw(VBUF* o, const RD_FRAME* f, int list, const RD_TRI* t, c
         b->tl = 0;
         b->tex = NULL;          /* tex_resolve, on the render thread */
     }
+    o->st_batch = *o->nb, o->st_state = t->state;
     b->clamp |= cl != no_clamp;
     if (s->offset) {
         const RD_TRI* ct = s->flat ? NULL : t;
         b->offs |= ct != NULL ? (t->v[0].offset | t->v[1].offset | t->v[2].offset) != 0 : t->v[2].offset != 0;
     }
+    clv = vld1q_f32(cl);
+    w = 1.0f / t->v[0].z;
     for (k = 0; k < 3; k++) {
-        put_vtx(&o->v[nv + k], &t->v[k], s->flat ? &t->v[2] : &t->v[k], s, d[k], cl, level);
+        if (k > 0 && !level) {
+            w = 1.0f / t->v[k].z;
+        }
+        put_vtx(&o->v[nv + k], &t->v[k], s->flat ? &t->v[2] : &t->v[k], s, d[k], w, clv, level);
     }
     *o->nv = nv + 3;
     b->count += 3;
@@ -2022,12 +2074,12 @@ static void make_pieces(PCTX* x, const RD_FRAME* f, int from, int to) {
 /* MVC2_CUTMT=0: the cuts all on the render thread */
 static SceUID cut_go = -1, cut_done = -1;
 static struct {
-    int kind;                   /* 0 pieces from triangles from..to-1, 1 the sorted pieces from..to-1 added */
+    int kind;                   /* 0 pieces from triangles from..to-1, 1 the sorted pieces (to of them) added, from the back */
     const RD_FRAME* f;
     int from, to;
 } cut_job;
 
-/* the cutting thread's own vertices and batches, for the translucent list's second half */
+/* the cutting thread's own vertices and batches, for the translucent list's chunks it adds */
 #define WORK_VERTS (3 * 24576)
 #define WORK_BATCHES 4096
 static VTX* work_v;
@@ -2035,7 +2087,7 @@ static BATCH* work_b;
 static int work_nv, work_nb;
 static VBUF vb_work;
 
-static void add_pieces(VBUF* o, const RD_FRAME* f, int from, int to);
+static void add_from_back(const RD_FRAME* f, int n);
 static void trans_pre(const RD_FRAME* f);
 static void trans_post(const RD_FRAME* f);
 /* 1 while trans_post runs on the cutting thread (job 4): its cuts then all there, none handed back to itself */
@@ -2054,8 +2106,7 @@ static int cut_main(SceSize args, void* argp) {
             make_pieces(&pcx[1], cut_job.f, cut_job.from, cut_job.to);
             break;
         case 1:
-            work_nv = work_nb = 0;
-            add_pieces(&vb_work, cut_job.f, cut_job.from, cut_job.to);
+            add_from_back(cut_job.f, cut_job.to);
             break;
         case 2:
             trans_pre(cut_job.f);
@@ -2194,6 +2245,93 @@ static void watchdog_start(void) {
 static int tl_ok, tl_ndeep;
 static uint64_t tl_pre_us[2];   /* info, then the rest */
 
+/* triangle i's bounds on the screen */
+static inline float32x4_t tri_box(const RD_TRI* t) {
+    float32x2_t a = vld1_f32(&t->v[0].x), b = vld1_f32(&t->v[1].x), c = vld1_f32(&t->v[2].x);
+    return vcombine_f32(vmin_f32(vmin_f32(a, b), c), vmax_f32(vmax_f32(a, b), c));
+}
+
+/*
+ * shallow_by_z: the shallow triangles that a deep one may be cut by, in the order sent; the rest can give no cut, and
+ * were most of what was sorted and put in the grid (a hyper's finish: 1250 shallow ones a frame for 4 deep ones). The
+ * deep ones are taken in up to NEAR_SETS sets, in the order sent (so of one model, mostly); a shallow one is kept when
+ * its middle's 1/w is within a set's depths and its bounds reach the set's, find_cuts' own tests on a wider box. The
+ * bounds (TINFO's) are made for the deep ones and the shallow ones kept, the only ones read.
+ * With many deep ones under the cuts' budget (cut_hold) every shallow one is kept: the budget counts the candidates
+ * looked at, and would stretch to more cuts in the heaviest frames.
+ */
+#define NEAR_SETS 8
+static void near_shallow(const RD_FRAME* f, int n, int ndeep) {
+    float32x4_t box[NEAR_SETS];     /* x1, y1, -x0, -y0 of each set */
+    float32x2_t zr[NEAR_SETS];      /* its largest 1/w, and the least's negative */
+    int i, k, nsets = 0, at = 0, per = (ndeep + NEAR_SETS - 1) / NEAR_SETS;
+    int all = cut_hold > 0 && ndeep > NEAR_SETS;
+    for (i = 0; i < n; i++) {
+        TINFO* in = &tinfo[i];
+        float32x4_t b, e;
+        float32x2_t z;
+        if (!in->drawn || !in->deep) {
+            continue;
+        }
+        b = tri_box(&f->tris[RD_TRANS][i]);
+        vst1q_f32(&in->x0, b);
+        e = vcombine_f32(vget_high_f32(b), vneg_f32(vget_low_f32(b)));
+        z = vset_lane_f32(in->zhi, vdup_n_f32(-in->zlo), 0);
+        if (at++ % per == 0) {
+            box[nsets] = e, zr[nsets] = z, nsets++;
+        } else {
+            box[nsets - 1] = vmaxq_f32(box[nsets - 1], e), zr[nsets - 1] = vmax_f32(zr[nsets - 1], z);
+        }
+    }
+    for (i = 0; i < n; i++) {
+        TINFO* in = &tinfo[i];
+        float32x4_t b, e;
+        float32x2_t z;
+        uint32x2_t hit = vdup_n_u32(0);
+        if (!in->drawn || !in->shallow) {
+            continue;
+        }
+        if (i + 8 < n) {
+            __builtin_prefetch(&f->tris[RD_TRANS][i + 8]);
+            __builtin_prefetch((const char*)&f->tris[RD_TRANS][i + 8] + 64);
+        }
+        b = tri_box(&f->tris[RD_TRANS][i]);
+        if (!all) {
+            e = vcombine_f32(vget_low_f32(b), vneg_f32(vget_high_f32(b)));
+            z = vset_lane_f32(in->zmid, vdup_n_f32(-in->zmid), 0);
+            for (k = 0; k < nsets; k++) {
+                uint32x4_t c = vcleq_f32(e, box[k]);
+                uint32x2_t m = vand_u32(vand_u32(vget_low_u32(c), vget_high_u32(c)), vclt_f32(z, zr[k]));
+                hit = vorr_u32(hit, vpmin_u32(m, m));
+            }
+            if (vget_lane_u32(hit, 0) == 0) {
+                continue;
+            }
+        }
+        vst1q_f32(&in->x0, b);
+        shallow_by_z[nshallow++] = i;
+    }
+}
+
+/* the four passes' counts of a radix sort by bytes in one walk, each made the places its values go to; a pass whose
+   byte is one value for all is left out (go 0) */
+static void radix_places(const uint32_t* key, int n, int place[4][256], int go[4]) {
+    int i, pass;
+    memset(place, 0, sizeof(int) * 4 * 256);
+    for (i = 0; i < n; i++) {
+        uint32_t k = key[i];
+        place[0][k & 255]++, place[1][k >> 8 & 255]++, place[2][k >> 16 & 255]++, place[3][k >> 24]++;
+    }
+    for (pass = 0; pass < 4; pass++) {
+        int sum = 0;
+        go[pass] = n > 0 && place[pass][key[0] >> (pass * 8) & 255] != n;
+        for (i = 0; go[pass] && i < 256; i++) {
+            int c = place[pass][i];
+            place[pass][i] = sum, sum += c;
+        }
+    }
+}
+
 static void trans_pre(const RD_FRAME* f) {
     int n = f->ntris[RD_TRANS], i, ndeep = 0;
     uint64_t tt0 = now_us(), tt1;
@@ -2214,25 +2352,29 @@ static void trans_pre(const RD_FRAME* f) {
     for (i = 0; i < n; i++) {
         const RD_TRI* t = &f->tris[RD_TRANS][i];
         TINFO* in = &tinfo[i];   /* (trans_pre)*/
+        int32_t z0, z1, z2, lo, hi;
         if (i + 6 < n) {
-            __builtin_prefetch(&f->tris[RD_TRANS][i + 6]);
+            tri_prefetch(&f->tris[RD_TRANS][i + 6]);
         }
-        int k;
         in->drawn = tri_drawn(&f->states[t->state], t);
         if (!in->drawn) {
             continue;
         }
-        in->zlo = in->zhi = t->v[0].z;
-        for (k = 1; k < 3; k++) {
-            const RD_VTX* v = &t->v[k];
-            in->zlo = v->z < in->zlo ? v->z : in->zlo, in->zhi = v->z > in->zhi ? v->z : in->zhi;
-        }
+        /* (drawn: each 1/w positive, in its bits' order) */
+        z0 = fbits(t->v[0].z), z1 = fbits(t->v[1].z), z2 = fbits(t->v[2].z);
+        lo = z0 < z1 ? z0 : z1, hi = z0 > z1 ? z0 : z1;
+        lo = z2 < lo ? z2 : lo, hi = z2 > hi ? z2 : hi;
+        memcpy(&in->zlo, &lo, 4), memcpy(&in->zhi, &hi, 4);
         in->zmid = (t->v[0].z + t->v[1].z + t->v[2].z) * (1.0f / 3.0f);
         /* deep: 1/w more than doubles across it (a plane seen nearly edge on, reaching toward the near plane); a
            shallow one, whose middle cuts the deep: within a fifth (a sprite, a near-flat layer). Between the two,
            as a stage's meshes are, the middle sorts it well enough, and cutting them all costs far more */
-        in->deep = in->zhi > in->zlo * 2.0f;
-        in->shallow = in->zhi <= in->zlo * 1.2f;
+        if (lo == hi) {
+            in->deep = 0, in->shallow = 1;
+            continue;
+        }
+        in->deep = hi > fbits(in->zlo * 2.0f);
+        in->shallow = hi <= fbits(in->zlo * 1.2f);
         ndeep += in->deep;
     }
     tt1 = now_us();
@@ -2244,27 +2386,9 @@ static void trans_pre(const RD_FRAME* f) {
             shallow_room = 0;
         }
     }
-    /* the bounds on the screen, only wanted for the cuts */
-    for (i = 0; i < n && ndeep > 0; i++) {
-        const RD_TRI* t = &f->tris[RD_TRANS][i];
-        TINFO* in = &tinfo[i];
-        int k;
-        if (!in->drawn) {
-            continue;
-        }
-        in->x0 = in->x1 = t->v[0].x;
-        in->y0 = in->y1 = t->v[0].y;
-        for (k = 1; k < 3; k++) {
-            const RD_VTX* v = &t->v[k];
-            in->x0 = v->x < in->x0 ? v->x : in->x0, in->x1 = v->x > in->x1 ? v->x : in->x1;
-            in->y0 = v->y < in->y0 ? v->y : in->y0, in->y1 = v->y > in->y1 ? v->y : in->y1;
-        }
-    }
     nshallow = 0;
-    for (i = 0; i < n && shallow_room && ndeep > 0; i++) {
-        if (tinfo[i].drawn && tinfo[i].shallow) {
-            shallow_by_z[nshallow++] = i;
-        }
+    if (shallow_room && ndeep > 0) {
+        near_shallow(f, n, ndeep);
     }
     cut_stats[0] += (unsigned)ndeep, cut_stats[1] += (unsigned)nshallow;
     uint64_t ci0 = now_us();
@@ -2291,18 +2415,14 @@ static void trans_pre(const RD_FRAME* f) {
             for (i = 0; i < nshallow; i++) {
                 memcpy(&ka[i], &tinfo[ia[i]].zmid, 4);
             }
+            int place[4][256], go[4];
+            radix_places(ka, nshallow, place, go);
             for (pass = 0; pass < 4; pass++) {
-                int count[257] = { 0 }, sh = pass * 8;
+                int *count = place[pass], sh = pass * 8;
                 uint32_t* tk;
                 int* ti;
-                for (i = 0; i < nshallow; i++) {
-                    count[(ka[i] >> sh & 255) + 1]++;
-                }
-                if (count[(ka[0] >> sh & 255) + 1] == nshallow) {
+                if (!go[pass]) {
                     continue;
-                }
-                for (i = 0; i < 256; i++) {
-                    count[i + 1] += count[i];
                 }
                 for (i = 0; i < nshallow; i++) {
                     int at = count[ka[i] >> sh & 255]++;
@@ -2360,7 +2480,7 @@ static void trans_pre(const RD_FRAME* f) {
 }
 
 static void trans_post(const RD_FRAME* f) {
-    int n = f->ntris[RD_TRANS], i, pass, ndeep = tl_ndeep;
+    int n = f->ntris[RD_TRANS], i, pass, ndeep = tl_ndeep, place[4][256], go[4];
     uint64_t tp0 = now_us(), tt2, tt3;
     npieces = 0;
     if (!tl_ok) {
@@ -2412,18 +2532,13 @@ static void trans_post(const RD_FRAME* f) {
         pidx[i] = i;
     }
     /* stable: far (small 1/w) first, then as sent */
+    radix_places(pkey, npieces, place, go);
     for (pass = 0; pass < 4; pass++) {
-        int count[257] = { 0 }, sh = pass * 8;
+        int *count = place[pass], sh = pass * 8;
         uint32_t* tk;
         int* ti;
-        for (i = 0; i < npieces; i++) {
-            count[(pkey[i] >> sh & 255) + 1]++;
-        }
-        if (npieces == 0 || count[(pkey[0] >> sh & 255) + 1] == npieces) {
+        if (!go[pass]) {
             continue;
-        }
-        for (i = 0; i < 256; i++) {
-            count[i + 1] += count[i];
         }
         for (i = 0; i < npieces; i++) {
             int at = count[pkey[i] >> sh & 255]++;
@@ -2612,7 +2727,7 @@ static void order_free(void) {
 
 /* among the blended (not adding) pieces only, in the places they hold: those that add keep theirs */
 static void order_fix(const RD_FRAME* f) {
-    int i, j, k, n = 0, budget = 4096;
+    int i, j, k, n = 0, budget = 4096, slanted = 0;
     uint64_t t0 = now_us();
     (void)f;
     if (npieces > pinfo_room) {
@@ -2631,15 +2746,32 @@ static void order_fix(const RD_FRAME* f) {
     }
     for (i = 0; i < npieces; i++) {
         const PIECE* q = &pieces[pidx[i]];
+        if (i + 8 < npieces) {
+            __builtin_prefetch(&pieces[pidx[i + 8]]);
+        }
         if (!q->adds) {
             PINFO* p = &pinfo[n];
             ozlo[n] = zkey(q->zlo), ozhi[n] = zkey(q->zhi);
             p->piece = pidx[i];
             p->moved = p->plane = 0;
             p->level = ozlo[n] == ozhi[n];
-            make_bounds(n);
+            slanted += !p->level;
             pplace[n++] = i;
         }
+    }
+    if (slanted == 0) {         /* all level: the sort has them right, in_front_exact would pass over every pair */
+        order_adds += (unsigned)(npieces - n);
+        order_init_us += now_us() - t0;
+        order_us += now_us() - t0;
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        if (i + 4 < n) {
+            const RD_TRI* t = pieces[pinfo[i + 4].piece].t;
+            __builtin_prefetch(t);
+            __builtin_prefetch((const char*)t + 64);
+        }
+        make_bounds(i);
     }
     order_adds += (unsigned)(npieces - n);
     order_init_us += now_us() - t0;
@@ -2701,11 +2833,100 @@ static void add_pieces(VBUF* o, const RD_FRAME* f, int from, int to) {
         }
         if (i + 4 < to) {
             const PIECE* r = &pieces[pidx[i + 4]];
-            __builtin_prefetch(r->t);
-            __builtin_prefetch((const char*)r->t + 64);
+            tri_prefetch(r->t);
             __builtin_prefetch(r->d);
         }
         add_tri_v(o, f, RD_TRANS, q->t, q->d);
+    }
+}
+
+/*
+ * The pieces added by both threads, ADD_CHUNK at a time: the render thread takes the chunks from the front, straight
+ * into the frame's arrays, the cutting thread those from the back, into its own, until they meet; then its chunks are
+ * appended in order. The vertices and batches are those one thread would have made. (Halved beforehand, the render
+ * thread stood waiting whenever the sound's frame held the cutting thread up on core 2: 8 ms in a hyper's finish. Now
+ * it waits for one chunk at most.)
+ */
+#define ADD_CHUNK 128
+#define ADD_CHUNKS 1024         /* more pieces than these hold: the rest by the render thread alone */
+#define ADD_MOST (5 * 3)        /* a triangle's most vertices, cut to the guard band */
+static volatile uint32_t add_left;      /* the chunks not taken: from the low half's to before the high half's */
+static struct {
+    int v, nv, b, nb;           /* the chunk's vertices and batches in the cutting thread's arrays */
+} add_chunk[ADD_CHUNKS];
+
+/* the next chunk from the front or the back; -1: none is left */
+static int add_take(int back) {
+    for (;;) {
+        uint32_t was = __atomic_load_n(&add_left, __ATOMIC_ACQUIRE), lo = was & 0xffff, hi = was >> 16;
+        if (lo >= hi) {
+            return -1;
+        }
+        if (__sync_bool_compare_and_swap(&add_left, was, back ? lo | (hi - 1) << 16 : (lo + 1) | hi << 16)) {
+            return (int)(back ? hi - 1 : lo);
+        }
+    }
+}
+
+/* the cutting thread's part (job 1) */
+static void add_from_back(const RD_FRAME* f, int n) {
+    int c;
+    work_nv = work_nb = 0;
+    vb_work.st_batch = 0;
+    /* (a chunk is taken only with room for all it can make) */
+    while (work_nv + ADD_CHUNK * ADD_MOST <= WORK_VERTS && work_nb + ADD_CHUNK <= WORK_BATCHES && (c = add_take(1)) >= 0) {
+        int to = (c + 1) * ADD_CHUNK;
+        vb_work.first_b = work_nb;      /* its first batch its own: the one before is of the chunk after it */
+        add_chunk[c].v = work_nv, add_chunk[c].b = work_nb;
+        add_pieces(&vb_work, f, c * ADD_CHUNK, to < n ? to : n);
+        add_chunk[c].nv = work_nv - add_chunk[c].v, add_chunk[c].nb = work_nb - add_chunk[c].b;
+    }
+}
+
+/* a chunk of the cutting thread's after the frame's: its first batch joined to the frame's last when of one state */
+static void add_append(int c) {
+    const VTX* v = work_v + add_chunk[c].v;
+    const BATCH* b = work_b + add_chunk[c].b;
+    int nv = add_chunk[c].nv, nb = add_chunk[c].nb, k = 0, move = nverts - add_chunk[c].v;
+    if (nv == 0 || nverts + nv > vb_main.vmax || nbatches + nb > MAX_BATCHES) {
+        return;
+    }
+    memcpy(verts + nverts, v, sizeof(VTX) * (size_t)nv);
+    nverts += nv;
+    if (nbatches > 0) {
+        BATCH* last = &batches[nbatches - 1];
+        if (last->tl == 0 && last->list == b->list && rd_same_state(&last->s, &b->s)) {
+            last->count += b->count;        /* its vertices follow on */
+            last->clamp |= b->clamp, last->offs |= b->offs;
+            k = 1;
+        }
+    }
+    for (; k < nb; k++) {
+        batches[nbatches] = b[k];
+        batches[nbatches].first += move;
+        nbatches++;
+    }
+}
+
+static void add_shared(const RD_FRAME* f, int n) {
+    int chunks = (n + ADD_CHUNK - 1) / ADD_CHUNK, shared = chunks < ADD_CHUNKS ? chunks : ADD_CHUNKS, c, mine = 0;
+    uint64_t w0;
+    add_left = (uint32_t)shared << 16;
+    cut_run(1, f, 0, n);
+    while ((c = add_take(0)) >= 0) {
+        int to = (c + 1) * ADD_CHUNK;
+        add_pieces(&vb_main, f, c * ADD_CHUNK, to < n ? to : n);
+        mine = c + 1;
+    }
+    w0 = now_us();
+    cut_wait();
+    add_wait_us += now_us() - w0, add_mine += (unsigned)mine, add_all += (unsigned)shared;
+    for (c = mine; c < shared; c++) {
+        add_append(c);
+    }
+    vb_main.st_batch = 0;
+    if (shared * ADD_CHUNK < n) {
+        add_pieces(&vb_main, f, shared * ADD_CHUNK, n);
     }
 }
 
@@ -2803,6 +3024,7 @@ static void prepare(const VFRAME* v) {
     int l, i;
     nverts = 0;
     nbatches = 0;
+    vb_main.st_batch = 0;
     vring_next();
     memcpy(palette, v->palette, sizeof palette);
     palette_serial = v->palette_serial;
@@ -2908,30 +3130,7 @@ static void prepare(const VFRAME* v) {
     }
     q3 = now_us();
     if (pkey_room && cut_go >= 0 && npieces >= 512) {
-        /* the second half on the cutting thread, into its own arrays, then appended: the batches as one thread
-           would have made them (the two at the join merged when their states are the same) */
-        int h = npieces / 2, base_v, base_b, k;
-        cut_job.kind = 1, cut_job.f = f, cut_job.from = h, cut_job.to = npieces;
-        sceKernelSignalSema(cut_go, 1);
-        add_pieces(&vb_main, f, 0, h);
-        sceKernelWaitSema(cut_done, 1, NULL);
-        base_v = nverts, base_b = nbatches;
-        if (work_nv > 0 && nverts + work_nv <= vb_main.vmax && nbatches + work_nb <= MAX_BATCHES) {
-            memcpy(verts + nverts, work_v, sizeof(VTX) * (size_t)work_nv);
-            nverts += work_nv;
-            k = 0;
-            if (base_b > 0 && batches[base_b - 1].tl == 0 && batches[base_b - 1].list == work_b[0].list &&
-                rd_same_state(&batches[base_b - 1].s, &work_b[0].s)) {
-                batches[base_b - 1].count += work_b[0].count;     /* its vertices follow on */
-                batches[base_b - 1].clamp |= work_b[0].clamp, batches[base_b - 1].offs |= work_b[0].offs;
-                k = 1;
-            }
-            for (; k < work_nb; k++) {
-                batches[nbatches] = work_b[k];
-                batches[nbatches].first += base_v;
-                nbatches++;
-            }
-        }
+        add_shared(f, npieces);
     } else if (pkey_room) {
         add_pieces(&vb_main, f, 0, npieces);
     }

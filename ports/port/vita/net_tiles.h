@@ -31,7 +31,6 @@ void vita_tiles_slot_loaded(int index); /* a slot loaded by anything else */
 int vita_tiles_owned(int index);        /* this reload is one of the above: not the texture journal's */
 int vita_tiles_regions(void** at, size_t* size, const char** name, int max);
 void vita_tiles_live(int on);
-int vita_tiles_is_live(void);
 void vita_tiles_put_back(void);         /* a save was put back */
 unsigned vita_tiles_settle_pics(void);  /* before a frame that is shown: how many pictures were loaded again */
 void vita_tiles_settle(void);           /* no more frames run again for now, the disc may write over the sprites */
