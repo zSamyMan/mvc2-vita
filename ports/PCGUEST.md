@@ -45,3 +45,7 @@ What it doesn't show: Wi-Fi between two consoles, AdHoc, a second Vita's speed, 
 - The desyncs of the first real sessions (frames 2352 and 26928) were false: some moves give the burst effects a point
   whose z they never set, the stack's, often a pointer; a tenth of it as a float was hashed. `same_word` passes over
   such values and `burst_ef.c` takes that z as 0. A word the same in every object of one side is the sign of it.
+  Another (frame 21424): stage 07's models read the key before their table's first, a function's address
+  (`set07_00.c`). The game's locals now start at 0 (`-ftrivial-auto-var-init=zero`, `CMakeLists.txt`).
+- `pc-guest/cacar.sh [PAIRS]` looks for more of these: each session in `caca/s` (recorded, or made up by
+  `sintetica.py`) run by two copies of the guest at different addresses (`MVC2_HUNT`), their sums held frame by frame.

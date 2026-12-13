@@ -92,6 +92,11 @@ if(NINTENDO_3DS OR VITA)
     set(RELOC_FLAGS -Wl,--no-enum-size-warning)
     list(APPEND GAME_OPTIONS ${HOST_ABI})
 endif()
+if(VITA)
+    # a local the game never sets (a point's z) reads as 0, not what the stack had: often an address, which differs
+    # between two consoles, and not the same when a frame runs again (ports/PCGUEST.md)
+    list(APPEND GAME_OPTIONS -ftrivial-auto-var-init=zero)
+endif()
 
 # Capcom's modules; shl23_00, at02_scene, pl_char (and on x86 set05_05) go through wrappers (port/game/*_host.c)
 file(GLOB ARC_SOURCES ${GAME}/src/*.c)
@@ -191,6 +196,11 @@ if(VITA)
     option(MVC2_PC_GUEST "Vita: the PC guest, not a build for a console" OFF)
     if(MVC2_PC_GUEST)
         add_compile_definitions(MVC2_PC_GUEST)
+        # VITA/pc-guest/cacar.sh: the sums keep the addresses scaled as floats, and the data lies further by this much
+        set(MVC2_HUNT "" CACHE STRING "the PC guest: a copy to look for addresses in the sums, its data moved by N bytes")
+        if(NOT MVC2_HUNT STREQUAL "")
+            add_compile_definitions(MVC2_HUNT=${MVC2_HUNT})
+        endif()
         foreach(fn com_nml_ck com_tame_ck com_renda_ck com_rot_ck com_seq_ck com_hold_ck pl_act_set Rnd
                    SelectMainMove_yu)
             list(APPEND PROGRAM_WRAPS -Wl,--wrap=${fn})

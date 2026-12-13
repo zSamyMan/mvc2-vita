@@ -128,7 +128,13 @@ void set07_00_set( void )
 }
 
 /* a field of the keys before, at and after key n, mixed by the spline's weights */
-#define KEY_MIX( n, f )	( set07_00_key_tbl[( n ) - 1].f * w0 + set07_00_key_tbl[n].f * w1	\
+#ifdef HOST_PORT	/* the eight models start at key 0: the one before it isn't the table's (what lies there, a pointer,
+			   differs between two consoles); their place isn't drawn */
+#define KEY_BEFORE( n )	( ( n ) > 0 ? ( n ) - 1 : 0 )
+#else
+#define KEY_BEFORE( n )	( ( n ) - 1 )
+#endif
+#define KEY_MIX( n, f )	( set07_00_key_tbl[KEY_BEFORE( n )].f * w0 + set07_00_key_tbl[n].f * w1	\
 			+ ( set07_00_key_tbl + ( n ) + 1 )->f * w2 )
 
 /*==============================================================*/

@@ -301,7 +301,15 @@ static uint32_t same_word(uint32_t w) {
        Nor such an address scaled down as a float, 0x808 to 0x80F (-1e-38 to -2e-38, nothing on screen): some moves give
        the burst effects a point whose z they never set, the stack's, and a tenth of it is kept (the false desyncs at
        frames 2352 and 26928 of the first real sessions) */
-    if (w >= 0x80800000u && w < 0xC0000000u && !(w >= 0x8C000000u && w < 0x8E000000u) &&
+#ifdef MVC2_HUNT
+    const uint32_t from = 0x81000000u;      /* VITA/pc-guest/cacar.sh looks for them */
+#else
+    const uint32_t from = 0x80800000u;
+    if (w >= 0x00800000u && w < 0x01000000u) {      /* the same with its sign turned (set07_00's, frame 21412) */
+        return 0;
+    }
+#endif
+    if (w >= from && w < 0xC0000000u && !(w >= 0x8C000000u && w < 0x8E000000u) &&
         !(w >= 0xAC000000u && w < 0xAE000000u)) {
         return 0;
     }

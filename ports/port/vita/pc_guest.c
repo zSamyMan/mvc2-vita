@@ -608,3 +608,10 @@ void pc_guest_pad(uint32_t* player1) {
                  st.thinks, st.moves, st.commands, st.unknown, st.guards, st.changed);
     }
 }
+
+#if defined(MVC2_HUNT) && MVC2_HUNT > 0
+/* the linker puts .text.unlikely first: the rest of the code moves by 0x48000; the data segment follows the read-only
+   data: the array moves it */
+__asm__(".pushsection .text.unlikely,\"ax\",%progbits\n.space 0x48000\n.popsection\n");
+__attribute__((used, retain)) const char pc_guest_hunt_room[MVC2_HUNT] = { 1 };
+#endif
