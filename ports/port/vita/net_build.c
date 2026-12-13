@@ -1,6 +1,6 @@
 /*
  * net_build.c  The build's stamp for the rooms (net_room.c): this file is compiled again at every build (CMake
- * touches it), so two consoles pair only when they run the very same build (an older one hashes the game's state
+ * sees to it), so two consoles pair only when they run the very same build (an older one hashes the game's state
  * its own way: every frame a "desync").
  */
 

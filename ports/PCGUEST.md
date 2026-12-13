@@ -42,3 +42,6 @@ What it doesn't show: Wi-Fi between two consoles, AdHoc, a second Vita's speed, 
 - "The part hashed then" in the log is not the one that differs: GekkoNet compares every 16 frames.
 - "frame N held ... ms" in the log: no message meanwhile, the link stood still; some, the controls' own were lost.
   Both sides stopped send them again every 30 ms (`INPUT_RETRY_INTERVAL`, 200 upstream).
+- The desyncs of the first real sessions (frames 2352 and 26928) were false: some moves give the burst effects a point
+  whose z they never set, the stack's, often a pointer; a tenth of it as a float was hashed. `same_word` passes over
+  such values and `burst_ef.c` takes that z as 0. A word the same in every object of one side is the sign of it.

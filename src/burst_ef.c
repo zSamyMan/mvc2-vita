@@ -358,6 +358,18 @@ void burst_none( VEC3 *pos, int no )
 {
 }
 
+#ifdef HOST_PORT
+/* Many moves set only x and y of the point they give: z is what the stack had, often a pointer (as a
+   float next to nothing). It differs between two consoles, so it is taken as the 0 it is drawn as. */
+static VEC3 *burst_pos_z( VEC3 *pos, VEC3 *at )
+{
+	if( !pos ) return pos ;
+	*at = *pos ;
+	if( at->z > -1e-20f && at->z < 1e-20f ) at->z = 0.0f ;
+	return at ;
+}
+#endif
+
 /****************************************************************/
 /*			N bursts of the layers the flags name, at pos		*/
 /*			or, with the 2 flag, at the player's body; the		*/
@@ -371,6 +383,10 @@ void burst_set( PLAYER_WORK *pl_w, VEC3 *pos, Uint8 n, Uint16 flags )
 	Float f ;
 	int i, r, ofs ;
 
+#ifdef HOST_PORT
+	VEC3 at ;
+	pos = burst_pos_z( pos, &at ) ;
+#endif
 	if( vs_sys_work.burst_cnt > 6 ) return ;
 	else {
 		if( vs_sys_work.burst_cnt + n > 6 ) n = 6 - vs_sys_work.burst_cnt ;
@@ -429,6 +445,10 @@ void burst_pos_set( VEC3 *pos, Uint8 no )
 {
 	Float f ;
 
+#ifdef HOST_PORT
+	VEC3 at ;
+	pos = burst_pos_z( pos, &at ) ;
+#endif
 	if( vs_sys_work.burst_cnt >= 6 ) return ;
 	vs_sys_work.burst_cnt ++ ;
 	if( no ) f = 1.5f ;

@@ -297,8 +297,11 @@ extern char _init[], __exidx_end[], __data_start[], _end[];
 static uint32_t same_word(uint32_t w) {
     /* any word that could be an address in the console's memory (the executable, the heap) counts not at all, the
        RAM (0x8C) and its P2 mirror (0xAC) kept: a pointer's place in its segment is no help, for constants that only
-       look like one (shl06_02_unk_tbl's bytes 132, 131, 131, 130) then differ with each console's load address */
-    if (w >= 0x81000000u && w < 0xC0000000u && !(w >= 0x8C000000u && w < 0x8E000000u) &&
+       look like one (shl06_02_unk_tbl's bytes 132, 131, 131, 130) then differ with each console's load address.
+       Nor such an address scaled down as a float, 0x808 to 0x80F (-1e-38 to -2e-38, nothing on screen): some moves give
+       the burst effects a point whose z they never set, the stack's, and a tenth of it is kept (the false desyncs at
+       frames 2352 and 26928 of the first real sessions) */
+    if (w >= 0x80800000u && w < 0xC0000000u && !(w >= 0x8C000000u && w < 0x8E000000u) &&
         !(w >= 0xAC000000u && w < 0xAE000000u)) {
         return 0;
     }

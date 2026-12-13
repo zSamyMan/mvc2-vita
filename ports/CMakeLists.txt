@@ -470,12 +470,13 @@ function(mvc2_executable TARGET)
         COMMENT "Making the host's layers one relocatable for ${TARGET}")
     set_source_files_properties(${CMAKE_BINARY_DIR}/${TARGET}_host.o PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
     add_executable(${TARGET} ${OBJECTS} ${FRONT_SOURCES} ${PORT}/sys/restart.c)
-    if(VITA AND NOT MVC2_PC_GUEST AND NOT TARGET net_build_stamp)
-        # the rooms' build stamp (vita/net_build.c) compiled again at every build: two consoles pair only on the same
-        add_custom_target(net_build_stamp ALL COMMAND ${CMAKE_COMMAND} -E touch ${PORT}/vita/net_build.c)
-    endif()
     if(VITA AND NOT MVC2_PC_GUEST)
-        add_dependencies(${TARGET} net_build_stamp)
+        # the rooms' build stamp (vita/net_build.c) compiled again at every build: two consoles pair only on the same.
+        # It depends on a file that is never made (touching the source as the build ran came too late for ninja: the
+        # stamp changed every other build)
+        add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/net_build_always COMMAND ${CMAKE_COMMAND} -E true)
+        set_source_files_properties(${CMAKE_BINARY_DIR}/net_build_always PROPERTIES SYMBOLIC TRUE)
+        set_source_files_properties(${PORT}/vita/net_build.c PROPERTIES OBJECT_DEPENDS ${CMAKE_BINARY_DIR}/net_build_always)
     endif()
     target_include_directories(${TARGET} PRIVATE ${PORT}/include ${PORT}/render ${PORT}/snd)
     target_compile_definitions(${TARGET} PRIVATE ${DEFS})
