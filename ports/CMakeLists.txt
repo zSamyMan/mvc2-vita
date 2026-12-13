@@ -178,11 +178,12 @@ if(NINTENDO_3DS AND MVC2_PROF)
     endif()
 endif()
 if(VITA)
-    # the rollback stress test's frames run again timed by the game's routines: the calls between its modules to these
-    # go through port/vita/resim_wrap.c, inside the program
+    # the calls between the game's modules to these go through port/vita/resim_wrap.c, inside the program: the rollback's
+    # frames run again timed by routine in the stress test, and their sprites' tiles and pictures left out (net_tiles.c)
     foreach(fn System_Main SysTrans SysTrans2 load_main sound_vsync vms_check pl_work_move scr_move stage_frame bg_move
                fog_set pl_hit_work_set hit_ck0 vs_sys_move flash_move disp_prio_clr pl_work_disp game_disp sprite_disp
-               sprite_tex_set lz_unpack nlCommonTextureReloadA work_list_move work_list_disp)
+               sprite_tex_set lz_unpack nlCommonTextureReloadA work_list_move work_list_disp
+               lz_unpack16 pl_pic_send pl_pic_send2)
         list(APPEND PROGRAM_WRAPS -Wl,--wrap=${fn})
     endforeach()
     set(PROGRAM_WRAP_SOURCES ${PORT}/vita/resim_wrap.c)
@@ -226,7 +227,8 @@ else()
         list(APPEND FRONT_SOURCES ${PORT}/vita/vita_sys.c ${PORT}/render/rd_vgl.c ${PORT}/vita/vita_code.c
             ${PORT}/vita/vita_debug_menu.c ${PORT}/vita/config_menu.c ${PORT}/vita/vita_trophy.c
             ${PORT}/vita/net_adhoc.c ${PORT}/vita/net_room.c ${PORT}/vita/net_menu.c
-            ${PORT}/vita/net_session.c ${PORT}/vita/net_state.c ${PORT}/vita/vita_prof.c
+            ${PORT}/vita/net_session.c ${PORT}/vita/net_state.c ${PORT}/vita/net_tiles.c ${PORT}/vita/pause_look.c
+            ${PORT}/vita/vita_prof.c
             ${PORT}/vita/net_mqtt.c ${PORT}/vita/net_online.c ${PORT}/vita/net_gekko.c ${PORT}/vita/net_build.c)
         # the sound CPU translated to the A9's own ARM code (MVC2_ARMJIT / MVC2_ARMJIT2), code memory from kubridge
         list(APPEND HOST_SOURCES ${PORT}/snd/arm7_jit.c ${PORT}/snd/arm7_jit2.c)

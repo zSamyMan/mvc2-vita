@@ -277,9 +277,15 @@ int vita_state_save_ctx(void) __attribute__((weak));
 void vita_state_after_switch(void) __attribute__((weak));
 int vita_state_resim(void) __attribute__((weak));
 void rd_begin_frame(void);
+#ifdef __vita__
+void vita_pause_frame(int shown);       /* vita/pause_look.c */
+#endif
 
 void nlWaitVSync(void) {
     x87_check();
+#ifdef __vita__
+    vita_pause_frame(!(vita_state_resim != NULL && vita_state_resim()));
+#endif
     if (vita_state_resim != NULL && vita_state_resim()) {
         rd_begin_frame();       /* its triangles dropped: the frame is run again only for its state */
     } else {

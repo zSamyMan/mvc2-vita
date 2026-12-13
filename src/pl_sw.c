@@ -537,7 +537,14 @@ static void pause_menu( PAUSE_WORK *w, int side )
 	if( sw_work[side].on & decide_sw_get( side ) ){
 		switch( w->cursor ){
 		case 0 :
+#ifdef HOST_PORT
+			/* ended as the start button does, by pause_ck as the next frame begins, which plays on as before. Ended here,
+			   in a frame still held, it let col_send turn to the other bank of sprite tiles, which this frame loaded
+			   nothing into: every sprite was drawn for a frame with tiles of an older one */
+			w->req[side] = 0 ;
+#else
 			pause_end( w ) ;
+#endif
 			break ;
 		case 1 :
 			w->dark = 0 ;
@@ -626,7 +633,11 @@ static void pause_menu_training( PAUSE_WORK *w, int side )
 	if( sw_work[side].on & decide_sw_get( side ) ){
 		switch( w->cursor ){
 		case 0 :
+#ifdef HOST_PORT
+			w->req[side] = 0 ;	/* as pause_menu's */
+#else
 			pause_end( w ) ;
+#endif
 			break ;
 		case 1 :
 			training_work.menu_on = 1 ;

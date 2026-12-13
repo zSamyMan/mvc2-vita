@@ -31,6 +31,7 @@
 #include "gekkonet.h"
 #include "naomi_host.h"
 #include "naomi_input.h"
+#include "net_tiles.h"
 #include "prof.h"
 #include "resim_parts.h"
 
@@ -42,8 +43,6 @@ int vita_state_live_save(uint32_t frame);
 int vita_state_live_load(uint32_t frame);
 void vita_state_live_release(void);
 void vita_state_live_resim(int on);
-void vita_state_tex_look(int on);
-void vita_state_tex_looked(unsigned* slots, unsigned* changed, unsigned* unknown, unsigned* again);
 unsigned vita_state_tex_settle(uint32_t* us);
 void vita_state_live_sample(int pending);
 int vita_state_live_growing(void);
@@ -96,7 +95,6 @@ typedef struct {
     unsigned rz_frames;                     /* and their whole time */
     uint64_t rp[RP_COUNT], rp_us, rp_reads; /* and by the game's routines (resim_parts.h) */
     uint32_t rp_most[RP_COUNT], rp_most_us; /* the longest of them */
-    unsigned tl_frames, tl_slots, tl_changed, tl_unknown, tl_again;     /* the reloads looked at, a frame in 7 (not the same of the 3 each time) */
 } STATS;
 static STATS now_st, all_st;
 
@@ -134,8 +132,6 @@ static void stats_add(STATS* a, const STATS* b) {
             a->rp_most_us = b->rp_most_us;
             memcpy(a->rp_most, b->rp_most, sizeof a->rp_most);
         }
-        a->tl_frames += b->tl_frames, a->tl_slots += b->tl_slots, a->tl_changed += b->tl_changed;
-        a->tl_unknown += b->tl_unknown, a->tl_again += b->tl_again;
     }
 #define MOST(f) a->f = b->f > a->f ? b->f : a->f
     MOST(save_most), MOST(hash_most), MOST(load_most), MOST(resim_most), MOST(update_most), MOST(copy_most);
@@ -205,12 +201,6 @@ static void report(const STATS* s, const char* what) {
             host_log("stress: %s: the timing itself %.0f clock reads a frame, about %.3f ms", what, s->rp_reads / n,
                      s->rp_reads / n * vita_prof_read_x100 / 100000.0);
         }
-        if (s->tl_frames != 0) {
-            double f = s->tl_frames;
-            host_log("stress: %s: a frame run again's texture reloads (%u frames looked at): %.1f slots, the memory of "
-                     "%.1f holding other texels by the frame's end, %.1f not known; %.1f reloads more of the same slots",
-                     what, s->tl_frames, s->tl_slots / f, s->tl_changed / f, s->tl_unknown / f, s->tl_again / f);
-        }
     }
     host_log("stress: %s: a save's thread and regions %.2f ms, the game's data and bss %.2f ms, the RAM's set %.2f ms",
              what, avg_ms(s->sv_th_us, s->saves), avg_ms(s->sv_span_us, s->saves), avg_ms(s->sv_ram_us, s->saves));
@@ -252,6 +242,7 @@ static void stop(const char* why) {
         stats_add(&all_st, &now_st);
         if (state != ST_WARMING) {
             report(&all_st, "the whole test");
+            vita_tiles_report("the whole test", 1);
         }
         host_log("stress: over (%s)", why);
         snprintf(status, sizeof status, "%u DESYNCS IN %u FRAMES", all_st.desyncs + all_st.mine, all_st.shown);
@@ -342,7 +333,7 @@ static void stress_frame(HOST_INPUT* in) {
     GekkoGameEvent** ev;
     GekkoSessionEvent** se;
     uint64_t t_update = us();
-    int n, i, shown = 0;
+    int n, i, shown = 0, watching = 0;
     pack(a, in->player[0], in->coin, in->test);
     pack(b, in->player[1], 0, 0);
     gekko_add_local_input(gs, 0, a);
@@ -352,7 +343,7 @@ static void stress_frame(HOST_INPUT* in) {
         GekkoGameEvent* e = ev[i];
         uint64_t t0 = us();
         if (e->type == GekkoAdvanceEvent) {
-            int again = e->data.adv.rolling_back, looked = 0;
+            int again = e->data.adv.rolling_back;
             last_again = again;
             inputs_check(e->data.adv.frame, again, e->data.adv.inputs);
             in->coin = in->test = 0;
@@ -368,11 +359,11 @@ static void stress_frame(HOST_INPUT* in) {
             }
             vita_state_live_resim(again);
             {
-                int profiled = again && vita_prof_on, look = profiled && now_st.resims % 7 == 0;
+                int profiled = again && vita_prof_on;
                 uint64_t t2 = us();
-                looked = look;
-                if (look) {
-                    vita_state_tex_look(1);
+                watching = !again && now_st.shown % 15 == 0;
+                if (watching) {
+                    vita_tiles_watch(1);
                 }
                 vita_prof_resim(again);
                 naomi_run_frame();
@@ -401,13 +392,6 @@ static void stress_frame(HOST_INPUT* in) {
             if (again) {
                 now_st.resims++;
                 timed(&now_st.resim_us, &now_st.resim_most, t0);
-                if (looked) {
-                    unsigned slots, changed, unknown, more;     /* after the frame's time is taken */
-                    vita_state_tex_look(0);
-                    vita_state_tex_looked(&slots, &changed, &unknown, &more);
-                    now_st.tl_frames++, now_st.tl_slots += slots, now_st.tl_changed += changed;
-                    now_st.tl_unknown += unknown, now_st.tl_again += more;
-                }
             } else {
                 shown = 1;
                 vita_state_live_sample(1);      /* the set grows between sessions only */
@@ -476,8 +460,13 @@ static void stress_frame(HOST_INPUT* in) {
     if (shown) {
         now_st.shown++;
         timed(&now_st.update_us, &now_st.update_most, t_update);
+        if (watching) {
+            vita_tiles_verify();        /* after the frame's time is taken */
+        }
         if (now_st.shown % REPORT_FRAMES == 0) {
+            vita_tiles_verify_pics();
             report(&now_st, "the last 10 s");
+            vita_tiles_report("the last 10 s", 0);
             stats_add(&all_st, &now_st);
             memset(&now_st, 0, sizeof now_st);
         }
@@ -584,6 +573,7 @@ void vita_gekko_stress_frame(HOST_INPUT* in) {
         stress_frame(in);
         if (state == ST_RUNNING && (ops != dc_disc_ops || dc_gd_read_due())) {
             session_end();      /* no load back past this frame */
+            vita_tiles_settle();        /* while the sprites they come from are there */
             barriers++;
             state = ST_BARRIER;
         }

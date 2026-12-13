@@ -7,6 +7,10 @@
 
 #include "nl_port.h"
 #include "prof.h"
+#ifdef __vita__
+#include "../vita/net_tiles.h"
+#include "../vita/pause_look.h"
+#endif
 
 typedef struct {
     int32_t sprno;
@@ -127,6 +131,11 @@ static int spr_put(const NLsprarg* a) {
     if (a->sprno < 0 || !nl_tex[a->sprno].loaded) {
         return 0;
     }
+#ifdef __vita__
+    if (a->sprno < VITA_TILE_SLOTS && vita_tile_flags[a->sprno]) {
+        vita_tiles_draw(a->sprno);      /* a tile a frame run again left out: made now */
+    }
+#endif
     t = &nl_tex[a->sprno];
     trnsl = a->trnsl < 0.0f ? 0.0f : a->trnsl > 1.0f ? 1.0f : a->trnsl;
     if (a->listType == NLSPR_LISTTYPE_OPAQUE) {
@@ -197,6 +206,9 @@ static int spr_put(const NLsprarg* a) {
     s.fog = (a->attr & NLSPR_FOG_EBL) ? RD_FOG_TABLE : RD_FOG_NONE;
     s.tex = &t->tex;
     s.palette = nl_palette_base(t, t->palette);
+#ifdef __vita__
+    vita_pause_sprite(a->sprno, &s, v);
+#endif
     rd_quad(&s, v);
     return 0;
 }

@@ -24,6 +24,10 @@ ALIASES = {
     0xEFF98B3C: "b:work:work_buff#0",   # 118784 bytes, the game's work buffer: the same size as ours
 }
 
+# names the upstream's list leaves out that the Vita's keeps whole: the pause menu's vertices, written as it is drawn
+# (a frame run again as the pause comes or goes left the later frames' there, and the stress test told them apart)
+EXTRA = ["d:pl_sw:pause_vtx#0"]
+
 
 def parse(lines):
     for line in lines:
@@ -136,6 +140,12 @@ def main(tool, program, rsp, listing, out, profile=None):
             if hi > lo:
                 pieces[kind].append((lo, hi))
                 kept += hi - lo
+    for extra in EXTRA:
+        kind, key = extra.split(":", 1)
+        if key not in by_key or by_key[key][0] != kind:
+            sys.exit(f"state_min_vita: {extra} is not in this program")
+        _, at, size, _ = by_key[key]
+        pieces[kind].append((at, at + size))
     blocks = profile_of(profile, sizes)
     if blocks is not None:
         for kind, at in blocks:

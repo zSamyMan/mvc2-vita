@@ -674,6 +674,10 @@ static const void* src_of(const NLthd* thd) {
 }
 #endif
 
+#ifdef __vita__
+void vita_tiles_slot_loaded(int index);     /* vita/net_tiles.c */
+#endif
+
 int nl_tex_load(NL_TEX* t, const NLthd* thd) {
     PROF_START(t0);
 #ifdef __vita__
@@ -689,6 +693,9 @@ int nl_tex_load(NL_TEX* t, const NLthd* thd) {
     }
 #endif
     int r = tex_load(t, thd);
+#ifdef __vita__
+    vita_tiles_slot_loaded((int)(t - nl_tex));
+#endif
     last_load[t - nl_tex].serial = t->tex.serial;
 #ifdef __vita__
     slot_from[t - nl_tex].src = host_ram_ptr(thd->address);
@@ -831,17 +838,29 @@ int nl_tex_reload(NL_TEX* t, const void* texels) {
     return 1;
 }
 
-/* the rollback's look at a slot reloaded (vita/net_state.c): do its texels' memory still hold what was loaded from
-   it? -1 when not known (its source isn't hashed) */
-int nl_tex_source_same(int index, const void* texels) {
+/* the stress test's check of a sprite's tile (vita/net_tiles.c): does the slot show what texels would, in its first
+   side by side texels? A small tile is the first corner of its slot; the rest comes from whatever follows it in the
+   game's memory and is never drawn. -1 when it can't be told */
+int nl_tex_corner_same(int index, const void* texels, int side) {
+    static uint8_t made[32 * 32];
     const NL_TEX* t;
-    size_t n;
-    if (index < 0 || index >= NL_MAX_TEX || !nl_tex[index].loaded || !hash_ok[index]) {
+    const uint8_t* have;
+    int y;
+    if (index < 0 || index >= NL_MAX_TEX) {
         return -1;
     }
     t = &nl_tex[index];
-    n = source_bytes(t->type >> 8 & 0xff, t->tex.width, t->tex.height);
-    return n == 0 || n > CACHE_SOURCE ? -1 : source_hash64(texels, n) == loaded_hash[index];
+    if (!t->loaded || (t->type >> 8 & 0xff) != KM_PAL4 || t->tex.width != 32 || t->tex.height != 32 || side > 32 ||
+        !texels_made(t->type, 32, 32) || t->tex.texels == NULL || !unpack_level(KM_PAL4, 32, 32, texels, made)) {
+        return -1;
+    }
+    have = t->tex.texels;
+    for (y = 0; y < side; y++) {
+        if (memcmp(have + y * 32, made + y * 32, (size_t)side) != 0) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 /* Texels the game has freed, given back once RETIRE_FRAMES more frames have gone to the renderer: a frame in flight

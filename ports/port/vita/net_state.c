@@ -27,6 +27,7 @@
 #include <psp2/kernel/threadmgr.h>
 
 #include "naomi_host.h"
+#include "net_tiles.h"
 #include "naomi_input.h"
 #include "vita_sys.h"
 
@@ -184,7 +185,7 @@ static void resim_set(int on) {
 
 /* ---- the port's statics the game reads ---- */
 
-#define REGIONS 40
+#define REGIONS 44
 
 typedef struct {
     void* at;
@@ -214,6 +215,7 @@ static void regions_find(void) {
     n += shinobi_state_regions(at + n, size + n, name + n, REGIONS - n);
     n += nl_tex_state_regions(at + n, size + n, name + n, REGIONS - n);
     n += nl_xmtr_state_regions(at + n, size + n, name + n, REGIONS - n);
+    n += vita_tiles_regions(at + n, size + n, name + n, REGIONS - n);
     if (n < REGIONS) {
         at[n] = &nl_random_next, size[n] = sizeof nl_random_next, name[n] = "nl_random_next";
         n++;
@@ -460,9 +462,14 @@ static unsigned snap_ram_room;
 static const struct {
     uint32_t from, to;
 } live_seed[] = {
-    { 0x8CE60000u, 0x8CE64000u }, { 0x8CEB0000u, 0x8CEB9000u }, { 0x8CEDB000u, 0x8CEDC000u },
+    { 0x8CEB0000u, 0x8CEB9000u }, { 0x8CEDB000u, 0x8CEDC000u },
     { 0x8CEEB000u, 0x8CEEC000u },
 };
+
+/* the sprites' scratch: never in the set (net_tiles.h) */
+static int scratch_block(unsigned i) {
+    return i >= (TILES_SCRATCH_FROM - NAOMI_RAM_BASE) / RAM_BLOCK && i < (TILES_SCRATCH_TO - NAOMI_RAM_BASE) / RAM_BLOCK;
+}
 
 /* the full save's parts: the game's data, its bss but for bss_skip's buffers */
 static int full_parts(PART* out, int most) {
@@ -587,6 +594,7 @@ int vita_state_live(int on) {
     unsigned i, k;
     if (!on) {
         if (live_on) {
+            vita_tiles_live(0);
             host_log("state: the rollback's RAM set at the end: %u KB", live_set);
         }
         always_ctx = 0, want_ctx = 0;
@@ -628,6 +636,7 @@ int vita_state_live(int on) {
     }
     sample_top = sample_all = 0;
     live_on = 1;
+    vita_tiles_live(1);
     have_ctx = 0;
     always_ctx = 1, want_ctx = 1;
     host_log("state: the rollback on: a ring of %d saves, each the game's data and bss in %d %s (%u KB) and the "
@@ -720,6 +729,7 @@ int vita_state_live_load(uint32_t frame) {
     }
     /* the board's frame count is back to the saved frame's: the reloads made in the frames after it undone */
     t1 = sceKernelGetProcessTimeWide();
+    vita_tiles_put_back();
     load_reloads = tex_undo(host_frame() + 1, &load_entries);
     load_copy_us = (uint32_t)(t1 - t0);
     load_tex_us = (uint32_t)(sceKernelGetProcessTimeWide() - t1);
@@ -764,6 +774,9 @@ void vita_state_live_sample(int pending) {
         } else {
             i = sample_all;
             sample_all = (sample_all + 1) % RAM_BLOCKS;
+        }
+        if (scratch_block(i)) {
+            continue;
         }
         h = block_hash((const uint32_t*)(uintptr_t)(NAOMI_RAM_BASE + i * RAM_BLOCK)) | 1u;
         if (live_hash[i] != 0 && h != live_hash[i] && !live_in_set[i]) {
@@ -1125,56 +1138,17 @@ static uint8_t tex_pending[0x1000];
 static uint16_t tex_pend_list[0x1000];
 static unsigned tex_npend;
 
-/* the stress test's question: could a frame run again leave its reloads for later? Only where their memory still
-   holds the same texels at the frame's end. Each one's slot and address kept while a frame is looked at */
-#define TEX_LOOK 1024
-int nl_tex_source_same(int index, const void* texels);
-static struct {
-    int index;
-    const void* texels;
-} tex_look[TEX_LOOK];
-static int tex_looking;
-static unsigned tex_nlook;
-
-void vita_state_tex_look(int on) {
-    tex_looking = on;
-    if (on) {
-        tex_nlook = 0;
-    }
-}
-
-/* the frame's reloads: slots (each once, its last reload), of them those whose memory changed since, those not
-   known, and those reloaded more than once */
-void vita_state_tex_looked(unsigned* slots, unsigned* changed, unsigned* unknown, unsigned* again) {
-    static uint8_t seen[0x1000];
-    unsigned i;
-    *slots = *changed = *unknown = *again = 0;
-    for (i = tex_nlook; i-- > 0;) {
-        int index = tex_look[i].index, same;
-        if (seen[index]) {
-            ++*again;
-            continue;
-        }
-        seen[index] = 1;
-        ++*slots;
-        same = nl_tex_source_same(index, tex_look[i].texels);
-        *changed += same == 0;
-        *unknown += same < 0;
-    }
-    for (i = 0; i < tex_nlook; i++) {
-        seen[tex_look[i].index] = 0;
-    }
-}
-
 void vita_state_tex_reload(int index, const void* texels) {
     unsigned k;
     if (index < 0 || index >= 0x1000 || tex_undoing) {
         return;
     }
-    if (tex_looking && tex_nlook < TEX_LOOK) {
-        tex_look[tex_nlook].index = index;
-        tex_look[tex_nlook++].texels = texels;
+    if (vita_tiles_owned(index)) {
+        tex_src[index] = NULL;      /* net_tiles.c knows what it holds, and puts it back */
+        tex_pending[index] = 0;
+        return;
     }
+    vita_tiles_slot_loaded(index);
     if (live_on) {
         k = (tex_head + tex_n) % TEX_JOURNAL;
         if (tex_n == TEX_JOURNAL) {
@@ -1191,16 +1165,26 @@ void vita_state_tex_reload(int index, const void* texels) {
     tex_pending[index] = 0;     /* reloaded as its texels say: nothing left to put back */
 }
 
+/* net_tiles.c's own reloads */
+void vita_state_tex_quiet(int index, const void* texels) {
+    int was = tex_undoing;
+    tex_undoing = 1;
+    nlCommonTextureReloadA(index, texels);
+    tex_undoing = was;
+}
+
 /* before a frame that is shown: the textures a load put back that the frames run again didn't reload, reloaded; how
    many, the time in *us */
 unsigned vita_state_tex_settle(uint32_t* us) {
     unsigned i, reloads = 0;
     uint64_t t0;
     *us = 0;
-    if (tex_npend == 0) {
-        return 0;
-    }
     t0 = sceKernelGetProcessTimeWide();
+    reloads = vita_tiles_settle_pics();
+    if (tex_npend == 0) {
+        *us = reloads != 0 ? (uint32_t)(sceKernelGetProcessTimeWide() - t0) : 0;
+        return reloads;
+    }
     tex_undoing = 1;
     for (i = 0; i < tex_npend; i++) {
         int index = tex_pend_list[i];
@@ -1309,7 +1293,7 @@ static int look_have;
 static void ram_hashes(uint32_t* h) {
     unsigned i;
     for (i = 0; i < RAM_BLOCKS; i++) {
-        h[i] = block_hash((const uint32_t*)(uintptr_t)(NAOMI_RAM_BASE + i * RAM_BLOCK));
+        h[i] = scratch_block(i) ? 0 : block_hash((const uint32_t*)(uintptr_t)(NAOMI_RAM_BASE + i * RAM_BLOCK));
     }
 }
 

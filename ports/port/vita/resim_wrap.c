@@ -1,7 +1,9 @@
 /* resim_wrap.c  Linked into the game's program: ld -r --wrap sends the calls from other modules to these, so that a
-   frame run again by the rollback stress test is timed by its routines (resim_parts.h). No data of its own: the
+   frame run again by the rollback stress test is timed by its routines (resim_parts.h), and a frame run again by the
+   rollback leaves out its sprites' tiles and pictures (net_tiles.h). No data of its own: the
    program's is laid out as the disc's, and saved by the rollback */
 
+#include "net_tiles.h"
 #include "resim_parts.h"
 
 #define IN(part) int token = resim_parts_on ? resim_part_in(part) : 0
@@ -47,7 +49,9 @@ int __real_sprite_tex_set(void* w);
 int __wrap_sprite_tex_set(void* w) {
     int n;
     IN(RP_TILES);
+    vita_tiles_begin();
     n = __real_sprite_tex_set(w);
+    vita_tiles_end();
     OUT();
     return n;
 }
@@ -55,6 +59,9 @@ int __wrap_sprite_tex_set(void* w) {
 int __real_lz_unpack(signed char* src, int size, unsigned char* dst);
 int __wrap_lz_unpack(signed char* src, int size, unsigned char* dst) {
     int n;
+    if (vita_tiles_cell(src, size, dst)) {
+        return size;
+    }
     IN(RP_UNPACK);
     n = __real_lz_unpack(src, size, dst);
     OUT();
@@ -62,13 +69,44 @@ int __wrap_lz_unpack(signed char* src, int size, unsigned char* dst) {
 }
 
 int __real_nlCommonTextureReloadA(int index, const void* texels);
+void __real_lz_unpack16(void* src, void* dst);
 int __wrap_nlCommonTextureReloadA(int index, const void* texels) {
-    int n;
+    void *src, *dst;
+    int n, way;
+    if (vita_tiles_reload(index, texels)) {
+        return 1;
+    }
     IN(RP_RELOAD);
-    n = __real_nlCommonTextureReloadA(index, texels);
+    way = vita_pic_reload(index, texels, &src, &dst);
+    if (way == 1) {
+        n = 1;
+    } else {
+        if (way == 2) {
+            __real_lz_unpack16(src, dst);
+        }
+        n = __real_nlCommonTextureReloadA(index, texels);
+        vita_pic_loaded(index);
+    }
     OUT();
     return n;
 }
+
+/* a picture's unpacking waits for its reload, which knows whether the slot holds it already */
+void __wrap_lz_unpack16(void* src, void* dst) {
+    if (!vita_pic_unpack(src, dst)) {
+        __real_lz_unpack16(src, dst);
+    }
+}
+
+#define WRAP_PIC(name)                                                                                                 \
+    void __real_##name(void* w);                                                                                       \
+    void __wrap_##name(void* w) {                                                                                      \
+        vita_pic_begin();                                                                                              \
+        __real_##name(w);                                                                                              \
+        vita_pic_end();                                                                                                \
+    }
+WRAP_PIC(pl_pic_send)
+WRAP_PIC(pl_pic_send2)
 
 /* hit_work.h's lists */
 static int list_part(unsigned char list) {
