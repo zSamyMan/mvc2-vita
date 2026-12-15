@@ -1,6 +1,6 @@
 /*
  * config_menu.c  The PS Vita's settings menu, before the game: env.txt's settings chosen on two screens drawn like
- * the later ports' option screens. GAME SETUP: ASPECT RATIO (and ORIGINAL's BORDERS beside it), CRT FILTER, SECRET FACTOR, RIGHT
+ * the later ports' option screens. GAME SETUP: ASPECT RATIO (and ORIGINAL's BORDERS beside it), DISPLAY FILTERS, SECRET FACTOR, RIGHT
  * ANALOG STICK, PRESET (the clocks), DEBUG OPTIONS. CONTROL TYPE: CONTROL_SCHEME's VITA, PS2 or GRIP over its picture (on a
  * PlayStation TV: PSTV or PS2, over the DualShock's), and "don't show this again".
  *
@@ -24,6 +24,7 @@
 #include <psp2/touch.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/io/fcntl.h>
 
 #include "naomi_host.h"
 #include "rd_vgl.h"
@@ -56,7 +57,7 @@ static const struct {
         "The arcade's 4:3 picture in the middle of the screen; the box beside it sets what fills its sides.",
         "The 4:3 picture stretched across the whole screen." } },
     /* rd_vgl_crt_env's order. Only this console's picture: never a match two consoles need online or over AdHoc */
-    { "CRT FILTER", RD_CRT_KINDS,
+    { "DISPLAY FILTERS", RD_CRT_KINDS,
       { "OFF", "SCANLINES", "SCANLINES+", "GRID", "GRID+", "CURVED", "LIGHT SCANLINES", "RGB MASK", "INTERLACE" },
       { "The picture as the game draws it.",
         "A dark line on every other row of the screen, as on an arcade monitor.",
@@ -234,7 +235,28 @@ typedef struct {
     uint8_t* px;                /* RGBA, rows top down; freed once a texture */
     int w, h;
     unsigned tex;
+    const char* file;           /* or read from this file a strip at a time (VITA CONFIG.'s, the game's heap having no
+                                   room for a whole picture): strip_feed */
+    int read, put;              /* its rows read, and put in its texture */
 } PIC;
+
+/* VITA CONFIG. (OPTION's, option_glue.c): the menu over the running game; its sounds the game's */
+static int ingame;
+static void (*ingame_se)(unsigned char);
+
+/* the pictures read from their files by a thread of their own, low, a strip at a time, put in their textures by the
+   render thread: neither the render nor the menu's thread waits on the card (a whole picture read at once held the
+   menu's first frame back about a second; read by the menu's thread, a strip took 40 ms while the disc's files were
+   still being read into memory, and its frames slowed to 23 a second) */
+enum { STRIP_ROWS = 32 };
+static struct {
+    uint8_t* px;
+    volatile int full;          /* read, not yet put */
+    int pic, y, n;
+    SceUID fd;
+    int fd_pic;
+    uint64_t t0;
+} strip = { NULL, 0, 0, 0, 0, -1, -1, 0 };
 
 /* T_CTL0 + a scheme's picture: VITA, PS2, GRIP, PSTV, and PS2's on a PS TV (CTL_PS2_TV) */
 enum { T_MARBLE, T_PILLS, T_FONT, T_ICONS, T_CTL0, T_CTL1, T_CTL2, T_CTL3, T_CTL4, PICS };
@@ -424,10 +446,38 @@ static const uint8_t* disc_file(const char* disc, int buckets, const char* name,
    pills, the font, the icons: under 1 MB) read once and kept, for the AdHoc rooms' menu to open at once */
 static volatile int base_ready;
 
+/* the font alone, once (the menus' load, or OPTION's VITA CONFIG. word before them: the preload waits for the disc's
+   cache, 25 s after the start): the game's thread and the preload's by turns */
+static volatile int font_lock, font_done;
+static void font_load(const char* disc) {
+    size_t fn = 0;
+    int own_font;
+    const uint8_t* font;
+    if (font_done) {
+        return;
+    }
+    while (__sync_lock_test_and_set(&font_lock, 1)) {
+        sceKernelDelayThread(1000);
+    }
+    if (!font_done) {
+        uint64_t t0 = sceKernelGetProcessTimeWide();
+        font = disc_file(disc, dc_disc_buckets(disc), "S24RM04.BIN", &fn, &own_font);
+        if (!font_make(font, fn)) {
+            host_log("menu: the font not read");
+        }
+        if (own_font) free((void*)font);
+        host_log("menu: the font from %s in %.1f ms", own_font ? "the card" : "memory",
+                 (sceKernelGetProcessTimeWide() - t0) / 1000.0);
+        __sync_synchronize();
+        font_done = 1;
+    }
+    __sync_lock_release(&font_lock);
+}
+
 static void pics_load(const char* disc, int controls) {
-    size_t pn = 0, tn = 0, fn = 0;
-    int buckets = dc_disc_buckets(disc), own_pol, own_tex, own_font;
-    const uint8_t *pol, *tex, *font;
+    size_t pn = 0, tn = 0;
+    int buckets = dc_disc_buckets(disc), own_pol, own_tex;
+    const uint8_t *pol, *tex;
     uint64_t t0 = sceKernelGetProcessTimeWide();
     if (base_ready) {
         goto schemes;
@@ -436,19 +486,26 @@ static void pics_load(const char* disc, int controls) {
     tex = disc_file(disc, buckets, "DM0CTEX.BIN", &tn, &own_tex);
     dm_texture(pol, pn, tex, tn, 5, 0, &pics[T_MARBLE]);
     dm_texture(pol, pn, tex, tn, 14, 0, &pics[T_PILLS]);
-    font = disc_file(disc, buckets, "S24RM04.BIN", &fn, &own_font);
-    if (!font_make(font, fn)) {
-        host_log("menu: the font not read");
-    }
+    font_load(disc);
     host_log("menu: pictures from %s in %.0f ms", own_tex ? "the card" : "memory",
              (sceKernelGetProcessTimeWide() - t0) / 1000.0);
     if (own_pol) free((void*)pol);
     if (own_tex) free((void*)tex);
-    if (own_font) free((void*)font);
     asset_rgba("menu_icons", 64, 32, &pics[T_ICONS]);
     base_ready = 1;
 schemes:
     if (!controls) {
+    } else if (ingame) {
+        static const char* const files[5] = { "app0:assets/ctl_vita.rgba", "app0:assets/ctl_ps2.rgba",
+                                               "app0:assets/ctl_grip.rgba", "app0:assets/ctl_pstv.rgba",
+                                               "app0:assets/ctl_ps2tv.rgba" };
+        int i;
+        for (i = 0; i < 5; i++) {
+            if ((vita_pstv() != 0) == (i >= SCHEME_PSTV)) {     /* a handheld's three, a PS TV's two */
+                pics[T_CTL0 + i].file = files[i];
+                pics[T_CTL0 + i].w = 960, pics[T_CTL0 + i].h = 544;
+            }
+        }
     } else if (vita_pstv()) {
         asset_rgba("ctl_pstv", 960, 544, &pics[T_CTL0 + SCHEME_PSTV]);
         asset_rgba("ctl_ps2tv", 960, 544, &pics[T_CTL0 + CTL_PS2_TV]);
@@ -466,6 +523,8 @@ static void pics_free(void) {
         if (i >= T_CTL0) {
             free(pics[i].px);
             pics[i].px = NULL;
+            pics[i].file = NULL;
+            pics[i].read = pics[i].put = 0;
         }
         pics[i].tex = 0;
     }
@@ -947,7 +1006,7 @@ static void page_controls(void) {
     const P1_PLACES* p = p1_places();
     int s = m.scheme, pic = T_CTL0 + (p->tv && s == SCHEME_PS2 ? CTL_PS2_TV : s);
     float cy = (p->type_y0 + p->type_y1) * 0.5f, mid = (p->type_x0 + p->type_x1) * 0.5f;
-    if (pics[pic].tex != 0) {
+    if (pics[pic].tex != 0 && (pics[pic].file == NULL || pics[pic].put >= pics[pic].h)) {
         quad(pic, p->pic_x, p->pic_y, p->pic_x + 960 * p->pic_scale, p->pic_y + 544 * p->pic_scale, 0, 0, 960, 544,
              white, white);
     }
@@ -993,7 +1052,7 @@ static void page_controls(void) {
     text("BACK", p->back_x0 + 95, p->buttons_y0 + 11, 1.15f, CENTRE,
          RGBA(170, 190, 255, 255), RGBA(80, 90, 230, 255), RGBA(20, 20, 45, 255), 2.0f, 1);
     choice_pill(m.row == P1_START, p->start_x0, p->buttons_y0, p->start_x0 + 234, p->buttons_y0 + 48);
-    text("START GAME", p->start_x0 + 117, p->buttons_y0 + 13, 1.0f, CENTRE,
+    text(ingame ? "SAVE" : "START GAME", p->start_x0 + 117, p->buttons_y0 + 13, 1.0f, CENTRE,
          RGBA(255, 120, 100, 255), RGBA(225, 20, 30, 255), RGBA(20, 20, 45, 255), 2.0f, 1);
 }
 
@@ -1002,7 +1061,18 @@ static void menu_draw(void) {
     for (i = 0; i < PICS; i++) {
         if (pics[i].px != NULL && pics[i].tex == 0) {
             pics[i].tex = rd_vgl_2d_texture(pics[i].px, pics[i].w, pics[i].h, 1);
+        } else if (pics[i].file != NULL && pics[i].tex == 0) {
+            pics[i].tex = rd_vgl_2d_texture_blank(pics[i].w, pics[i].h, 1);
         }
+    }
+    if (strip.full) {
+        PIC* p = &pics[strip.pic];
+        if (p->tex != 0) {
+            rd_vgl_2d_texture_rows(p->tex, strip.y, p->w, strip.n, strip.px);
+            p->put = strip.y + strip.n;
+        }
+        __sync_synchronize();
+        strip.full = 0;
     }
     draws++;
     cursor_at((unsigned)(m.page * 100 + m.row * 2 + m.side));
@@ -1035,6 +1105,12 @@ static uint32_t buttons(void) {
         b |= pad.ly < 50 ? SCE_CTRL_UP : pad.ly > 205 ? SCE_CTRL_DOWN : 0;
         b |= pad.lx < 50 ? SCE_CTRL_LEFT : pad.lx > 205 ? SCE_CTRL_RIGHT : 0;
     }
+#ifdef MVC2_PC_GUEST
+    {
+        extern uint32_t pc_guest_menu_pad(void);    /* pc_guest.c: the tests' presses in the port's menus */
+        b |= pc_guest_menu_pad();
+    }
+#endif
     return b;
 }
 
@@ -1171,7 +1247,11 @@ static void sounds_open(const char* disc) {
 }
 
 static void se(int no) {
-    if (se_on) {
+    if (ingame) {
+        if (ingame_se != NULL) {
+            ingame_se((unsigned char)(no == SE_SET ? SE_CURSOR : no));   /* the game's: 1 cursor, 2 choice, 3 back */
+        }
+    } else if (se_on) {
         nlsndSeqRequest((uint32_t)no << 16 | 0x3d << 8 | 0xa9);
     }
 }
@@ -1195,8 +1275,107 @@ static void fade_out(void) {
     sceDisplayWaitVblankStart();
 }
 
-/* the menu until START GAME (or START); its settings then written and set */
-static void run(void) {
+/* the menu's thread, once a frame: the next strip of the pictures read from their files (the scheme shown's first),
+   if the render thread took the last */
+static void strip_feed(void) {
+    int i, pic = -1, scheme = T_CTL0 + m.scheme;
+    PIC* p;
+    if (strip.full) {
+        return;
+    }
+    if (scheme < PICS && pics[scheme].file != NULL && pics[scheme].read < pics[scheme].h) {
+        pic = scheme;
+    }
+    for (i = T_CTL0; i < PICS && pic < 0; i++) {
+        if (pics[i].file != NULL && pics[i].read < pics[i].h) {
+            pic = i;
+        }
+    }
+    if (pic < 0) {
+        if (strip.fd >= 0) {
+            sceIoClose(strip.fd);
+            strip.fd = -1, strip.fd_pic = -1;
+            host_log("menu: the control pictures read in %.0f ms", (sceKernelGetProcessTimeWide() - strip.t0) / 1000.0);
+        }
+        return;
+    }
+    p = &pics[pic];
+    if (strip.px == NULL) {
+        strip.px = malloc((size_t)p->w * 4 * STRIP_ROWS);
+        strip.t0 = sceKernelGetProcessTimeWide();
+        if (strip.px == NULL) {
+            return;
+        }
+    }
+    if (strip.fd_pic != pic) {
+        if (strip.fd >= 0) {
+            sceIoClose(strip.fd);
+        }
+        strip.fd = sceIoOpen(p->file, SCE_O_RDONLY, 0);
+        strip.fd_pic = pic;
+        if (strip.fd >= 0 && p->read > 0) {
+            sceIoLseek(strip.fd, (SceOff)p->read * p->w * 4, SCE_SEEK_SET);
+        }
+    }
+    strip.n = p->h - p->read < STRIP_ROWS ? p->h - p->read : STRIP_ROWS;
+    if (strip.fd < 0 || sceIoRead(strip.fd, strip.px, (SceSize)p->w * 4 * strip.n) != p->w * 4 * strip.n) {
+        host_log("menu: %s not read", p->file);
+        p->file = NULL;     /* the picture left out */
+        return;
+    }
+    strip.pic = pic, strip.y = p->read;
+    p->read += strip.n;
+    __sync_synchronize();
+    strip.full = 1;
+}
+
+static volatile int strip_stop;
+
+static int strip_main(SceSize args, void* argp) {
+    (void)args, (void)argp;
+    while (!strip_stop) {
+        int i, left = 0;
+        if (!strip.full) {
+            strip_feed();
+        }
+        for (i = T_CTL0; i < PICS; i++) {
+            left |= pics[i].file != NULL && pics[i].read < pics[i].h;
+        }
+        if (!left && !strip.full) {
+            strip_feed();   /* its log, the file closed */
+            break;
+        }
+        sceKernelDelayThread(2000);
+    }
+    return sceKernelExitDeleteThread(0);
+}
+
+static SceUID strip_th = -1;
+
+static void strip_start(void) {
+    strip_stop = 0;
+    strip_th = sceKernelCreateThread("menu_pics", strip_main, 191, 16 * 1024, 0, 0, NULL);
+    if (strip_th < 0 || sceKernelStartThread(strip_th, 0, NULL) < 0) {
+        host_log("menu: no thread for the control pictures (%08X)", (unsigned)strip_th);
+        strip_th = -1;
+    }
+}
+
+static void strip_end(void) {
+    if (strip_th >= 0) {
+        strip_stop = 1;
+        sceKernelWaitThreadEnd(strip_th, NULL, NULL);
+        strip_th = -1;
+    }
+    if (strip.fd >= 0) {
+        sceIoClose(strip.fd);
+    }
+    free(strip.px);
+    strip.px = NULL, strip.full = 0, strip.fd = -1, strip.fd_pic = -1;
+}
+
+/* the menu until START GAME (or START): 1; in the game (VITA CONFIG.), O on GAME SETUP leaves it unsaved: 2 */
+static int run(void) {
     uint32_t held = buttons(), prev = held, repeat_at = 0;
     unsigned frames = 0;
     int done = 0;
@@ -1263,6 +1442,8 @@ static void run(void) {
                 } else {
                     step(1);
                 }
+            } else if ((press & SCE_CTRL_CIRCLE) && ingame) {
+                done = 2;
             }
         } else {
             if (press & SCE_CTRL_UP) {
@@ -1288,7 +1469,9 @@ static void run(void) {
             }
         }
         /* the game's sound for what changed: a choice made or the next page, back, a setting, the cursor */
-        if (done || m.page > was_page) {
+        if (done == 2) {
+            se(SE_CANCEL);
+        } else if (done || m.page > was_page) {
             se(SE_DECIDE);
         } else if (m.page < was_page) {
             se(SE_CANCEL);
@@ -1298,6 +1481,7 @@ static void run(void) {
             se(SE_CURSOR);
         }
     }
+    return done;
 }
 
 static char menu_disc[1024];
@@ -1311,6 +1495,12 @@ static volatile int preload_now;
 static int preload_main(SceSize args, void* argp) {
     int i;
     (void)args, (void)argp;
+    /* the font first, at once: OPTION's VITA CONFIG. word and the rooms' menu want it, and read from the card when
+       they came to it (the cache still reading) it held their screens black for 0.7 s */
+    font_load(menu_disc);
+    if (vita_pstv()) {
+        return 0;   /* the rest not read ahead on a PS TV, as before (its menus read them when they open) */
+    }
     for (i = 0; i < 900 && !preload_now && !dc_gd_cache_done(); i++) {
         sceKernelDelayThread(100000);
     }
@@ -1349,13 +1539,60 @@ void vita_config_menu(const char* disc) {
     }
     input_scheme(scheme_names[m.scheme], m.value[O_STICK]);
     /* the menu not shown: its pictures read now, beside the game's start, for the rooms' menu */
-    if (!base_ready && !vita_pstv()) {
+    if (!base_ready) {
         preload = sceKernelCreateThread("menu_pics", preload_main, 160, 64 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
         if (preload >= 0 && sceKernelStartThread(preload, 0, NULL) < 0) {
             sceKernelDeleteThread(preload);
             preload = -1;
         }
     }
+}
+
+/* OPTION's menu set up (option_glue.c): its VITA CONFIG. word's font there before its first frame */
+void mg_font_load(void) {
+    font_load(menu_disc);
+}
+
+/* VITA CONFIG. on OPTION's menu (option_glue.c): the same two screens over the running game, the game waiting (its
+   screen black). START (or SAVE) writes env.txt and sets it all at once: ASPECT_RATIO, BORDERS and CRT_FILTER as the
+   menu closes (rd_vgl.c's aspect_setup), the clocks, the controls, the debug tools, SECRET_FACTOR (its masks are
+   read at each select; UNLOCKED turns the trophies off for the run, as at the start). O on GAME SETUP leaves with
+   nothing changed. 1 when saved */
+void mg_load(void);         /* below */
+extern int host_unlock;     /* nl_am.c */
+void vita_trophy_off(void); /* vita_trophy.c */
+
+int vita_config_ingame(void (*sound_fn)(unsigned char)) {
+    int saved;
+    ingame = 1, ingame_se = sound_fn;
+    from_env();
+    mg_load();
+    pics_load(menu_disc, 1);
+    strip_start();
+    host_log("menu: VITA CONFIG. opened");
+    saved = run() == 1;
+    fade_out();
+    if (saved) {
+        to_env();
+        vita_clocks_apply();
+        vita_debug_set(m.value[O_DEBUG]);
+        input_scheme(scheme_names[m.scheme], m.value[O_STICK]);
+        host_unlock = m.value[O_SECRET];
+        if (host_unlock) {
+            vita_trophy_off();
+        }
+    }
+    host_log("menu: VITA CONFIG. closed, %s", saved ? "saved" : "nothing changed");
+    rd_vgl_menu(NULL, NULL);
+    strip_end();
+    pics_free();
+    /* the buttons let go before the game has them again, so its menu doesn't take this one's last press */
+    while (buttons() & (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE | SCE_CTRL_START)) {
+        sceDisplayWaitVblankStart();
+        sdl_audio_frame();
+    }
+    ingame = 0, ingame_se = NULL;
+    return saved;
 }
 
 /* ---- its pieces for the other menus (menu_gfx.h: the AdHoc rooms', net_menu.c) ---- */
@@ -1461,6 +1698,36 @@ void mg_hud_text(const char* s, float x, float cy, float scale, float width) {
     x = (float)(int)(x - text_width(s, scale) * 0.5f + 0.5f);
     cy = (float)(int)(cy - GLYPH * scale * 0.5f + 0.5f);
     text(s, x, cy, scale, LEFT, RGBA(255, 255, 255, 255), RGBA(215, 220, 235, 255), RGBA(0, 0, 0, 200), 1.0f, 0);
+}
+
+/* a word on the game's screen as the disc's menus write theirs (rd_vgl.c's, under the CRT filter): centred on x, cy,
+   its letters height tall, bold and outlined, faded by alpha (OPTION's VITA CONFIG.) */
+void mg_game_label(const char* s, float x, float cy, float height, float alpha) {
+    float scale = height / GLYPH;
+    unsigned a = (unsigned)(alpha * 255.0f + 0.5f);
+    if (pics[T_FONT].tex == 0) {
+        if (pics[T_FONT].px == NULL) {
+            return;
+        }
+        pics[T_FONT].tex = rd_vgl_2d_texture(pics[T_FONT].px, pics[T_FONT].w, pics[T_FONT].h, 1);
+    }
+    static const float ring[8][2] = { { -1, -1 }, { 0, -1 }, { 1, -1 }, { -1, 0 }, { 1, 0 }, { -1, 1 }, { 0, 1 }, { 1, 1 } };
+    const unsigned top = RGBA(255, 240, 110, a > 255 ? 255 : a), bottom = RGBA(255, 135, 0, a > 255 ? 255 : a);
+    const unsigned edge = RGBA(50, 15, 5, a > 255 ? 255 : a);
+    float y, e, w;
+    int i;
+    /* the disc's words are a heavy face a little shorter than a unit: the font's strokes three times over */
+    scale *= 0.82f;
+    e = 2.2f * scale;
+    w = text_width(s, scale) + 2.0f * scale;
+    x -= w * 0.5f, y = cy - GLYPH * scale * 0.5f;
+    for (i = 0; i < 8; i++) {
+        text_pass(s, x, y, scale, ring[i][0] * e, ring[i][1] * e, edge, edge);
+        text_pass(s, x, y, scale, ring[i][0] * e + 2.0f * scale, ring[i][1] * e, edge, edge);
+    }
+    for (i = 0; i < 3; i++) {
+        text_pass(s, x, y, scale, (float)i * scale, 0, top, bottom);
+    }
 }
 
 /* the same, from x to its right (align 0) or ending at x (align 2) */

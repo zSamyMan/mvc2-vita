@@ -27,6 +27,9 @@ void rd_vgl_menu(void (*draw)(void), void (*done)(void));
 /* on the render thread, in draw or done only: an RGBA 8888 texture (rows top down; linear: filtered), and freed */
 unsigned rd_vgl_2d_texture(const void* rgba, int w, int h, int linear);
 void rd_vgl_2d_free(unsigned tex);
+/* a texture with nothing in it yet, and n of its rows (from y) put in it: a picture read by parts */
+unsigned rd_vgl_2d_texture_blank(int w, int h, int linear);
+void rd_vgl_2d_texture_rows(unsigned tex, int y, int w, int n, const void* rgba);
 /* triangles in screen pixels (960 by 544, top down) over what is there, blended by their alpha: the texture (0 for
    plain white) times the vertex colour (r g b a in its bytes, lowest first) */
 typedef struct {

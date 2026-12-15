@@ -63,6 +63,25 @@ static DM0C_PARTS option_parts_tbl[4] = {	/* the menu's lines */
 	{ { 4.0f, 3.0f, -13.0f }, 141, 0, 0 }, { { 1.5f, 0.5f, -13.0f }, 141, 0, 0 },
 	{ { -1.0f, -2.0f, -13.0f }, 141, 0, 0 }, { { -3.5f, -4.5f, -13.0f }, 141, 0, 0 }
 } ;
+#ifdef HOST_PORT
+/* the port's five lines: the PS Vita's VITA CONFIG. between DISPLAY and EXIT, the game's step apart, the list moved
+   half a step up its slant to stay in the middle (the words' model, on the first line, with it; EXIT's word moved a
+   step down, host_option_words). Read only: the game's data keeps the disc's layout */
+#define OPTION_LINES	5
+static const DM0C_PARTS option_port_tbl[OPTION_LINES] = {
+	{ { 5.25f, 4.25f, -13.0f }, 141, 0, 0 }, { { 2.75f, 1.75f, -13.0f }, 141, 0, 0 },
+	{ { 0.25f, -0.75f, -13.0f }, 141, 0, 0 }, { { -2.25f, -3.25f, -13.0f }, 141, 0, 0 },
+	{ { -4.75f, -5.75f, -13.0f }, 141, 0, 0 }
+} ;
+#define OPTION_PARTS( i )	( ( DM0C_PARTS * )&option_port_tbl[i] )
+#define OPTION_SUB( i )	( ( i ) < 4 ? option_sub_tbl[i] : option_parts3 )
+extern void host_option_words( void *obj ) ;	/* the port's: EXIT's word a line down in the words' model */
+extern void host_option_label( Float x, Float y, Float z, Float alpha ) ;	/* VITA CONFIG.'s word, this frame */
+#else
+#define OPTION_LINES	4
+#define OPTION_PARTS( i )	( &option_parts_tbl[i] )
+#define OPTION_SUB( i )	( option_sub_tbl[i] )
+#endif
 static DM0C_PARTS option_parts0[2] = { { { -4.0f, -3.0f, 13.0f }, 143, 0, 0 }, { { 0.0f, 0.0f, 0.02f }, 140, 0, -1 } } ;
 static DM0C_PARTS option_parts1[1] = { { { 0.0f, 0.0f, 0.02f }, 140, 0, -1 } } ;
 static DM0C_PARTS option_parts2[1] = { { { 0.0f, 0.0f, 0.02f }, 140, 0, -1 } } ;
@@ -244,7 +263,10 @@ PLAYER_WORK *option_menu_set( void )
 	PLAYER_WORK *w ;
 	int i ;
 
-	for( i = 0 ; i < 4 ; i ++ ){
+#ifdef HOST_PORT
+	host_option_words( obj_dm0c->obj[143] ) ;
+#endif
+	for( i = 0 ; i < OPTION_LINES ; i ++ ){
 		if( ( w = work_get( 0, W_SYS, LIST_TOP ) ) ){
 			w->disp_flag = 0 ;
 			w->work_func = option_menu_move ;
@@ -275,7 +297,7 @@ PLAYER_WORK *option_menu_sub_set( PLAYER_WORK *mw, Uint8 kind, int no )
 	int i ;
 
 	w = NULL ;
-	p = option_sub_tbl[no] ;
+	p = OPTION_SUB( no ) ;
 	i = 1 ;
 	for( ; ; p ++ ){
 		if( !( w = work_get( 0, W_SYS, LIST_TOP ) ) ) break ;
@@ -716,7 +738,7 @@ void option_menu_init( PLAYER_WORK *w )
 	w->obj_flag |= OBJ_TRNSL | OBJ_FADE ;
 	w->fade = menu_fade ;
 	if( !w->sub_no ){
-		p = &option_parts_tbl[w->type] ;
+		p = OPTION_PARTS( w->type ) ;
 		w->obj = obj_dm0c->obj[p->obj] ;
 		w->pos = p->pos ;
 		option_menu_sub_set( w, 2, w->type ) ;
@@ -736,9 +758,31 @@ void option_menu_main( PLAYER_WORK *w )
 {
 	DM0C_PARTS *p ;
 
-	if( !w->sub_no ) w->disp_flag = 1 ;
-	else if( w->sub_no == 1 ){
-		p = &option_parts_tbl[Sys->timer0] ;
+	if( !w->sub_no ){
+		w->disp_flag = 1 ;
+#ifdef HOST_PORT
+		/* VITA CONFIG.'s word, the disc having none: the port's, drawn on its line as the others fade */
+		if( w->type == 3 ){
+			Float a = w->fade.trnsl ;
+
+			/* the screen's fade, drawn after it by the port: a fade out's next step's (the fade may move after this in
+			   the frame), so the word is gone on the frame that is all black */
+			if( fade_work.on ){
+				Float f = ( Float )( ( Uint32 )fade_work.col >> 24 ) / 255.0f ;
+
+				if( fade_work.out && fade_work.time > 0 ){
+					Float next = ( Float )( fade_work.time - ( fade_work.cnt > 0 ? fade_work.cnt - 1 : 0 ) ) /
+						( Float )fade_work.time ;
+
+					if( next > f ) f = next ;
+				}
+				a *= 1.0f - f ;
+			}
+			host_option_label( w->pos.x, w->pos.y, w->pos.z + 0.1f, a ) ;
+		}
+#endif
+	} else if( w->sub_no == 1 ){
+		p = OPTION_PARTS( Sys->timer0 ) ;
 		w->pos = p->pos ;
 		w->pos.z += 0.01f ;
 		if( w->work2 != Sys->timer0 ){

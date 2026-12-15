@@ -192,6 +192,15 @@ void vita_trophy_start(int on) {
     enabled = 1;
 }
 
+/* SECRET_FACTOR made UNLOCKED in the game (VITA CONFIG.): the trophies off for the rest of the run, as when it starts
+   so (none won with everything open) */
+void vita_trophy_off(void) {
+    if (enabled) {
+        enabled = 0;
+        host_log("trophy: off for this run (SECRET_FACTOR=UNLOCKED in VITA CONFIG.)");
+    }
+}
+
 /* the game's thread: asked for, unlocked by the trophy thread (later, if it is still starting) */
 void vita_trophy_unlock(int id) {
     if (!enabled || (owned & 1u << id) != 0) {

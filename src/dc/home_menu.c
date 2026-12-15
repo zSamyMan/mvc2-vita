@@ -391,8 +391,30 @@ void home_game_start( void )
 }
 
 /****************************************************************/
-/*			OPTION: its four items								*/
+/*			OPTION: its four items (the port's five)			*/
 /****************************************************************/
+#ifdef HOST_PORT
+/* the port's VITA CONFIG. (the fourth line, EXIT the fifth): the PS Vita's settings menu over the black screen, then
+   OPTION again on its line. routine_1 keeps the game's numbers (3 EXIT, 4 the end), VITA CONFIG. 5 */
+extern int host_vita_config( void ( *sound )( Uint8 ) ) ;
+static void option_vita( OPTION_WORK *ow )
+{
+	if( fade_cnt() ) return ;
+	if( !Sys->routine_2 ++ ) return ;	/* a frame all black shown first: the menu takes the screen from it */
+	host_vita_config( na_req ) ;
+	/* OPTION again from black (the menu ends on it): no fade out from its lines first, as option_return's */
+	Sys->scene_no = 0 ;
+	Sys->routine_0 = 0 ;
+	fade_set( 0xff000000, 1, FADE_OUT ) ;
+}
+#define OPTION_CURSOR( r )	( ( r ) == 3 ? 4 : ( r ) == 5 ? 3 : ( r ) )	/* routine_1 to the line */
+#define OPTION_ROUTINE( c )	( ( c ) == 4 ? 3 : ( c ) == 3 ? 5 : ( c ) )	/* the line to routine_1 */
+#define OPTION_LAST	4
+#else
+#define OPTION_CURSOR( r )	( r )
+#define OPTION_ROUTINE( c )	( c )
+#define OPTION_LAST	3
+#endif
 void option_main( void )
 {
 	static void ( *option_jmp[] )( OPTION_WORK *ow ) = {
@@ -403,7 +425,7 @@ void option_main( void )
 	case 0 :
 		if( fade_cnt() ) return ;
 		Sys->routine_0 ++ ;
-		Sys->timer0 = Sys->routine_1 ;
+		Sys->timer0 = OPTION_CURSOR( Sys->routine_1 ) ;
 		Sys->routine_1 = 0 ;
 		Sys->routine_2 = 0 ;
 		Sys->routine_3 = 0 ;
@@ -426,7 +448,7 @@ void option_main( void )
 	case 3 :
 		if( decide_ck() ){
 			Sys->routine_0 ++ ;
-			Sys->routine_1 = Sys->timer0 ;
+			Sys->routine_1 = OPTION_ROUTINE( Sys->timer0 ) ;
 			goto fade ;
 		} else if( cancel_ck() ){
 			Sys->routine_0 ++ ;
@@ -437,16 +459,22 @@ void option_main( void )
 			Sys->exit_flag = 0 ;
 			fade_set( 0xff000000, 10, FADE_OUT ) ;
 		} else {
-			int t = touch_list( TM_OPTION, 4, Sys->timer0, 0 ) ;
+			int t = touch_list( TM_OPTION, OPTION_LAST + 1, Sys->timer0, 0 ) ;
 
 			if( t >= 0 ){
 				Sys->timer0 = t ;
 				na_req( 1 ) ;
 			}
-			Sys->timer0 = ud_select_loop( menu_sw_get( 3 ), Sys->timer0, 3 ) ;
+			Sys->timer0 = ud_select_loop( menu_sw_get( 3 ), Sys->timer0, OPTION_LAST ) ;
 		}
 		break ;
 	case 4 :
+#ifdef HOST_PORT
+		if( Sys->routine_1 == 5 ){	/* not in option_jmp: the game's data keeps the disc's layout */
+			option_vita( &option_w ) ;
+			break ;
+		}
+#endif
 		option_jmp[Sys->routine_1]( &option_w ) ;
 		break ;
 	}

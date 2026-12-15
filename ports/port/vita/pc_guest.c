@@ -220,6 +220,72 @@ int pc_guest_room_named(const char* name) {
     return 0;
 }
 
+/* ux0:data/mvc_2/pc_pad.txt (the tests' pictures of the menus): lines of a frame and a pad (hex, the game's: 8000
+   START, 0200 the first button, 2000 up, 1000 down), each pressed from its frame for 6 frames; no rooms then */
+#define PAD_MOST 64
+static struct { unsigned frame, pad; } pad_script[PAD_MOST];
+static int pad_n = -1;
+static int pad_scripted(void) {
+    if (pad_n < 0) {
+        FILE* f = fopen("ux0:data/mvc_2/pc_pad.txt", "r");
+        char line[64];
+        pad_n = 0;
+        while (f != NULL && fgets(line, sizeof line, f) != NULL && pad_n < PAD_MOST) {
+            if (sscanf(line, "%u %x", &pad_script[pad_n].frame, &pad_script[pad_n].pad) == 2) {
+                pad_n++;
+            }
+        }
+        if (f != NULL) {
+            fclose(f);
+            host_log("guest: pc_pad.txt: %d presses, no rooms", pad_n);
+        } else {
+            pad_n = 0;
+            return 0;
+        }
+        pad_n = pad_n > 0 ? pad_n : -2;
+    }
+    return pad_n != 0;
+}
+
+/* the port's menus' presses (lines "M ms buttons", sceCtrl's bits, hex): from the first menu's ask, ms later, 100 ms
+   each; the game's frames stand still under these menus */
+#define MENU_MOST 32
+static struct { unsigned ms, pad; } menu_script[MENU_MOST];
+static int menu_n = -1;
+uint32_t pc_guest_menu_pad(void) {
+    static uint64_t t0, last;
+    uint64_t t = now_us();
+    uint32_t b = 0;
+    int i;
+    if (menu_n < 0) {
+        FILE* f = fopen("ux0:data/mvc_2/pc_pad.txt", "r");
+        char line[64];
+        menu_n = 0;
+        while (f != NULL && fgets(line, sizeof line, f) != NULL && menu_n < MENU_MOST) {
+            if (sscanf(line, "M %u %x", &menu_script[menu_n].ms, &menu_script[menu_n].pad) == 2) {
+                menu_n++;
+            }
+        }
+        if (f != NULL) {
+            fclose(f);
+        }
+    }
+    if (menu_n == 0) {
+        return 0;
+    }
+    if (t0 == 0 || t - last > 1000000) {
+        t0 = t;     /* a menu opened (the start's look at SELECT is one too, alone) */
+    }
+    last = t;
+    for (i = 0; i < menu_n; i++) {
+        uint64_t at = t0 + (uint64_t)menu_script[i].ms * 1000;
+        if (t >= at && t < at + 100000) {
+            b |= menu_script[i].pad;
+        }
+    }
+    return b;
+}
+
 void pc_guest_rooms(void) {
     static int open, asked, told_state = -1;
     static uint64_t wait_until, idle_since;
@@ -227,6 +293,9 @@ void pc_guest_rooms(void) {
     static NR_VIEW v;
     uint64_t t = now_us();
     int i;
+    if (pad_scripted()) {
+        return;
+    }
     if (pc_guest_replaying()) {
         if (!rp_begun && host_frame() > 120) {
             rp_begun = 1;
@@ -698,6 +767,27 @@ void pc_guest_pad(uint32_t* player1) {
     static int fought;
     unsigned sw = 0;
     *player1 = 0;
+    if (pad_scripted()) {
+        /* the frames counted from the first a menu takes taps on (the main menu's: START pressed on the title till
+           then); a boot's length differs from run to run */
+        extern unsigned host_touch_asked;   /* naomi/host_touch.c */
+        static unsigned f, title;
+        int i;
+        if (host_touch_asked == 0) {
+            *player1 = ++title % 40 < 6 ? 0x8000 : 0;
+            return;
+        }
+        f++;
+        for (i = 0; i < pad_n; i++) {
+            if (f >= pad_script[i].frame && f < pad_script[i].frame + 6) {
+                *player1 = pad_script[i].pad;
+                if (f == pad_script[i].frame) {
+                    host_log("guest: pad %04X at frame %u", pad_script[i].pad, f);
+                }
+            }
+        }
+        return;
+    }
     view(net_session_state() == NS_VERSUS);
     if (net_session_state() != NS_VERSUS) {
         selecting = fought = 0;

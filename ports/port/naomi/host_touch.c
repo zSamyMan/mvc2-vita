@@ -11,7 +11,10 @@ static int pulse_button, pulse_left;    /* a press: held 2 frames, then let go 3
 
 enum { PULSE = 5, PULSE_HELD = 2 };
 
+unsigned host_touch_asked;   /* the menus' asks (a frame on a menu that takes taps): the PC guest's tests */
+
 int host_touch_tap(int* x, int* y) {
+    host_touch_asked++;
     if (!tap_ready) {
         return 0;
     }

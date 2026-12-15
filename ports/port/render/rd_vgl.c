@@ -82,12 +82,27 @@ typedef struct {
                                    over (job 5), while the frame before is drawn: prepare waits for them */
     char hud[64];               /* the netcode's frames between the hyper gauges (net_session.c), "" for none */
     char names[2][32];          /* a session's players under the life gauges, "" for none */
+    char label[24];             /* a word of the port's on the game's screen (rd_vgl_game_label), "" for none */
+    float label_x, label_y, label_h, label_a;
 } VFRAME;
 
 const char* vita_net_hud_text(void) __attribute__((weak));     /* net_session.c */
 void mg_hud_text(const char* s, float x, float cy, float scale, float width);    /* config_menu.c: outside menus */
 void mg_hud_text_side(const char* s, float x, float cy, float scale, float width, int align);
 int vita_net_hud_names(char* p1, char* p2, int n) __attribute__((weak));       /* net_session.c */
+void mg_game_label(const char* s, float x, float cy, float height, float alpha);  /* config_menu.c */
+
+/* a word of the port's on the game's screen this frame (OPTION's VITA CONFIG., option_glue.c): the game's thread's,
+   handed over with its frame, drawn with it under the CRT filter */
+static struct {
+    char s[24];
+    float x, y, h, a;
+} label_next;
+
+void rd_vgl_game_label(const char* s, float gx, float gy, float height, float alpha) {
+    snprintf(label_next.s, sizeof label_next.s, "%s", s);
+    label_next.x = gx, label_next.y = gy, label_next.h = height, label_next.a = alpha;
+}
 
 static VFRAME* vf[2];
 static int fill;                /* the game's: vf[fill] is rd_frame */
@@ -4659,8 +4674,10 @@ const char* const rd_vgl_crt_env[RD_CRT_KINDS] = { "OFF", "SCANLINES", "SCANLINE
                                                    "CURVED", "LIGHT_SCANLINES", "RGB_MASK", "INTERLACE" };
 enum { CRT_OFF, CRT_SCAN, CRT_SCAN_HEAVY, CRT_GRID, CRT_GRID_HEAVY, CRT_CURVED, CRT_LIGHT, CRT_RGB, CRT_INTERLACE };
 static int crt_mode;                    /* CRT_FILTER's, read with ASPECT_RATIO (aspect_setup) */
-static int crt_baked = -1, crt_baked_w; /* what crt_tex holds */
-static GLuint crt_tex[2];               /* INTERLACE's two fields, the rest's one */
+/* two sizes kept: [0] the game's view, [1] the whole screen (the menus over the game: the rooms', the session's
+   end) when the view is narrower (ORIGINAL) */
+static int crt_baked[2] = { -1, -1 }, crt_baked_w[2];  /* what crt_tex holds */
+static GLuint crt_tex[2][2];            /* each size's INTERLACE two fields, the rest's one */
 
 #define CRT_RGBA(r, g, b, a) ((uint32_t)(r) | (uint32_t)(g) << 8 | (uint32_t)(b) << 16 | (uint32_t)(a) << 24)
 
@@ -4777,18 +4794,18 @@ static void crt_pattern(uint32_t* px, int w, int h, int mode, int field) {
     }
 }
 
-/* the textures for crt_mode at the view's size: made again only when either changes (the settings menu's close) */
-static void crt_bake(void) {
-    int w = (int)view_w, h = SCREEN_H, f, fields = crt_mode == CRT_INTERLACE ? 2 : 1;
+/* the textures for crt_mode w wide in size k: made again only when either changes (the settings menu's close) */
+static void crt_bake(int k, int w) {
+    int h = SCREEN_H, f, fields = crt_mode == CRT_INTERLACE ? 2 : 1;
     uint64_t t0 = now_us();
     uint32_t* px;
     for (f = 0; f < 2; f++) {
-        if (crt_tex[f] != 0) {
-            glDeleteTextures(1, &crt_tex[f]);
-            crt_tex[f] = 0;
+        if (crt_tex[k][f] != 0) {
+            glDeleteTextures(1, &crt_tex[k][f]);
+            crt_tex[k][f] = 0;
         }
     }
-    crt_baked = crt_mode, crt_baked_w = w;
+    crt_baked[k] = crt_mode, crt_baked_w[k] = w;
     if (crt_mode == CRT_OFF) {
         return;
     }
@@ -4799,9 +4816,9 @@ static void crt_bake(void) {
     }
     for (f = 0; f < fields; f++) {
         crt_pattern(px, w, h, crt_mode, f);
-        glGenTextures(1, &crt_tex[f]);
-        glBindTexture(GL_TEXTURE_2D, crt_tex[f]);
-        cur.tex = crt_tex[f];
+        glGenTextures(1, &crt_tex[k][f]);
+        glBindTexture(GL_TEXTURE_2D, crt_tex[k][f]);
+        cur.tex = crt_tex[k][f];
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -4810,22 +4827,41 @@ static void crt_bake(void) {
     host_log("vgl: CRT_FILTER %s: %dx%d baked in %.1f ms", rd_vgl_crt_env[crt_mode], w, h, (now_us() - t0) / 1000.0);
 }
 
-/* over the game's view, after its last batch (before the debug overlays): one quad, pixel for pixel. INTERLACE's
-   fields swap every 4 frames (15 times a second, as naoh-ac's) */
-static void draw_crt(void) {
+/* over x0 to x0 + w of the screen: one quad, pixel for pixel. INTERLACE's fields swap every 4 frames (15 times a
+   second, as naoh-ac's; counted by the screen's swaps, the menus' too) */
+static unsigned crt_swaps;
+static void draw_crt_at(float x0, float w) {
+    int k = (int)w != (int)view_w;
     GLuint tex;
-    if (crt_baked != crt_mode || crt_baked_w != (int)view_w) {
-        crt_bake();
+    if (crt_baked[k] != crt_mode || crt_baked_w[k] != (int)w) {
+        crt_bake(k, (int)w);
     }
     if (crt_mode == CRT_OFF) {
         return;
     }
-    tex = crt_tex[crt_mode == CRT_INTERLACE && crt_tex[1] != 0 && (render_no >> 2 & 1)];
+    tex = crt_tex[k][crt_mode == CRT_INTERLACE && crt_tex[k][1] != 0 && (crt_swaps++ >> 2 & 1)];
     if (tex == 0) {
         return;
     }
     set_cull(0);
-    pic_draw_as(tex, view_w, SCREEN_H, view_x0, 0, view_x0 + view_w, SCREEN_H, 0, 0, 1, 1, 1);
+    pic_draw_as(tex, w, SCREEN_H, x0, 0, x0 + w, SCREEN_H, 0, 0, 1, 1, 1);
+}
+
+/* the game's frame: its view, after its last batch (before the debug overlays) */
+static void draw_crt(void) {
+    draw_crt_at(view_x0, view_w);
+}
+
+/* the frame being drawn's word of the port's (rd_vgl_game_label), the game's pixels to the screen's */
+static const VFRAME* drawing_v;
+static void draw_game_label(void) {
+    const VFRAME* v = drawing_v;
+    float k = SCREEN_H / (float)RD_HEIGHT;
+    if (v == NULL || v->label[0] == 0 || v->label_a <= 0.0f) {
+        return;
+    }
+    mg_game_label(v->label, view_x0 + (v->label_x - game_x0) * view_w / game_w, v->label_y * k, v->label_h * k,
+                  v->label_a);
 }
 
 /* the first start's screen while the disc's files are unpacked (rd_vgl_boot_progress): First_boot.png, its black bar
@@ -5010,6 +5046,7 @@ static void draw_frame(void) {
         draw_batch(&batches[i]);
         gl_step(batches[i].list == RD_TRANS ? "a translucent batch's draw" : "an opaque or punch batch's draw", g0);
     }
+    draw_game_label();
     draw_crt();
     if (overlay_on && overlay_tex != 0) {
         /* in the left pillar, over everything */
@@ -5133,6 +5170,18 @@ unsigned rd_vgl_2d_texture(const void* rgba, int w, int h, int linear) {
     return t;
 }
 
+/* a texture of w by h RGBA with nothing in it yet, filled a strip of rows at a time (rd_vgl_2d_texture_rows): a
+   picture read from a file by parts, the running game's heap having no room for the whole of one */
+unsigned rd_vgl_2d_texture_blank(int w, int h, int linear) {
+    return rd_vgl_2d_texture(NULL, w, h, linear);
+}
+
+void rd_vgl_2d_texture_rows(unsigned tex, int y, int w, int n, const void* rgba) {
+    glBindTexture(GL_TEXTURE_2D, tex);
+    cur.tex = tex;
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y, w, n, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+}
+
 void rd_vgl_2d_free(unsigned tex) {
     GLuint t = tex;
     if (t != 0) {
@@ -5192,18 +5241,38 @@ void rd_vgl_redraw_game(void) {
     }
 }
 
+/* the menus' frames: how many, how many late (over a vblank and a half), the worst, told as the menu closes */
+static struct {
+    uint64_t last;
+    unsigned frames, late;
+    float worst;
+} menu_t;
+
 static void menu_frame(void) {
     void (*draw)(void) = menu_draw;
     if (draw != NULL) {
+        uint64_t t = now_us();
         if (!menu_live) {
             host_log("vgl: the settings menu on");
+            memset(&menu_t, 0, sizeof menu_t);
+        } else {
+            float ms = (t - menu_t.last) / 1000.0f;
+            menu_t.late += ms > 25.0f;
+            menu_t.worst = ms > menu_t.worst ? ms : menu_t.worst;
         }
+        menu_t.last = t;
+        menu_t.frames++;
         menu_live = 1;
         glViewport(0, 0, SCREEN_W, SCREEN_H);
         glDisable(GL_SCISSOR_TEST);
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         draw();
+        if (render_no > 0) {
+            /* a menu of the running game's (VERSUS's rooms, a session's end): CRT_FILTER over it as over the game's
+               own screens, the whole screen as it fills it. The settings menu at the start (no game frame yet) clear */
+            draw_crt_at(0, SCREEN_W);
+        }
         vglSwapBuffers(dialog_on ? GL_TRUE : GL_FALSE);
         return;
     }
@@ -5215,7 +5284,8 @@ static void menu_frame(void) {
     menu_live = 0;
     aspect_setup();
     borders_pick();
-    host_log("vgl: the settings menu closed; aspect %d", aspect_mode);
+    host_log("vgl: the settings menu closed; aspect %d; %u frames, %u late, the worst %.1f ms", aspect_mode,
+             menu_t.frames, menu_t.late, menu_t.worst);
     menu_closing = 0;
     __sync_synchronize();
     menu_closed = 1;
@@ -5429,6 +5499,7 @@ static int render_main(SceSize args, void* argp) {
         tp = now_us();
         sceKernelSignalSema(sem_free, 1);   /* the frame goes back to the game */
         want |= __sync_fetch_and_and(&requests, 0);
+        drawing_v = v;
         draw_frame();
         if (v->hud[0] != 0) {
             /* WIDE: centred between the hyper gauges (moved to the corners), on their row, as small as fits the gap
@@ -5779,6 +5850,9 @@ void rd_vgl_present(void) {
         if (vita_net_hud_names == NULL || !vita_net_hud_names(v->names[0], v->names[1], (int)sizeof v->names[0])) {
             v->names[0][0] = v->names[1][0] = 0;
         }
+        memcpy(v->label, label_next.s, sizeof v->label);
+        v->label_x = label_next.x, v->label_y = label_next.y, v->label_h = label_next.h, v->label_a = label_next.a;
+        label_next.s[0] = 0;
     }
     v->frame_no = ++presented;
     v->handed = now_us();
