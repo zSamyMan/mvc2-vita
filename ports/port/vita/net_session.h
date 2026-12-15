@@ -19,6 +19,7 @@ void net_session_begin(int host, uint32_t session, uint32_t clock, int unlock, i
 /* before it: the host's netcode (1 rollback) and whether the link is the internet's (the ONLINE boxes apply) */
 void net_session_netcode(int rollback, int online);
 int vita_net_rollback_wanted(void);     /* the ONLINE box's netcode, for the host to send */
+void net_session_names(const char* p1, const char* p2);     /* the players' names, the host's first */
 void net_gekko_packet(const void* buf, int len);     /* net_gekko.c */
 /* the session over (the program started again on this console's own card and settings) */
 void net_session_end(const char* why);

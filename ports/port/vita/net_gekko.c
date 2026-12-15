@@ -608,7 +608,7 @@ const char* vita_gekko_stress_status(void) {
 }
 
 /* ---- the session (net_session.c starts and ends it): GekkoNet's, delay-based, as the upstream 3DS plays, or with a
-   rollback of up to RB_WINDOW frames (below, "the rollback") ----
+   rollback of up to the host's ROLLBACK frames (2 to RB_MOST) (below, "the rollback") ----
 
    Its messages go through the rooms' link (net_room_send: AdHoc, the Wi-Fi network, the hole or the relay) as
    P_GEKKO packets; the rooms' thread hands the other's to net_gekko_packet, which queues them (one writer, one
@@ -638,6 +638,8 @@ int net_room_send(const void* data, int len);
 int net_room_delay_for(int worst_ms);
 uint32_t vita_net_sum_part(unsigned k);
 int vita_state_live_has(uint32_t frame);
+void dc_adx_counts(uint64_t* made, uint64_t* taken, uint64_t* expect);
+void sdl_audio_counts(int* d, int* r, int* p, double* low, double* high);
 SceUID vita_state_game_thread(void);
 void board_frame_drop(void);        /* naomi_board.c: the game's thread gives up the frame it is in */
 void net_gekko_close(void);
@@ -647,7 +649,7 @@ int net_gekko_ping_ms(void);
 #define NG_START_US 30000000ull     /* the other side in step within this, after the program's start */
 #define NG_SILENT_US 8000000ull     /* no frame for this long: the other gone (GekkoNet's own timeout is 5 s) */
 #define NG_PARTS 64
-#define RB_WINDOW 2
+#define RB_MOST 8                   /* the ROLLBACK box's most: the ring keeps 10 saves */
 
 static struct {
     int len;
@@ -673,14 +675,14 @@ static struct {
     unsigned frames, base, holds, waits, desyncs;       /* base: the frames before this report's */
     uint64_t wait_us, wait_most, sum_us;
     /* the rollback's: frames run on a guess, saves, loads, frames run again, given up at the disc, waits there */
-    unsigned guesses, saves, loads, again, dropped, sures, deep[RB_WINDOW + 2];
+    unsigned guesses, saves, loads, again, dropped, sures, deep[RB_MOST + 2];
     uint64_t save_us, load_us, again_us, settle_us, sure_us, work_us, work_most;
 } ng_st;
 
 /* ---- the rollback ----
 
    A frame may run before the other side's controls for it are in, on a guess (they stay as they last were), up to
-   RB_WINDOW such frames: the delay is that much shorter in a fight. The controls come and were not those: the game
+   ng_window such frames (the host's ROLLBACK box): the delay is that much shorter in a fight. The controls come and were not those: the game
    is taken back to before the first wrong frame (net_state.c's ring) and the frames since run again, unseen.
 
      guesses    in a fight only: the ring on for RB_WARM frames first, so that the RAM's set has learned the fight's
@@ -702,7 +704,10 @@ static struct {
 
 enum { RB_NONE, RB_WARMING, RB_ON, RB_FAILED };
 
-static int ng_rb, ng_box;                   /* the session may roll back; the host's DELAY box (-1 AUTO) */
+static int ng_rb, ng_box, ng_window;        /* the session may roll back; the host's DELAY box (-1 AUTO), ROLLBACK
+                                               box (the frames guessed at most) */
+static int ng_hud_n;                        /* the frames the latest correction ran again */
+static unsigned ng_hud_at;                  /* and the frame shown then */
 static int ng_fight_delay, ng_delay_now, ng_window_now;
 static int rb_state, rb_warm, rb_gone, rb_calm, rb_grow, rb_late;   /* rb_late: frames in a row that waited */
 static int ng_state_at;                     /* the frame whose end the memory holds (RB_DIRTY: none's) */
@@ -821,7 +826,8 @@ static void ng_rb_off(void) {
 
 /* the main loop's thread, as the program starts again for a session (net_session.c); delay is the whole one, the
    round trip's; box the DELAY box's frames with the rollback (-1: AUTO) */
-void net_gekko_open(int host, uint32_t session, int delay, int rollback, int box) {
+void net_gekko_open(int host, uint32_t session, int delay, int netcode) {
+    int rollback = netcode & 1, box = (netcode >> 4 & 7) - 1;
     GekkoConfig c;
     GekkoNetAddress a;
     net_gekko_close();
@@ -830,14 +836,17 @@ void net_gekko_open(int host, uint32_t session, int delay, int rollback, int box
     ng_last_frame = -1, ng_state_at = -1;
     memset(ng_part_was, 0, sizeof ng_part_was);
     ng_rb = rollback, ng_box = box;
+    ng_window = rollback ? 2 + (netcode >> 1 & 7) : 0;
+    ng_window = ng_window > RB_MOST ? RB_MOST : ng_window;
+    ng_hud_n = 0, ng_hud_at = 0;
     rb_state = RB_NONE, rb_gone = RB_GONE, rb_calm = 0, rb_grow = 0, rb_late = 0;
     ng_run_f = -1, ng_run_guess = ng_gave_up = ng_touched = ng_unsettled = 0;
-    /* in a fight the guesses stand for RB_WINDOW frames of the delay: no less than the rest, or the game waits at
+    /* in a fight the guesses stand for ng_window frames of the delay: no less than the rest, or the game waits at
        every frame. AUTO keeps one at least: the fewest guesses that still take a frame or two off */
     if (rollback && box > delay) {
         delay = box;
     }
-    ng_fight_delay = delay > RB_WINDOW ? delay - RB_WINDOW : 0;
+    ng_fight_delay = delay > ng_window ? delay - ng_window : 0;
     if (ng_fight_delay < (box >= 0 ? box : 1)) {
         ng_fight_delay = box >= 0 ? box : 1;
     }
@@ -852,7 +861,7 @@ void net_gekko_open(int host, uint32_t session, int delay, int rollback, int box
     c.num_players = 2;
     c.input_size = 2;               /* the JVS switches' low 16 bits, as the game reads them */
     c.state_size = 16;              /* nothing kept there: the health checks' sums alone */
-    c.max_input_prediction_window = ng_rb ? RB_WINDOW : 0;
+    c.max_input_prediction_window = (unsigned char)ng_window;
     c.limited_saving = !ng_rb;      /* limited, GekkoNet takes the game back every few frames to save it */
     c.desync_detection = true;
     if (!gekko_create(&ng, GekkoGameSession)) {
@@ -884,7 +893,7 @@ void net_gekko_open(int host, uint32_t session, int delay, int rollback, int box
     ng_open = 1;
     if (ng_rb) {
         host_log("netplay: GekkoNet session as player %d, with rollback: %d frames of delay, %d and up to %d on a guess "
-                 "in a fight", host ? 1 : 2, delay, ng_fight_delay, RB_WINDOW);
+                 "in a fight", host ? 1 : 2, delay, ng_fight_delay, ng_window);
     } else {
         host_log("netplay: GekkoNet session as player %d, delay-based, %d frames of delay", host ? 1 : 2, delay);
     }
@@ -898,14 +907,29 @@ static void ng_report(const char* what) {
              "sums %.3f ms a frame; %u desyncs; ping %d ms",
              what, ng_st.frames, ng_st.holds, ng_st.waits, ng_st.wait_us / 1000.0, ng_st.wait_most / 1000.0,
              avg_ms(ng_st.sum_us, ng_st.frames - ng_st.base), ng_st.desyncs, net_gekko_ping_ms());
+    {
+        uint64_t made, taken, expect;
+        int dr, dry, pl;
+        double lo, hi;
+        dc_adx_counts(&made, &taken, &expect);
+        sdl_audio_counts(&dr, &dry, &pl, &lo, &hi);
+        host_log("netplay: %s: the sound: %d frames made, %d dropped, %d ran dry, the queue %.2f to %.2f frames; the "
+                 "song %llu samples taken for %llu made (%llu at its rate)", what, pl, dr, dry, lo < 99 ? lo : 0.0, hi,
+                 (unsigned long long)taken, (unsigned long long)made, (unsigned long long)(expect >> 16));
+    }
     if (ng_rb && ng_st.guesses + ng_st.loads != 0) {
-        host_log("netplay: %s: %u frames on a guess, %u saves (%.2f ms), %u times taken back (%.2f ms; %u by 1 frame, %u "
-                 "by 2), %u frames run again (%.2f ms), textures %.2f ms a time, %u given up at the disc, %u waits there "
-                 "(%.1f ms); a frame's whole work %.2f ms (the most %.2f)",
+        char by[96];
+        int k, m = 0;
+        for (k = 1; k <= ng_window && m < (int)sizeof by; k++) {
+            m += snprintf(by + m, sizeof by - (size_t)m, "%s%u by %d", k > 1 ? ", " : "", ng_st.deep[k], k);
+        }
+        host_log("netplay: %s: %u frames on a guess, %u saves (%.2f ms), %u times taken back (%.2f ms; %s), %u frames "
+                 "run again (%.2f ms), textures %.2f ms a time, %u given up at the disc, %u waits there (%.1f ms); a "
+                 "frame's whole work %.2f ms (the most %.2f)",
                  what, ng_st.guesses, ng_st.saves, avg_ms(ng_st.save_us, ng_st.saves), ng_st.loads,
-                 avg_ms(ng_st.load_us, ng_st.loads), ng_st.deep[1], ng_st.deep[2], ng_st.again,
-                 avg_ms(ng_st.again_us, ng_st.again), avg_ms(ng_st.settle_us, ng_st.loads), ng_st.dropped, ng_st.sures,
-                 ng_st.sure_us / 1000.0, avg_ms(ng_st.work_us, ng_st.frames - ng_st.base), ng_st.work_most / 1000.0);
+                 avg_ms(ng_st.load_us, ng_st.loads), by, ng_st.again, avg_ms(ng_st.again_us, ng_st.again),
+                 avg_ms(ng_st.settle_us, ng_st.loads), ng_st.dropped, ng_st.sures, ng_st.sure_us / 1000.0,
+                 avg_ms(ng_st.work_us, ng_st.frames - ng_st.base), ng_st.work_most / 1000.0);
     }
 }
 
@@ -937,6 +961,14 @@ int vita_gekko_net_on(void) {
     }
 #endif
     return ng != NULL;
+}
+
+/* the HUD's: the frames the latest correction ran again, 0 after half a second without one; -1 delay-based */
+int net_gekko_rollback_shown(void) {
+    if (ng == NULL || !ng_rb) {
+        return -1;
+    }
+    return ng_st.frames - ng_hud_at <= 30 ? ng_hud_n : 0;
 }
 
 /* the frames between this side's controls and the game, as they are now */
@@ -1105,7 +1137,8 @@ static int ng_take_back(int f) {
         ng_unsettled = 1;
         ng_st.loads++;
         ng_st.load_us += us() - t0;
-        ng_st.deep[n < 0 ? 0 : n > RB_WINDOW ? RB_WINDOW + 1 : n]++;
+        ng_st.deep[n < 0 ? 0 : n > RB_MOST ? RB_MOST + 1 : n]++;
+        ng_hud_n = n, ng_hud_at = ng_st.frames;
     }
     return 1;
 }
@@ -1228,7 +1261,7 @@ static void ng_rb_turn(void) {
                 rb_grow++;
             }
         }
-        window = rb_grow < RB_GROW && !dc_gd_read_due() ? RB_WINDOW : 0;
+        window = rb_grow < RB_GROW && !dc_gd_read_due() ? ng_window : 0;
         delay = rb_calm > 0 ? ng_delay : ng_fight_delay;
         break;
     case RB_FAILED:
@@ -1577,7 +1610,7 @@ static void lb_begin(int delay) {
     c.num_players = 2;
     c.input_size = 2;
     c.state_size = 16;
-    c.max_input_prediction_window = ng_rb ? RB_WINDOW : 0;
+    c.max_input_prediction_window = (unsigned char)ng_window;
     c.limited_saving = !ng_rb;
     c.desync_detection = !ng_rb;    /* with the rollback this side saves frames the game has no last word on yet */
     gekko_start(lb_gs, &c);

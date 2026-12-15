@@ -80,11 +80,14 @@ typedef struct {
     int shot;                   /* a picture of it wanted, rd_soft's of it already taken (MVC2_SHOT_SOFT) */
     int early;                  /* its depths and translucent list's steps begun on the cutting thread as it was handed
                                    over (job 5), while the frame before is drawn: prepare waits for them */
-    char hud[48];               /* the netcode's frames between the hyper gauges (net_session.c), "" for none */
+    char hud[64];               /* the netcode's frames between the hyper gauges (net_session.c), "" for none */
+    char names[2][32];          /* a session's players under the life gauges, "" for none */
 } VFRAME;
 
 const char* vita_net_hud_text(void) __attribute__((weak));     /* net_session.c */
 void mg_hud_text(const char* s, float x, float cy, float scale, float width);    /* config_menu.c: outside menus */
+void mg_hud_text_side(const char* s, float x, float cy, float scale, float width, int align);
+int vita_net_hud_names(char* p1, char* p2, int n) __attribute__((weak));       /* net_session.c */
 
 static VFRAME* vf[2];
 static int fill;                /* the game's: vf[fill] is rd_frame */
@@ -5237,6 +5240,12 @@ static int render_main(SceSize args, void* argp) {
                 mg_hud_text(v->hud, view_x0 + view_w * 0.5f, SCREEN_H - 50.0f, 0.5f, view_w * 0.4f);
             }
         }
+        if (v->names[0][0] != 0 || v->names[1][0] != 0) {
+            /* under each side's life gauge and partners' (the game's 44, 113 from its corner), where WIDE moves them */
+            float k = view_w / ((float)RD_WIDTH + 2.0f * host_wide_x), y = 113.0f * SCREEN_H / (float)RD_HEIGHT;
+            mg_hud_text_side(v->names[0], view_x0 + 44.0f * k, y, 0.5f, 200.0f * k, 0);
+            mg_hud_text_side(v->names[1], view_x0 + view_w - 44.0f * k, y, 0.5f, 200.0f * k, 2);
+        }
         td = now_us();
         last_draw_us = td - tp;
         if (gpu_time_left > 0) {
@@ -5567,6 +5576,9 @@ void rd_vgl_present(void) {
     {
         const char* hud = vita_net_hud_text != NULL ? vita_net_hud_text() : NULL;
         snprintf(v->hud, sizeof v->hud, "%s", hud != NULL ? hud : "");
+        if (vita_net_hud_names == NULL || !vita_net_hud_names(v->names[0], v->names[1], (int)sizeof v->names[0])) {
+            v->names[0][0] = v->names[1][0] = 0;
+        }
     }
     v->frame_no = ++presented;
     v->handed = now_us();

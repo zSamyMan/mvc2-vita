@@ -601,6 +601,14 @@ static void mix_same_rate(ADXT p, int16_t* buf, int n, int32_t g) {
 }
 #endif
 
+/* the song's samples taken and the output's made while it played, counted (vita/net_gekko.c's report) */
+static uint64_t mix_made, mix_taken, mix_expect;
+
+void dc_adx_counts(uint64_t* made, uint64_t* taken, uint64_t* expect) {
+    *made = mix_made, *taken = mix_taken, *expect = mix_expect;
+    mix_made = mix_taken = mix_expect = 0;
+}
+
 static void adx_mix(int16_t* buf, int n) {
     static Sint32 g_vol = 0;
     static int32_t g = 32768;
@@ -619,10 +627,13 @@ static void adx_mix(int16_t* buf, int n) {
         return;
     }
 #endif
+    mix_made += (uint64_t)n;
+    mix_expect += (uint64_t)n * p->step;
     for (i = 0; i < n; i++) {
         p->frac += p->step;
         while (p->frac >= 0x10000) {
             p->frac -= 0x10000;
+            mix_taken++;
             if (!next_sample(p)) {
                 return;
             }

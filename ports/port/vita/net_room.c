@@ -653,6 +653,7 @@ static int net_main(SceSize args, void* argp) {
                     session_peer = from;
                     session_peer_set = 1;
                     net_session_netcode(sync.rollback, link == &net_link_online);
+                    net_session_names(peer_name, view.self);
                     net_session_begin(0, sync.id, sync.clock, sync.unlock, sync.delay, card_path(0));
                 }
             }
@@ -666,6 +667,7 @@ static int net_main(SceSize args, void* argp) {
                 session_peer = from;
                 session_peer_set = 1;
                 net_session_netcode(sync.rollback, link == &net_link_online);
+                net_session_names(view.self, peer_name);
                 net_session_begin(1, sync.id, sync.clock, sync.unlock, sync.delay, NULL);
             }
             break;

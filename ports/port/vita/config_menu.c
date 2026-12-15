@@ -1439,6 +1439,26 @@ void mg_hud_text(const char* s, float x, float cy, float scale, float width) {
     text(s, x, cy, scale, LEFT, RGBA(255, 255, 255, 255), RGBA(215, 220, 235, 255), RGBA(0, 0, 0, 200), 1.0f, 0);
 }
 
+/* the same, from x to its right (align 0) or ending at x (align 2) */
+void mg_hud_text_side(const char* s, float x, float cy, float scale, float width, int align) {
+    float w = text_width(s, 1.0f);
+    if (pics[T_FONT].tex == 0) {
+        if (pics[T_FONT].px == NULL) {
+            return;
+        }
+        pics[T_FONT].tex = rd_vgl_2d_texture(pics[T_FONT].px, pics[T_FONT].w, pics[T_FONT].h, 1);
+    }
+    if (w * scale > width && w > 0) {
+        scale = width / w;
+    }
+    if (align == RIGHT) {
+        x -= text_width(s, scale);
+    }
+    x = (float)(int)(x + 0.5f);
+    cy = (float)(int)(cy - GLYPH * scale * 0.5f + 0.5f);
+    text(s, x, cy, scale, LEFT, RGBA(255, 255, 255, 255), RGBA(215, 220, 235, 255), RGBA(0, 0, 0, 200), 1.0f, 0);
+}
+
 float mg_text_width(const char* s, float scale) {
     return text_width(s, scale);
 }

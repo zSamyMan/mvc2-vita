@@ -48,6 +48,15 @@ static void wav_header(void) {
     fseek(wav, 0, SEEK_END);
 }
 
+/* the queue's frames dropped and run dry, and the frames made, since the last look (vita/net_gekko.c's report) */
+void sdl_audio_counts(int* d, int* r, int* p, double* low, double* high) {
+    static int d0, r0, p0;
+    *d = dropped - d0, *r = dry - r0, *p = played - p0;
+    *low = lo, *high = hi;
+    d0 = dropped, r0 = dry, p0 = played;
+    lo = 99, hi = 0;
+}
+
 static void wav_write(const int16_t* s, int n) {
     static int tried;
     if (!tried) {

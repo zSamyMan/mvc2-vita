@@ -46,8 +46,9 @@ void ADXT_Stop(void* adxt);
 void pdInitPeripheral(int32_t logic, void* recvbuf, void* sendbuf);  /* dc_shinobi.c */
 
 /* net_gekko.c: the session's frames */
-void net_gekko_open(int host, uint32_t session, int delay, int rollback, int box);
+void net_gekko_open(int host, uint32_t session, int delay, int netcode);
 int net_gekko_delay(void);
+int net_gekko_rollback_shown(void);
 void net_gekko_close(void);
 int net_gekko_ping_ms(void);
 
@@ -65,51 +66,84 @@ static int conn_lost;                   /* the session ended by the other consol
 
 /* the netcode: the ONLINE boxes (net_menu.c) and the session's (the host's choice) */
 static int want_rollback, want_frames, want_delay = -1;     /* want_delay: the DELAY box, -1 AUTO */
+static int want_window = 2;                                 /* the ROLLBACK box: the frames guessed at most */
+static char names[2][32];                                   /* player 1's (the host's) and 2's */
 static int frames_shown;
 static int session_netcode;                /* as vita_net_rollback_wanted gives it: the host's */
 
-void vita_net_set_netcode(int rb, int shown, int delay_box) {
+void vita_net_set_netcode(int rb, int shown, int delay_box, int window) {
     want_rollback = rb, want_frames = shown, want_delay = delay_box;
+    want_window = window < 2 ? 2 : window > 8 ? 8 : window;
 }
 
-/* the host's NET_SESSION.netcode: bit 0 rollback, bits 4-6 the DELAY box + 1 (0 AUTO) */
+/* the rooms', as the session starts: the two players' names (the host's first) */
+void net_session_names(const char* p1, const char* p2) {
+    snprintf(names[0], sizeof names[0], "%s", p1 != NULL ? p1 : "");
+    snprintf(names[1], sizeof names[1], "%s", p2 != NULL ? p2 : "");
+}
+
+/* the host's NET_SESSION.netcode: bit 0 rollback, bits 1-3 the ROLLBACK box's frames - 2, bits 4-6 the DELAY box + 1
+   (0 AUTO) */
 int vita_net_rollback_wanted(void) {
-    return want_rollback ? 1 | (want_delay >= 0 ? (want_delay + 1) << 4 : 0) : 0;
+    return want_rollback ? 1 | (want_window - 2) << 1 | (want_delay >= 0 ? (want_delay + 1) << 4 : 0) : 0;
 }
 
 void net_session_netcode(int rb, int online) {
     session_netcode = rb;
     frames_shown = online && want_frames;
+#ifdef MVC2_PC_GUEST
+    frames_shown = 1;      /* the guest's frames drawn now and then (pc_view.txt): the HUD as a console's */
+#endif
 }
 
 int host_hud_drawn(void);   /* nl_obj.c: the fight's gauges drawn in this frame */
 
 /* the renderer's, as a frame is handed to it (rd_vgl.c): the ping and the delay between the hyper gauges, in a
    session's fight (NULL: none) */
-const char* vita_net_hud_text(void) {
-    static char text[48];
-    static unsigned seen_at, ping_shown_at;
-    static int ping_shown;
-    if (state != NS_VERSUS || !frames_shown) {
-        return NULL;
-    }
-    /* while the fight's gauges are drawn (kept 10 frames past the last that drew them: no flicker) */
+/* while the fight's gauges are drawn (kept 10 frames past the last that drew them: no flicker) */
+static int hud_on(void) {
+    static unsigned seen_at;
     if (host_hud_drawn()) {
         seen_at = host_frame();
-    } else if (host_frame() - seen_at > 10) {
+        return 1;
+    }
+    return host_frame() - seen_at <= 10;
+}
+
+const char* vita_net_hud_text(void) {
+    static char text[64];
+    static unsigned ping_shown_at;
+    static int ping_shown, rb_shown;
+    int n;
+    if (state != NS_VERSUS || !frames_shown || !hud_on()) {
         return NULL;
     }
-    /* the ping: the round trip, as games show it, changed on screen at most 4 times a second */
+    /* the ping (the round trip, as games show it) and the frames the last corrections ran again, changed on screen
+       at most 4 times a second */
     if (host_frame() - ping_shown_at >= 15 || ping_shown_at == 0) {
         ping_shown = net_gekko_ping_ms();
+        rb_shown = net_gekko_rollback_shown();
         ping_shown_at = host_frame();
     }
     if (ping_shown < 0) {
-        snprintf(text, sizeof text, "PING --  DELAY %d", net_gekko_delay());
+        n = snprintf(text, sizeof text, "PING --  DELAY %d", net_gekko_delay());
     } else {
-        snprintf(text, sizeof text, "PING %dms  DELAY %d", ping_shown, net_gekko_delay());
+        n = snprintf(text, sizeof text, "PING %dms  DELAY %d", ping_shown, net_gekko_delay());
+    }
+    if (rb_shown >= 0 && n > 0 && n < (int)sizeof text) {
+        snprintf(text + n, sizeof text - (size_t)n, "  Rollback:%dF", rb_shown);
     }
     return text;
+}
+
+/* the renderer's (rd_vgl.c): the players' names under the life gauges, in a session's fight */
+int vita_net_hud_names(char* p1, char* p2, int n) {
+    if (state != NS_VERSUS || (names[0][0] == 0 && names[1][0] == 0) || !hud_on()) {
+        return 0;
+    }
+    snprintf(p1, (size_t)n, "%s", names[0]);
+    snprintf(p2, (size_t)n, "%s", names[1]);
+    return 1;
 }
 
 int net_session_state(void) {
@@ -178,6 +212,7 @@ void net_session_end(const char* why) {
 void net_session_loopback(int frames_ahead) {
     frames_shown = 1;
     session_netcode = vita_net_rollback_wanted();
+    net_session_names("HOST", "LOOPBACK");
     net_session_begin(1, (uint32_t)sceKernelGetProcessTimeWide() | 1u, (uint32_t)time(NULL), host_unlock, frames_ahead,
                       NULL);
 }
@@ -275,7 +310,7 @@ void vita_net_before_frame(void) {
     nl_random_next = 1;
     pdInitPeripheral(0, NULL, NULL);
     if (restart_session) {
-        net_gekko_open(host, session, delay, session_netcode & 1, (session_netcode >> 4 & 7) - 1);
+        net_gekko_open(host, session, delay, session_netcode);
     }
 }
 
