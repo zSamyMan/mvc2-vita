@@ -1,6 +1,6 @@
 /*
  * config_menu.c  The PS Vita's settings menu, before the game: env.txt's settings chosen on two screens drawn like
- * the later ports' option screens. GAME SETUP: ASPECT RATIO (and ORIGINAL's BORDERS beside it), SECRET FACTOR, RIGHT
+ * the later ports' option screens. GAME SETUP: ASPECT RATIO (and ORIGINAL's BORDERS beside it), CRT FILTER, SECRET FACTOR, RIGHT
  * ANALOG STICK, PRESET (the clocks), DEBUG OPTIONS. CONTROL TYPE: CONTROL_SCHEME's VITA, PS2 or GRIP over its picture (on a
  * PlayStation TV: PSTV or PS2, over the DualShock's), and "don't show this again".
  *
@@ -33,7 +33,7 @@ void input_scheme(const char* scheme, int right_stick);     /* input_sdl.c */
 
 /* ---- the settings ---- */
 
-enum { O_ASPECT, O_SECRET, O_STICK, O_PRESET, O_DEBUG, OPTIONS };
+enum { O_ASPECT, O_CRT, O_SECRET, O_STICK, O_PRESET, O_DEBUG, OPTIONS };
 enum { SCHEME_VITA, SCHEME_PS2, SCHEME_GRIP, SCHEME_PSTV, SCHEMES };
 
 static const char* const aspect_names[] = { "WIDE", "ORIGINAL", "STRETCHED" };
@@ -48,13 +48,25 @@ static const char* const border_help[] = { "Black at the sides of the 4:3 pictur
 static const struct {
     const char* label;
     int count;
-    const char* values[3];
-    const char* help[3];
+    const char* values[RD_CRT_KINDS];
+    const char* help[RD_CRT_KINDS];
 } options[OPTIONS] = {
     { "ASPECT RATIO", 3, { "WIDE", "ORIGINAL", "STRETCHED" },
       { "The picture fills the whole PS Vita screen; the stages are widened out to its sides.",
         "The arcade's 4:3 picture in the middle of the screen; the box beside it sets what fills its sides.",
         "The 4:3 picture stretched across the whole screen." } },
+    /* rd_vgl_crt_env's order. Only this console's picture: never a match two consoles need online or over AdHoc */
+    { "CRT FILTER", RD_CRT_KINDS,
+      { "OFF", "SCANLINES", "SCANLINES+", "GRID", "GRID+", "CURVED", "LIGHT SCANLINES", "RGB MASK", "INTERLACE" },
+      { "The picture as the game draws it.",
+        "A dark line on every other row of the screen, as on an arcade monitor.",
+        "Thicker, darker lines closer together: a stronger arcade monitor look.",
+        "Scanlines with faint columns between them, like a monitor's phosphor grid.",
+        "A denser, darker grid on both rows and columns.",
+        "Scanlines with the screen's edges darkened, like a curved picture tube.",
+        "Faint scanlines that keep the picture bright.",
+        "Red, green and blue columns with scanlines, like an aperture grille's.",
+        "Every other pair of rows darkened, the two fields shown in turn." } },
     { "SECRET FACTOR", 2, { "LOCKED", "UNLOCKED" },
       { "The hidden characters and extras are won in play, as on the Dreamcast.",
         "Every hidden character, colour and extra is open from the start." } },
@@ -108,6 +120,14 @@ enum { P1_TYPE, P1_HIDE, P1_BACK, P1_START, P1_ROWS };
 static void from_env(void) {
     const char* v;
     int i;
+    m.value[O_CRT] = 0;
+    if ((v = getenv("CRT_FILTER")) != NULL) {
+        for (i = 1; i < RD_CRT_KINDS; i++) {
+            if (strcasecmp(v, rd_vgl_crt_env[i]) == 0) {
+                m.value[O_CRT] = i;
+            }
+        }
+    }
     m.value[O_ASPECT] = 0;
     if ((v = getenv("ASPECT_RATIO")) != NULL) {
         for (i = 0; i < 3; i++) {
@@ -153,9 +173,10 @@ static void from_env(void) {
 }
 
 /* env.txt rewritten: the menu's lines first, then any other line it had (the test runs' own) as it was */
-#define MANAGED 8
+#define MANAGED 9
 static const char* const managed[MANAGED] = { "ASPECT_RATIO", "BORDERS", "CONTROL_SCHEME", "RIGHT_STICK",
-                                              "SECRET_FACTOR", "PRESET", "DEBUG_OPTIONS", "CONFIG_MENU" };
+                                              "SECRET_FACTOR", "PRESET", "DEBUG_OPTIONS", "CONFIG_MENU",
+                                              "CRT_FILTER" };
 
 static void to_env(void) {
     char vals[MANAGED][16];
@@ -186,6 +207,7 @@ static void to_env(void) {
     snprintf(vals[5], sizeof vals[5], "%s", preset_names[m.value[O_PRESET]]);
     snprintf(vals[6], sizeof vals[6], "%s", m.value[O_DEBUG] ? "1" : "0");
     snprintf(vals[7], sizeof vals[7], "%s", m.hide ? "OFF" : "ON");
+    snprintf(vals[8], sizeof vals[8], "%s", rd_vgl_crt_env[m.value[O_CRT]]);
     for (i = 0; i < MANAGED; i++) {
         setenv(managed[i], vals[i], 1);
     }
@@ -202,8 +224,8 @@ static void to_env(void) {
     }
     fclose(f);
     host_log("menu: env.txt written: ASPECT_RATIO=%s BORDERS=%s CONTROL_SCHEME=%s RIGHT_STICK=%s SECRET_FACTOR=%s "
-             "PRESET=%s DEBUG_OPTIONS=%s CONFIG_MENU=%s", vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], vals[6],
-             vals[7]);
+             "PRESET=%s DEBUG_OPTIONS=%s CONFIG_MENU=%s CRT_FILTER=%s", vals[0], vals[1], vals[2], vals[3], vals[4],
+             vals[5], vals[6], vals[7], vals[8]);
 }
 
 /* ---- its pictures: read here, made into textures by the render thread at its first frame ---- */
@@ -788,10 +810,12 @@ static void header(const char* s) {
     text(s, 942, 18, 1.05f, RIGHT, RGBA(235, 255, 90, 255), RGBA(170, 225, 0, 255), RGBA(15, 25, 10, 255), 2.0f, 1);
 }
 
-static const unsigned label_top[OPTIONS + 1] = { RGBA(150, 222, 255, 255), RGBA(255, 175, 240, 255),
+static const unsigned label_top[OPTIONS + 1] = { RGBA(150, 222, 255, 255), RGBA(255, 240, 150, 255),
+                                                RGBA(255, 175, 240, 255),
                                                 RGBA(255, 222, 120, 255), RGBA(170, 255, 205, 255),
                                                 RGBA(215, 185, 255, 255), RGBA(255, 130, 105, 255) };
-static const unsigned label_bottom[OPTIONS + 1] = { RGBA(70, 120, 255, 255), RGBA(230, 60, 200, 255),
+static const unsigned label_bottom[OPTIONS + 1] = { RGBA(70, 120, 255, 255), RGBA(240, 170, 20, 255),
+                                                   RGBA(230, 60, 200, 255),
                                                    RGBA(255, 120, 30, 255), RGBA(40, 200, 120, 255),
                                                    RGBA(140, 90, 255, 255), RGBA(230, 20, 30, 255) };
 
@@ -808,7 +832,7 @@ typedef struct {
 static void row_place(int i, ROW* g) {
     const char* label = i < OPTIONS ? options[i].label : "NEXT";
     float w, room;
-    g->y0 = 116 + i * 55.0f, g->y1 = g->y0 + 42;
+    g->y0 = 110 + i * 48.0f, g->y1 = g->y0 + 41;    /* seven rows above the help's box (452) */
     g->x0 = 330 - i * 20.0f, g->x1 = i < OPTIONS ? 932 - i * 20.0f : g->x0 + 240;
     g->narrow = i == O_ASPECT && m.value[O_ASPECT] == 1;
     if (g->narrow) {

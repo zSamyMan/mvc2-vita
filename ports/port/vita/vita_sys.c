@@ -518,7 +518,7 @@ int vita_map_ram(void) {
 
 /*
  * env.txt takes only these (the settings menu, config_menu.c, writes them). The player's: ASPECT_RATIO, BORDERS
- * (ARTWORK or NONE: ORIGINAL's sides), PRESET (STOCK, BALANCED or PERFORMANCE: the clocks), CONTROL_SCHEME (VITA, PS2 or GRIP), RIGHT_STICK (ON or OFF: the scheme's right stick), SECRET_FACTOR (UNLOCKED or
+ * (ARTWORK or NONE: ORIGINAL's sides), CRT_FILTER (OFF or one of rd_vgl_crt_env's: the picture's CRT look), PRESET (STOCK, BALANCED or PERFORMANCE: the clocks), CONTROL_SCHEME (VITA, PS2 or GRIP), RIGHT_STICK (ON or OFF: the scheme's right stick), SECRET_FACTOR (UNLOCKED or
  * LOCKED), CONFIG_MENU (OFF: the menu only with SELECT held at the start), DEBUG_OPTIONS (0 or 1, 0 unless set: 0 turns off every
  * tool made for testing, for a players' build: the log, the overlay, the pictures, dumps and bursts and their SELECT
  * keys, the debug menu, the TTY and the watchdog). With DEBUG_OPTIONS=1 also the test runs' MVC2_STAGE, MVC2_BOSS and
@@ -528,7 +528,7 @@ int vita_map_ram(void) {
 int vita_debug = 0;     /* the release's: off unless env.txt (or the settings menu) turns it on */
 extern volatile int vita_prof_on;   /* vita_prof.c: on with DEBUG_OPTIONS (the debug menu's PROFILE THE GAME turns it off) */
 static const char* const player_vars[] = { "ASPECT_RATIO", "BORDERS", "PRESET", "DEBUG_OPTIONS", "CONTROL_SCHEME",
-                                            "RIGHT_STICK", "SECRET_FACTOR", "CONFIG_MENU" };
+                                            "RIGHT_STICK", "SECRET_FACTOR", "CONFIG_MENU", "CRT_FILTER" };
 static const char* const debug_vars[] = { "MVC2_STAGE", "MVC2_BOSS", "MVC2_TEST", "MVC2_PSTV",
 #ifdef MVC2_PC_GUEST
                                            "MVC2_CONTROL",      /* the emulator's pictures, for the tests */

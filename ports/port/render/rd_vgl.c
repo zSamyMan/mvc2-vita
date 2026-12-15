@@ -4572,10 +4572,16 @@ static GLuint pic_colour(uint8_t r, uint8_t g, uint8_t b) {
     return t;
 }
 
-/* the screen's pixels x0..x1, y0..y1 (top down) from the texture's u0..u1, v0..v1 (0 to 1), opaque, over what is there;
-   the viewport and scissor left whole */
+/* the screen's pixels x0..x1, y0..y1 (top down) from the texture's u0..u1, v0..v1 (0 to 1), opaque (or blended by the
+   texel's alpha), over what is there; the viewport and scissor left whole */
+static void pic_draw_as(GLuint tex, float tw, float th, float x0, float y0, float x1, float y1, float u0, float v0,
+                        float u1, float v1, int blend);
 static void pic_draw(GLuint tex, float tw, float th, float x0, float y0, float x1, float y1, float u0, float v0, float u1,
                      float v1) {
+    pic_draw_as(tex, tw, th, x0, y0, x1, y1, u0, v0, u1, v1, 0);
+}
+static void pic_draw_as(GLuint tex, float tw, float th, float x0, float y0, float x1, float y1, float u0, float v0,
+                        float u1, float v1, int blend) {
     static const float zero[4] = { 0, 0, 0, 0 }, decal[4] = { 0, 0, 0, 1 };
     float size[4] = { 0, 0, tw, th };
     float nx0 = x0 / SCREEN_W * 2 - 1, nx1 = x1 / SCREEN_W * 2 - 1, ny0 = 1 - y0 / SCREEN_H * 2, ny1 = 1 - y1 / SCREEN_H * 2;
@@ -4603,7 +4609,11 @@ static void pic_draw(GLuint tex, float tw, float th, float x0, float y0, float x
     set_uniform(op, 3, progs[op].misc, size);
     glBindTexture(GL_TEXTURE_2D, tex);
     cur.tex = tex;
-    set_blend(0, RD_ONE, RD_ZERO);
+    if (blend) {
+        set_blend(1, RD_SRC_ALPHA, RD_INV_SRC_ALPHA);
+    } else {
+        set_blend(0, RD_ONE, RD_ZERO);
+    }
     set_depth(RD_ALWAYS, 0);
     attribs(q);
     glDrawArrays(GL_TRIANGLES, 0, 6);
@@ -4637,6 +4647,185 @@ static void draw_borders(void) {
     }
     pic_draw(borders_tex, PIC_W, PIC_H, 0, 0, view_x0, SCREEN_H, 0, 0, view_x0 / PIC_W, 1);
     pic_draw(borders_tex, PIC_W, PIC_H, r0, 0, SCREEN_W, SCREEN_H, r0 / PIC_W, 0, 1, 1);
+}
+
+/* CRT_FILTER (env.txt): a CRT's look over the game's view as naoh-ac's display filters make it (its main.c: "crt
+   filter / vignette baking"): the pattern (dark lines, a grid, an aperture grille's tints, the edges darkened) baked
+   once on the CPU into an RGBA texture the view's size, at the screen's own pixels, then one quad a frame blended over
+   the game's picture by the texel's alpha (the program the overlay already uses: no shader of its own). Only the
+   view: ORIGINAL's sides, the port's text (the online HUD, the names), its menus and the debug tools stay clear. The
+   game's picture is all it touches, never its state: not one of a room's matches (net_room.c) */
+const char* const rd_vgl_crt_env[RD_CRT_KINDS] = { "OFF", "SCANLINES", "SCANLINES_HEAVY", "GRID", "GRID_HEAVY",
+                                                   "CURVED", "LIGHT_SCANLINES", "RGB_MASK", "INTERLACE" };
+enum { CRT_OFF, CRT_SCAN, CRT_SCAN_HEAVY, CRT_GRID, CRT_GRID_HEAVY, CRT_CURVED, CRT_LIGHT, CRT_RGB, CRT_INTERLACE };
+static int crt_mode;                    /* CRT_FILTER's, read with ASPECT_RATIO (aspect_setup) */
+static int crt_baked = -1, crt_baked_w; /* what crt_tex holds */
+static GLuint crt_tex[2];               /* INTERLACE's two fields, the rest's one */
+
+#define CRT_RGBA(r, g, b, a) ((uint32_t)(r) | (uint32_t)(g) << 8 | (uint32_t)(b) << 16 | (uint32_t)(a) << 24)
+
+/* straight-alpha "over" of one texel on another, as naoh-ac's blend_over: overlapping lines darken as two blended
+   draws would */
+static uint32_t crt_over(uint32_t dst, uint32_t src) {
+    int sa = (int)(src >> 24), da = (int)(dst >> 24), oa, k, c, out = 0;
+    if (sa <= 0) {
+        return dst;
+    }
+    if (sa >= 255) {
+        return src;
+    }
+    oa = sa + da * (255 - sa) / 255;
+    if (oa <= 0) {
+        return 0;
+    }
+    k = da * (255 - sa) / 255;
+    for (c = 0; c < 24; c += 8) {
+        int sc = (int)(src >> c & 255), dc = (int)(dst >> c & 255);
+        out |= ((sc * sa + dc * k) / oa) << c;
+    }
+    return (uint32_t)out | (uint32_t)oa << 24;
+}
+
+static void crt_rows(uint32_t* px, int w, int h, int first, int step, int thick, uint32_t c, int blend) {
+    int x, y, t;
+    for (y = first; y < h; y += step) {
+        for (t = 0; t < thick && y + t < h; t++) {
+            uint32_t* r = px + (size_t)(y + t) * w;
+            for (x = 0; x < w; x++) {
+                r[x] = blend ? crt_over(r[x], c) : c;
+            }
+        }
+    }
+}
+
+static void crt_columns(uint32_t* px, int w, int h, int step, uint32_t c) {
+    int x, y;
+    for (y = 0; y < h; y++) {
+        uint32_t* r = px + (size_t)y * w;
+        for (x = 0; x < w; x += step) {
+            r[x] = crt_over(r[x], c);
+        }
+    }
+}
+
+/* the edges darkened, frac_y of the height at the top and bottom and frac_x of the width at the sides, from peak to
+   nothing (naoh-ac's bake_vignette) */
+static void crt_vignette(uint32_t* px, int w, int h, float frac_y, float frac_x, int peak_y, int peak_x) {
+    int vy = (int)(h * frac_y), vx = (int)(w * frac_x), i, x, y;
+    /* the rows are each one texel across until the sides are darkened: the top's and bottom's worked out once a row */
+    for (i = 0; i < vy; i++) {
+        uint32_t c = CRT_RGBA(0, 0, 0, (vy - i) * peak_y / vy);
+        uint32_t top = crt_over(px[(size_t)i * w], c), bottom = crt_over(px[(size_t)(h - 1 - i) * w], c);
+        for (x = 0; x < w; x++) {
+            px[(size_t)i * w + x] = top;
+            px[(size_t)(h - 1 - i) * w + x] = bottom;
+        }
+    }
+    for (i = 0; i < vx; i++) {
+        uint32_t c = CRT_RGBA(0, 0, 0, (vx - i) * peak_x / vx);
+        for (y = 0; y < h; y++) {
+            px[(size_t)y * w + i] = crt_over(px[(size_t)y * w + i], c);
+            px[(size_t)y * w + w - 1 - i] = crt_over(px[(size_t)y * w + w - 1 - i], c);
+        }
+    }
+}
+
+/* one pattern at w by h (field: INTERLACE's second, its dark rows two lower) */
+static void crt_pattern(uint32_t* px, int w, int h, int mode, int field) {
+    memset(px, 0, (size_t)w * h * 4);
+    switch (mode) {
+    case CRT_SCAN:
+        crt_rows(px, w, h, 0, 2, 1, CRT_RGBA(0, 0, 0, 90), 0);
+        break;
+    case CRT_SCAN_HEAVY:            /* thicker lines, closer together, much darker */
+        crt_rows(px, w, h, 0, 3, 2, CRT_RGBA(0, 0, 0, 190), 0);
+        break;
+    case CRT_GRID:
+        crt_rows(px, w, h, 0, 2, 1, CRT_RGBA(0, 0, 0, 90), 0);
+        crt_columns(px, w, h, 3, CRT_RGBA(0, 0, 0, 60));
+        break;
+    case CRT_GRID_HEAVY:
+        crt_rows(px, w, h, 0, 2, 1, CRT_RGBA(0, 0, 0, 150), 0);
+        crt_columns(px, w, h, 2, CRT_RGBA(0, 0, 0, 110));
+        break;
+    case CRT_CURVED:                /* a curved tube's darker edges (the picture itself kept flat) */
+        crt_rows(px, w, h, 0, 2, 1, CRT_RGBA(0, 0, 0, 70), 0);
+        crt_vignette(px, w, h, 0.12f, 0.08f, 180, 150);
+        break;
+    case CRT_LIGHT:
+        crt_rows(px, w, h, 0, 2, 1, CRT_RGBA(0, 0, 0, 40), 0);
+        break;
+    case CRT_RGB: {                 /* an aperture grille: red, green and blue columns two pixels wide, then lines */
+        static const uint32_t tint[3] = { CRT_RGBA(255, 60, 60, 70), CRT_RGBA(60, 255, 60, 70),
+                                          CRT_RGBA(60, 60, 255, 70) };
+        uint32_t lined[3];
+        int x, y, k;
+        for (k = 0; k < 3; k++) {
+            lined[k] = crt_over(tint[k], CRT_RGBA(0, 0, 0, 60));   /* the six texels it has, worked out once */
+        }
+        for (y = 0; y < h; y++) {
+            const uint32_t* t = y % 2 == 0 ? lined : tint;
+            for (x = 0; x < w; x++) {
+                px[(size_t)y * w + x] = t[x / 2 % 3];
+            }
+        }
+        break;
+    }
+    case CRT_INTERLACE:             /* two rows dark of each four, the two fields' in turn */
+        crt_rows(px, w, h, field * 2, 4, 2, CRT_RGBA(0, 0, 0, 200), 0);
+        break;
+    }
+}
+
+/* the textures for crt_mode at the view's size: made again only when either changes (the settings menu's close) */
+static void crt_bake(void) {
+    int w = (int)view_w, h = SCREEN_H, f, fields = crt_mode == CRT_INTERLACE ? 2 : 1;
+    uint64_t t0 = now_us();
+    uint32_t* px;
+    for (f = 0; f < 2; f++) {
+        if (crt_tex[f] != 0) {
+            glDeleteTextures(1, &crt_tex[f]);
+            crt_tex[f] = 0;
+        }
+    }
+    crt_baked = crt_mode, crt_baked_w = w;
+    if (crt_mode == CRT_OFF) {
+        return;
+    }
+    px = malloc((size_t)w * h * 4);
+    if (px == NULL) {
+        host_log("vgl: CRT_FILTER %s: no room for its %dx%d picture", rd_vgl_crt_env[crt_mode], w, h);
+        return;
+    }
+    for (f = 0; f < fields; f++) {
+        crt_pattern(px, w, h, crt_mode, f);
+        glGenTextures(1, &crt_tex[f]);
+        glBindTexture(GL_TEXTURE_2D, crt_tex[f]);
+        cur.tex = crt_tex[f];
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    }
+    free(px);
+    host_log("vgl: CRT_FILTER %s: %dx%d baked in %.1f ms", rd_vgl_crt_env[crt_mode], w, h, (now_us() - t0) / 1000.0);
+}
+
+/* over the game's view, after its last batch (before the debug overlays): one quad, pixel for pixel. INTERLACE's
+   fields swap every 4 frames (15 times a second, as naoh-ac's) */
+static void draw_crt(void) {
+    GLuint tex;
+    if (crt_baked != crt_mode || crt_baked_w != (int)view_w) {
+        crt_bake();
+    }
+    if (crt_mode == CRT_OFF) {
+        return;
+    }
+    tex = crt_tex[crt_mode == CRT_INTERLACE && crt_tex[1] != 0 && (render_no >> 2 & 1)];
+    if (tex == 0) {
+        return;
+    }
+    set_cull(0);
+    pic_draw_as(tex, view_w, SCREEN_H, view_x0, 0, view_x0 + view_w, SCREEN_H, 0, 0, 1, 1, 1);
 }
 
 /* the first start's screen while the disc's files are unpacked (rd_vgl_boot_progress): First_boot.png, its black bar
@@ -4821,6 +5010,7 @@ static void draw_frame(void) {
         draw_batch(&batches[i]);
         gl_step(batches[i].list == RD_TRANS ? "a translucent batch's draw" : "an opaque or punch batch's draw", g0);
     }
+    draw_crt();
     if (overlay_on && overlay_tex != 0) {
         /* in the left pillar, over everything */
         static const float zero[4] = { 0, 0, 0, 0 }, decal[4] = { 0, 0, 0, 1 }, size[4] = { 0, 0, OV_W, OV_H };
@@ -5050,6 +5240,15 @@ static void aspect_setup(void) {
     {
         const char* b = getenv("BORDERS");
         borders_art = b != NULL && strcasecmp(b, "NONE") == 0 ? 0 : b != NULL && strcasecmp(b, "ARTWORK2") == 0 ? 2 : 1;
+    }
+    {
+        const char* c = getenv("CRT_FILTER");
+        crt_mode = 0;
+        for (int k = 1; c != NULL && k < RD_CRT_KINDS; k++) {
+            if (strcasecmp(c, rd_vgl_crt_env[k]) == 0) {
+                crt_mode = k;
+            }
+        }
     }
     view_w = aspect_mode == ASPECT_ORIGINAL ? SCREEN_H * 4.0f / 3.0f : SCREEN_W;
     if (aspect_mode == ASPECT_WIDE) {

@@ -51,4 +51,8 @@ void rd_vgl_watch_thread(const char* name, int id);
 void rd_vgl_game_stats(float game_ms, float sound_ms, float worst_ms);
 void rd_vgl_trace_game(unsigned frame, unsigned game_us, unsigned sound_us);
 
+/* CRT_FILTER's values in env.txt (the settings menu's, in its order) */
+#define RD_CRT_KINDS 9
+extern const char* const rd_vgl_crt_env[RD_CRT_KINDS];
+
 #endif
