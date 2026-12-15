@@ -7,11 +7,12 @@
  *
  *   a handheld  one box, PLAYER1's, taller: the face buttons, L, R, the rear panel's halves, the right stick's up and
  *               down, CONTROL TYPE, COMMAND, DEFAULT SETTINGS, EXIT (no VIBRATE: the console has no motor)
- *   a PS TV     both sides' boxes: the face buttons, L1, R1, L2, R2, CONTROL TYPE, COMMAND, DEFAULT SETTINGS, EXIT
+ *   a PS TV     both sides' boxes: the face buttons, L1, R1, L2, R2, CONTROL TYPE, VIBRATE (a DualShock's motors),
+ *               COMMAND, DEFAULT SETTINGS, EXIT
  *
- * CONTROL TYPE sets the side's mapping to a scheme's (the settings menu's), its picture shown over the page while the
- * cursor is on it. The mapping is written to env.txt as the page closes. The pause's BUTTON CONFIG (src/pl_sw.c)
- * reads and sets the six lines the game has (host_key_job, host_key_job_put).
+ * CONTROL TYPE sets the side's mapping to a scheme's (the settings menu's), CUSTOM when it is none of them; a handheld's
+ * console beside its box with the mapping on it. The mapping is written to env.txt as the page closes. The pause's
+ * BUTTON CONFIG (src/pl_sw.c) is the same mapping's in its text window (host_key_pause).
  */
 #include "player.h"
 #include "dm.h"
@@ -41,18 +42,19 @@ int vita_pstv( void ) ;
 extern int home_menu_sw_ck( Uint16 side ) ;			/* src/dc/home_menu.c */
 extern int lr_select( Uint16 sw, int no, int max, int mode ) ;
 extern int ud_select_loop( Uint16 sw, int no, int max ) ;
+extern void vib_req( int pl_no, int no ) ;				/* src/vib.c */
 
 /* a row: a source of the pad (pad_map.h's PM_), or one of these */
-enum { ROW_CTYPE = 20, ROW_COMMAND, ROW_DEFAULT, ROW_EXIT } ;
+enum { ROW_CTYPE = 20, ROW_COMMAND, ROW_DEFAULT, ROW_EXIT, ROW_VIB } ;
 /* a piece's kind (the work's sub_no) */
 enum { K_CTRL, K_BOX, K_NAME, K_PIECE, K_MARK, K_WORD, K_EXIT_LIT, K_PANEL } ;
 
-static const unsigned char rows_vita[14] = {
-	PM_SQUARE, PM_TRIANGLE, PM_CROSS, PM_CIRCLE, PM_L, PM_R, PM_REAR_L, PM_REAR_R, PM_UP, PM_DOWN,
+static const unsigned char rows_vita[15] = {
+	PM_SQUARE, PM_TRIANGLE, PM_CROSS, PM_CIRCLE, PM_L, PM_R, PM_REAR_L, PM_REAR_R, PM_UP, PM_DOWN, PM_SELECT,
 	ROW_CTYPE, ROW_COMMAND, ROW_DEFAULT, ROW_EXIT
 } ;
-static const unsigned char rows_tv[12] = {
-	PM_SQUARE, PM_TRIANGLE, PM_CROSS, PM_CIRCLE, PM_L, PM_R, PM_L2, PM_R2, ROW_CTYPE, ROW_COMMAND, ROW_DEFAULT,
+static const unsigned char rows_tv[14] = {
+	PM_SQUARE, PM_TRIANGLE, PM_CROSS, PM_CIRCLE, PM_L, PM_R, PM_L2, PM_R2, PM_SELECT, ROW_CTYPE, ROW_VIB, ROW_COMMAND, ROW_DEFAULT,
 	ROW_EXIT
 } ;
 
@@ -70,12 +72,12 @@ typedef struct {
 } KC_PLACE ;
 
 static const KC_PLACE place_vita = {
-	{ -5.85f, -5.85f }, { -2.255f, -2.255f }, 1.15f, 1.032f, -4.25f, -3.85f, 3.8f, 4.35f, 0.69f, 0.68f, 0.76f, 0.5f,
-	0.5f, 108.0f, 262.0f, 14, rows_vita
+	{ -5.85f, -5.85f }, { -2.255f, -2.255f }, 1.15f, 1.032f, -4.25f, -3.85f, 3.8f, 4.4f, 0.645f, 0.68f, 0.64f, 0.48f,
+	0.48f, 108.0f, 262.0f, 15, rows_vita
 } ;
 static const KC_PLACE place_tv = {
-	{ -5.85f, 5.85f }, { -1.9f, -0.15f }, 1.15f, 0.97f, -4.25f, -3.85f, 3.8f, 4.0f, 0.72f, 0.68f, 0.76f, 0.5f, 0.5f,
-	141.0f, 238.0f, 12, rows_tv
+	{ -5.85f, 5.85f }, { -1.9f, -0.15f }, 1.15f, 0.97f, -4.25f, -3.85f, 3.8f, 4.1f, 0.62f, 0.68f, 0.6f, 0.46f, 0.46f,
+	141.0f, 238.0f, 14, rows_tv
 } ;
 
 static const KC_PLACE *kc( void )
@@ -89,7 +91,7 @@ static const KC_PLACE *kc( void )
 
 static Float pill_half( int r )
 {
-	return r == ROW_COMMAND || r == ROW_CTYPE ? NARROW_HALF : PILL_HALF * kc()->pk ;
+	return r == ROW_COMMAND || r == ROW_CTYPE || r == ROW_VIB ? NARROW_HALF : PILL_HALF * kc()->pk ;
 }
 
 static Float pill_x( int r )
@@ -109,6 +111,7 @@ static Float row_y( int side, int row )
 
 /* the jobs' words (src/dc/dm0c_key.c's key_mark_obj), OFF's (VIBRATE's), COMMAND's */
 static const Uint16 job_obj[12] = { 196, 198, 197, 199, 193, 194, 200, 201, 191, 192, 195, 202 } ;
+#define OBJ_ON		189
 #define OBJ_OFF		190
 #define OBJ_COMMAND	187
 
@@ -171,6 +174,7 @@ static void kc_move( PLAYER_WORK *w )
 		int r = p->row[row], job ;
 
 		if( r == ROW_COMMAND ) w->obj = obj_dm0c->obj[OBJ_COMMAND + ( option_w.com_time[side] & 1 )] ;
+		else if( r == ROW_VIB ) w->obj = obj_dm0c->obj[option_w.vib_bit & 1 << side ? OBJ_ON : OBJ_OFF] ;
 		else {
 			job = pad_map[side][r] ;
 			w->obj = obj_dm0c->obj[job < 12 ? job_obj[job] : OBJ_OFF] ;
@@ -185,7 +189,7 @@ static void kc_move( PLAYER_WORK *w )
 static void kc_ctrl( PLAYER_WORK *w )
 {
 	static const char *const names[PM_SOURCES] = {
-		"", "", "", "", "L", "R", "REAR L", "REAR R", "STICK UP", "STICK DOWN", "L2", "R2"
+		"", "", "", "", "L", "R", "REAR L", "REAR R", "STICK UP", "STICK DOWN", "L2", "R2", "SELECT"
 	} ;
 	const KC_PLACE *p = kc() ;
 	Float a = screen_alpha() ;
@@ -216,10 +220,12 @@ static void kc_ctrl( PLAYER_WORK *w )
 				      cx + pill_x( r ), y, h, a ) ;
 			} else if( r == ROW_COMMAND ){
 				item( RD_GI_ROW, l, "COMMAND", cx + p->label, y, h, a ) ;
+			} else if( r == ROW_VIB ){
+				item( RD_GI_ROW, l, "VIBRATE", cx + p->label, y, h, a ) ;
 			}
 			/* the arrows each side of a pill: the glyphs' rows blue to purple down the box, the words' magenta, lit
 			   cyan (the disc's, which come with its letters' and words' models, not drawn here) */
-			if( r < PM_SOURCES || r == ROW_CTYPE || r == ROW_COMMAND ){
+			if( r < PM_SOURCES || r == ROW_CTYPE || r == ROW_COMMAND || r == ROW_VIB ){
 				int tone = ( r <= PM_R || r == PM_L2 || r == PM_R2 ) ? row * 15 / ( p->rows - 1 ) : 16 ;
 				Float d = pill_half( r ) + 0.36f ;
 
@@ -301,11 +307,12 @@ void host_key_set( void )
 			int r = p->row[row] ;
 			Float y = row_y( side, row ) ;
 
-			if( r < PM_SOURCES || r == ROW_CTYPE || r == ROW_COMMAND ){
-				kc_pill( side, row, cx + pill_x( r ), y, r == ROW_COMMAND || r == ROW_CTYPE ) ;
+			if( r < PM_SOURCES || r == ROW_CTYPE || r == ROW_COMMAND || r == ROW_VIB ){
+				int narrow = r == ROW_COMMAND || r == ROW_CTYPE || r == ROW_VIB ;
+
+				kc_pill( side, row, cx + pill_x( r ), y, narrow ) ;
 				if( r != ROW_CTYPE ){
-					kc_work( K_MARK, side, row, OBJ_OFF, cx + pill_x( r ), y, -12.38f, r == ROW_COMMAND ? 1.0f : p->pk,
-						 p->py ) ;
+					kc_work( K_MARK, side, row, OBJ_OFF, cx + pill_x( r ), y, -12.38f, narrow ? 1.0f : p->pk, p->py ) ;
 				}
 			} else if( r == ROW_DEFAULT ){
 				kc_work( K_WORD, side, row, 94, cx - 0.57f, y, -12.39f, 1.0f, 1.0f ) ;
@@ -357,6 +364,10 @@ void host_key_move( OPTION_WORK *ow )
 			} else if( r == ROW_COMMAND ){
 				ow->com_time[side] ^= 1 ;
 				na_req( 4 ) ;
+			} else if( r == ROW_VIB ){
+				ow->vib_bit ^= 1 << side ;
+				na_req( 4 ) ;
+				if( ow->vib_bit & 1 << side ) vib_req( side, 8 ) ;	/* a shake, as the disc's */
 			}
 		} else if( home_menu_sw_ck( side ) ){
 			if( r == ROW_DEFAULT ){
@@ -373,32 +384,156 @@ void host_key_move( OPTION_WORK *ow )
 }
 
 /****************************************************************/
-/*			The pause's BUTTON CONFIG: its six lines			*/
+/*			The pause's BUTTON CONFIG (src/pl_sw.c's window of	*/
+/*			text): a side's column, each frame					*/
 /****************************************************************/
-int host_key_job( int side, int line )
-{
-	return pad_map[side & 1][line] < 12 ? pad_map[side & 1][line] : line ;
-}
+/* its lines: a handheld's (no VIBRATE), a PS TV's */
+static const unsigned char pause_vita[14] = {
+	PM_SQUARE, PM_TRIANGLE, PM_CROSS, PM_CIRCLE, PM_L, PM_R, PM_REAR_L, PM_REAR_R, PM_UP, PM_DOWN, PM_SELECT, ROW_COMMAND,
+	ROW_DEFAULT, ROW_EXIT
+} ;
+static const unsigned char pause_tv[13] = {
+	PM_SQUARE, PM_TRIANGLE, PM_CROSS, PM_CIRCLE, PM_R, PM_R2, PM_L, PM_L2, PM_SELECT, ROW_VIB, ROW_COMMAND, ROW_DEFAULT, ROW_EXIT
+} ;
+/* the jobs' words (pl_sw.c's pause_mes'), then none */
+static const char *const pause_job[13] = {
+	"L.PUNCH", "H.PUNCH", "L.KICK", "H.KICK", "PARTNER-A", "PARTNER-B", "L.P+H.P", "L.K+H.K", "L.P+L.K", "H.P+H.K",
+	"PARTNER-A+B", "TAUNT", "OFF"
+} ;
+/* the window's units (4 dots; a character 3 wide, a line 4 high): PLAYERn's line and the first line's */
+#define PAUSE_NAME_Y	32
+#define PAUSE_ROW_Y		36
 
-void host_key_job_put( int side, int line, int job )
-{
-	if( line >= 0 && line < 6 && job >= 0 && job < 12 ) pad_map[side & 1][line] = ( unsigned char )job ;
-}
-
-/* the pause's: a handheld's (its window PLAYER1's only, no VIBRATE) */
 int host_key_handheld( void )
 {
 	return !vita_pstv() ;
 }
 
-/* the pause's line's button (0 to 5: the game's X, Y, A, B, L and R, the console's □ △ ✕ ○, L and R, a PS TV's L1 and
-   R1), its middle at x, y (the game's dots), lit under the cursor */
-void host_key_glyph( int line, int lit, Float x, Float y )
+/* a word at x, its first character's (the units'), centred about mid when x is below 0 */
+static int pause_text( int x, int y, int col, const char *s, int mid )
 {
-	static const char *const shoulder[2][2] = { { "L", "R" }, { "L1", "R1" } } ;
+	int len = 0 ;
 
-	if( line < 4 ) rd_vgl_game_item( RD_GI_GLYPH, line | ( lit ? 16 : 0 ), "", x, y, 13.0f, 1.0f ) ;
-	else rd_vgl_game_item( RD_GI_KEY, lit, shoulder[vita_pstv() != 0][line - 4], x, y, 14.0f, 1.0f ) ;
+	while( s[len] ) len ++ ;
+	if( x < 0 ) x = mid - len * 3 / 2 ;
+	STrPrint( ( Uint8 )x, ( Uint8 )y, ( Uint8 )col, "%s", s ) ;
+	return len ;
+}
+
+/* the column's lines and its cursor's (decide: the side's choice pressed); the cursor's bar kept in b->unk_0b (its
+   left end, right end and line: pl_sw.c's btn_config_disp draws it); 1 when EXIT is chosen, 2 when a setting changed */
+int host_key_pause( BTN_WORK *b, int decide )
+{
+	static const char *const names[PM_SOURCES] = {
+		"", "", "", "", "L", "R", "REAR L", "REAR R", "STICK UP", "STICK DOWN", "L2", "R2", "SELECT"
+	} ;
+	const int tv = vita_pstv() != 0, side = b->side & 1, n = tv ? 13 : 14, sources = tv ? 9 : 11 ;
+	const unsigned char *row = tv ? pause_tv : pause_vita ;
+	/* the column: its left end, the left arrow's (the right's 36 on, the setting centred between them) */
+	const int x0 = tv ? 30 + side * 53 : 40, lt = x0 + ( tv ? 9 : 39 ), mid = lt + 20 ;
+	Uint16 sw = sw_work[side].on | sw_work[side].rep ;
+	int i, ret = 0, old = b->cursor ;
+
+	if( b->cursor < 0 || b->cursor >= n ) b->cursor = 0 ;
+	if( sw & KEY_UP ) b->cursor = ( Sint8 )( ( b->cursor + n - 1 ) % n ) ;
+	if( sw & KEY_DOWN ) b->cursor = ( Sint8 )( ( b->cursor + 1 ) % n ) ;
+	if( old != b->cursor ) na_req( 1 ) ;
+
+	/* the cursor's line's setting */
+	{
+		int r = row[b->cursor], d = ( sw & KEY_RIGHT ) ? 1 : ( sw & KEY_LEFT ) ? -1 : 0 ;
+
+		if( r < PM_SOURCES && d ){
+			int max = r < PM_REAR_L ? 12 : 13 ;	/* the game's six always have a job; the others may have none */
+
+			pad_map[side][r] = ( unsigned char )( ( pad_map[side][r] + max + d ) % max ) ;
+			pad_map_settle( side ) ;
+			na_req( 4 ) ;
+			ret = 2 ;
+		} else if( r == ROW_VIB && d ){
+			b->vib ^= 1 ;
+			na_req( 4 ) ;
+			/* the options' first (vib_req asks them), then a shake, as the game's */
+			option_w.vib_bit = ( Sint8 )( ( option_w.vib_bit & ~( 1 << side ) ) | b->vib << side ) ;
+			if( b->vib ) vib_req( side, 8 ) ;
+			ret = 2 ;
+		} else if( r == ROW_COMMAND && d ){
+			b->com_time ^= 1 ;
+			na_req( 4 ) ;
+			ret = 2 ;
+		} else if( r == ROW_DEFAULT && decide ){
+			/* the scheme's mapping, the game's settings as its own DEFAULT SETTINGS left them */
+			pad_map_preset( side, pad_scheme[side], 1 ) ;
+			b->vib = 0 ;
+			b->com_time = 0 ;
+			na_req( 2 ) ;
+			ret = 2 ;
+		} else if( r == ROW_EXIT && decide ){
+			na_req( 2 ) ;
+			ret = 1 ;
+		}
+	}
+
+	STrPrint( ( Uint8 )x0, PAUSE_NAME_Y, ( Uint8 )( side + 32 ), "PLAYER%d", side + 1 ) ;
+	for( i = 0 ; i < n ; i ++ ){
+		int r = row[i], y = PAUSE_ROW_Y + i * 4, lit = b->cursor == i, col, at = 0, len = 0 ;
+		const char *value = NULL ;
+
+		/* the colours: the buttons' lines down the game's six (40 to 45), VIBRATE's, COMMAND's, DEFAULT's, EXIT's */
+		col = r < PM_SOURCES ? 40 + i * 5 / ( sources - 1 ) : r == ROW_VIB ? 46 : r == ROW_COMMAND ? 47 :
+		      r == ROW_DEFAULT ? 48 : 49 ;
+		if( r <= PM_CIRCLE ){
+			static const char *const face[4] = { "SQUARE", "TRIANGLE", "CROSS", "CIRCLE" } ;
+
+			rd_vgl_game_item( RD_GI_GLYPH, r | ( lit ? 16 : 0 ), "", option_w.adjust_x + x0 * 4.0f + 6.0f,
+					  option_w.adjust_y + y * 4.0f + 8.0f, 13.0f, 1.0f ) ;
+			if( !tv ) pause_text( x0 + 5, y, col, face[r], 0 ) ;	/* a handheld's: its name past the glyph */
+		} else if( !tv && ( r == PM_L || r == PM_R ) ){
+			pause_text( x0, y, col, r == PM_L ? "LEFT BUMPER" : "RIGHT BUMPER", 0 ) ;
+		} else if( tv && ( r == PM_L || r == PM_R || r == PM_L2 || r == PM_R2 ) ){
+			/* a PS TV's shoulders in the window's letters, each side's two together (R1, R2, then L1, L2) */
+			pause_text( x0, y, col, r == PM_L ? "L1" : r == PM_R ? "R1" : names[r], 0 ) ;
+		} else if( r == PM_SELECT && tv ){
+			/* a PS TV's two columns leave three characters before the arrow: the word as the shoulders' are drawn,
+			   smaller */
+			rd_vgl_game_item( RD_GI_KEY, lit, "SELECT", option_w.adjust_x + x0 * 4.0f + 16.0f,
+					  option_w.adjust_y + y * 4.0f + 8.0f, 9.0f, 1.0f ) ;
+		} else if( r < PM_SOURCES ){
+			pause_text( x0, y, col, names[r], 0 ) ;
+		} else if( r == ROW_VIB ){
+			pause_text( x0, y, col, "VIBRATE", 0 ) ;
+		} else if( r == ROW_COMMAND ){
+			pause_text( x0, y, col, "COMMAND", 0 ) ;
+		}
+		if( r < PM_SOURCES ) value = pause_job[pad_map[side][r] < 12 ? pad_map[side][r] : 12] ;
+		else if( r == ROW_VIB ) value = b->vib ? "ON" : "OFF" ;
+		else if( r == ROW_COMMAND ) value = b->com_time ? "LONG" : "NORMAL" ;
+		if( value ){
+			/* the arrows each side, the setting between them; a PS TV's VIBRATE and COMMAND where the disc's are (past
+			   their longer words) */
+			int l = lt, m = mid, g = lt + 36 ;
+
+			if( tv && ( r == ROW_VIB || r == ROW_COMMAND ) ){
+				l = x0 + ( r == ROW_VIB ? 27 : 24 ) ;
+				g = x0 + 45 ;
+				m = x0 + 38 ;
+			}
+			STrPrint( ( Uint8 )l, ( Uint8 )y, ( Uint8 )col, "<" ) ;
+			STrPrint( ( Uint8 )g, ( Uint8 )y, ( Uint8 )col, ">" ) ;
+			len = pause_text( -1, y, col, value, m ) ;
+			at = m - len * 3 / 2 ;
+		} else {
+			/* DEFAULT SETTINGS and EXIT centred in the column */
+			len = pause_text( -1, y, col, r == ROW_DEFAULT ? "DEFAULT SETTINGS" : "EXIT", ( x0 + lt + 39 ) / 2 ) ;
+			at = ( x0 + lt + 39 ) / 2 - len * 3 / 2 ;
+		}
+		if( lit ){
+			b->unk_0b[0] = ( Uint8 )at ;
+			b->unk_0b[1] = ( Uint8 )( at + len * 3 ) ;
+			b->unk_0b[2] = ( Uint8 )y ;
+		}
+	}
+	return ret ;
 }
 
 /* the pause's lines kept (each change, and as it closes): written to env.txt when they changed */

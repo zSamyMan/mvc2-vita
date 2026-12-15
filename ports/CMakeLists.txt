@@ -195,6 +195,11 @@ if(VITA)
     set(PROGRAM_WRAP_SOURCES ${PORT}/vita/resim_wrap.c)
     # the PC guest (ports/PCGUEST.md): this build for an emulator on the PC, standing in for a second console
     option(MVC2_PC_GUEST "Vita: the PC guest, not a build for a console" OFF)
+    # a build for the Vita3K emulator only: its memory and floating point as the guest's, none of the guest's own
+    option(MVC2_VITA3K "Vita: a build for Vita3K (the PC guest is one)" OFF)
+    if(MVC2_VITA3K OR MVC2_PC_GUEST)
+        add_compile_definitions(MVC2_VITA3K)
+    endif()
     if(MVC2_PC_GUEST)
         add_compile_definitions(MVC2_PC_GUEST)
         # VITA/pc-guest/cacar.sh: the sums keep the addresses scaled as floats, and the data lies further by this much

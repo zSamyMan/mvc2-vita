@@ -248,7 +248,7 @@ static void on_data_abort(KuKernelExceptionContext* c) {
     kuKernelReleaseExceptionHandler(KU_KERNEL_EXCEPTION_TYPE_DATA_ABORT);
 }
 
-#ifdef MVC2_PC_GUEST
+#ifdef MVC2_VITA3K
 SceUID taiInjectAbs(void* dest, const void* src, size_t size);     /* taihen.h, whose kernel types clash here */
 /* A console's threads flush denormals to zero. Vita3K's do at first, but a system call that returns at once (the time,
    a free semaphore) leaves the emulated CPU without it, though FPSCR still says so: the camera's smallest steps
@@ -429,7 +429,7 @@ int vita_map_ram(void) {
     opt.size = sizeof opt;
     opt.attr = 0x1;                 /* SCE_KERNEL_ALLOC_MEMBLOCK_ATTR_HAS_VBASE: field_C is the address */
     opt.field_C = P1_BASE;
-#ifdef MVC2_PC_GUEST
+#ifdef MVC2_VITA3K
     /* Vita3K's kubridge has no block at an address nor mirrors: main RAM reserved and committed at 0x8C000000, the
        0xAC000000 mirror (which the game never uses) left out */
     {
@@ -722,7 +722,7 @@ void vita_early_init(void) {
         debug_tools_on();
     }
     say("Marvel vs. Capcom 2 for the PS Vita, built " __DATE__ " " __TIME__);
-#ifdef MVC2_PC_GUEST
+#ifdef MVC2_VITA3K
     console_floats();
 #endif
     for (i = 0; i < nenv; i++) {

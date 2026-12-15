@@ -42,6 +42,20 @@ typedef struct {
 	const char	*mes ;
 } PAUSE_MES ;
 
+#if defined( HOST_PORT ) && defined( __vita__ )
+/* the PS Vita port's (ports/port/game/keycfg_glue.c): a side's column its mapping's lines (each of the console's
+   buttons, the console's glyphs; a handheld's rear panel and right stick, a PS TV's L2 and R2), a handheld's
+   PLAYER1's only and no VIBRATE; the game's button config left as it came (system.c). The window is taller for them,
+   its title higher */
+extern int host_key_pause( BTN_WORK *b, int decide ) ;	/* 1 EXIT chosen, 2 a setting changed */
+extern int host_key_handheld( void ) ;	/* a handheld: PLAYER1 only */
+extern void host_key_store( void ) ;
+#define PORT_CFG_H	132.0f
+#define CFG_TITLE_Y	28
+#else
+#define CFG_TITLE_Y	34
+#endif
+
 static const PAUSE_MES pause_mes[] = {
 	/* the pause */
 	{ 68, 56, 92, 34, "CONTINUE" },
@@ -554,6 +568,9 @@ static void pause_menu( PAUSE_WORK *w, int side )
 			w->open_timer = 10 ;
 			w->win_w = 200.0f ;
 			w->win_h = 100.0f ;
+#if defined( HOST_PORT ) && defined( __vita__ )
+			w->win_h = PORT_CFG_H ;
+#endif
 			w->config_on = 1 ;
 			w->config_open = 0 ;
 			btn_config_back() ;
@@ -655,6 +672,9 @@ static void pause_menu_training( PAUSE_WORK *w, int side )
 			w->open_timer = 10 ;
 			w->win_w = 200.0f ;
 			w->win_h = 100.0f ;
+#if defined( HOST_PORT ) && defined( __vita__ )
+			w->win_h = PORT_CFG_H ;
+#endif
 			w->config_on = 1 ;
 			w->config_open = 0 ;
 			btn_config_back() ;
@@ -704,35 +724,11 @@ static void pause_move( PAUSE_WORK *w )
 /*==============================================================*/
 /*			The button config: its settings to the options		*/
 /*==============================================================*/
-#if defined( HOST_PORT ) && defined( __vita__ )
-/* the PS Vita port's: a handheld's window only PLAYER1's, in the middle, no VIBRATE (it has no motor); a line's
-   button the console's glyph (□ △ ✕ ○, L and R, a PS TV's L1 and R1) in its first character's place, drawn by the
-   port (ports/port/game/keycfg_glue.c) */
-extern int host_key_handheld( void ) ;
-extern void host_key_glyph( int line, int lit, Float x, Float y ) ;
-#define BTN_COL( side )	( host_key_handheld() ? 26 : ( side ) * 53 )
-/* the lines under VIBRATE a line up where it is left out (4 units, a line) */
-#define BTN_UP( line )	( host_key_handheld() && ( line ) > 6 ? 4 : 0 )
-#else
-#define BTN_UP( line )	0
-#define BTN_COL( side )	( ( side ) * 53 )
-#endif
-
-#if defined( HOST_PORT ) && defined( __vita__ )
-/* the PS Vita port's: the six lines are its mapping's (ports/port/game/keycfg_glue.c), the game's button config left
-   as it came (system.c) */
-extern int host_key_job( int side, int line ) ;
-extern void host_key_job_put( int side, int line, int job ) ;
-extern void host_key_store( void ) ;
-#endif
 
 static void btn_config_keep( void )
 {
 	BTN_WORK *b ;
 	int side ;
-#if defined( HOST_PORT ) && defined( __vita__ )
-	int i ;
-#endif
 
 	option_w.vib_bit = 0 ;
 	for( side = 0 ; side < 2 ; side ++ ){
@@ -745,9 +741,6 @@ static void btn_config_keep( void )
 		option_w.key_config[side][3] = b->key[3] ;
 		option_w.key_config[side][4] = b->key[4] ;
 		option_w.key_config[side][5] = b->key[5] ;
-#if defined( HOST_PORT ) && defined( __vita__ )
-		for( i = 0 ; i < 6 ; i ++ ) host_key_job_put( side, i, b->key[i] ) ;
-#endif
 	}
 #if defined( HOST_PORT ) && defined( __vita__ )
 	host_key_store() ;
@@ -775,14 +768,10 @@ static void btn_config_back( void )
 		b->key[3] = ow->key_config[side][3] ;
 		b->key[4] = ow->key_config[side][4] ;
 		b->key[5] = ow->key_config[side][5] ;
-#if defined( HOST_PORT ) && defined( __vita__ )
-		{
-			int i ;
-
-			for( i = 0 ; i < 6 ; i ++ ) b->key[i] = host_key_job( side, i ) ;
-		}
-#endif
 	}
+#if defined( HOST_PORT ) && defined( __vita__ )
+	host_key_store() ;	/* the mappings as it opens, the changes' measure */
+#endif
 }
 
 /*==============================================================*/
@@ -799,15 +788,22 @@ static void btn_config_disp( void )
 	if( pause_work.config_open ){
 		vt = pause_vtx[3] ;
 		for( side = 0 ; side < 2 ; side ++ ){
-#if defined( HOST_PORT ) && defined( __vita__ )
-			if( side && host_key_handheld() ) break ;
-#endif
 			b = &btn_work[side] ;
+#if defined( HOST_PORT ) && defined( __vita__ )
+			/* the port's: the bar's left and right ends and its line (unk_0b, its units) kept by host_key_pause */
+			if( side && host_key_handheld() ) break ;
+			vt[0].x = vt[2].x = option_w.adjust_x + b->unk_0b[0] * 4.0f + -4.0f ;
+			vt[1].x = vt[3].x = option_w.adjust_x + b->unk_0b[1] * 4.0f + 8.0f ;
+			vt[0].y = vt[1].y = option_w.adjust_y + b->unk_0b[2] * 4.0f + -2.0f ;
+			vt[2].y = vt[3].y = option_w.adjust_y + b->unk_0b[2] * 4.0f + 17.0f ;
+			nlDispStripTrnsl( 4, vt ) ;
+			continue ;
+#endif
 			mes = &pause_mes[b->cursor_mes] ;
-			vt[0].x = vt[2].x = option_w.adjust_x + ( mes->x + BTN_COL( side ) ) * 4.0f + -4.0f ;
-			vt[1].x = vt[3].x = option_w.adjust_x + ( mes->x_end + BTN_COL( side ) ) * 4.0f + 8.0f ;
-			vt[0].y = vt[1].y = option_w.adjust_y + ( b->cursor + 11 - BTN_UP( b->cursor ) / 4 ) * 16.0f + -2.0f ;
-			vt[2].y = vt[3].y = option_w.adjust_y + ( b->cursor + 11 - BTN_UP( b->cursor ) / 4 ) * 16.0f + 17.0f ;
+			vt[0].x = vt[2].x = option_w.adjust_x + ( mes->x + side * 53 ) * 4.0f + -4.0f ;
+			vt[1].x = vt[3].x = option_w.adjust_x + ( mes->x_end + side * 53 ) * 4.0f + 8.0f ;
+			vt[0].y = vt[1].y = option_w.adjust_y + ( b->cursor + 11 ) * 16.0f + -2.0f ;
+			vt[2].y = vt[3].y = option_w.adjust_y + ( b->cursor + 11 ) * 16.0f + 17.0f ;
 			nlDispStripTrnsl( 4, vt ) ;
 		}
 	}
@@ -816,7 +812,6 @@ static void btn_config_disp( void )
 /*==============================================================*/
 /*			Lines of a side's column							*/
 /*==============================================================*/
-#if !( defined( HOST_PORT ) && defined( __vita__ ) )
 static void btn_config_line( BTN_WORK *b, int no, int cnt )
 {
 	const PAUSE_MES *mes ;
@@ -824,11 +819,10 @@ static void btn_config_line( BTN_WORK *b, int no, int cnt )
 
 	mes = &pause_mes[no] ;
 	for( i = 0 ; i < cnt ; i ++ ){
-		STrPrint( mes->x + BTN_COL( b->side ), mes->y, mes->col, mes->mes ) ;
+		STrPrint( mes->x + b->side * 53, mes->y, mes->col, mes->mes ) ;
 		mes ++ ;
 	}
 }
-#endif
 
 /*==============================================================*/
 /*			A side's column: its cursor picks a line, and left	*/
@@ -842,31 +836,19 @@ static void btn_config_pl( PAUSE_WORK *w, BTN_WORK *b )
 	int max ;
 	int i ;
 
-	STrPrint( BTN_COL( b->side ) + 30, 40, b->side + 32, "PLAYER%d", b->side + 1 ) ;
 #if defined( HOST_PORT ) && defined( __vita__ )
-	{
-		/* each line's text past its button's letter, the glyph in its place (the letter a character, 3 units, wide);
-		   a handheld's VIBRATE left out */
-		static const Uint8 line_of[10] = { 0, 1, 2, 3, 6, 7, 8, 9, 4, 5 } ;	/* pause_mes 10 to 19: the cursor's line */
-
-		for( i = 0 ; i < 10 ; i ++ ){
-			int line = line_of[i] ;
-
-			mes = &pause_mes[10 + i] ;
-			if( line == 6 && host_key_handheld() ) continue ;
-			if( line < 6 ){
-				STrPrint( mes->x + BTN_COL( b->side ) + 3, mes->y, mes->col, mes->mes + 1 ) ;
-				host_key_glyph( line, b->cursor == line, option_w.adjust_x + ( mes->x + BTN_COL( b->side ) ) * 4.0f + 6.0f,
-						option_w.adjust_y + mes->y * 4.0f + 8.0f ) ;
-			} else STrPrint( mes->x + BTN_COL( b->side ), mes->y - BTN_UP( line ), mes->col, mes->mes ) ;
-		}
+	switch( host_key_pause( b, ( sw_work[b->side].on & decide_sw_get( b->side ) ) != 0 ) ){
+	case 1 :
+		w->config_on = 0 ;
+		w->config_open = 0 ;
+		break ;
+	case 2 :
+		btn_config_keep() ;
+		break ;
 	}
-	old = b->cursor ;
-	if( ( sw_work[b->side].on | sw_work[b->side].rep ) & KEY_UP ) b->cursor -- ;
-	if( ( sw_work[b->side].on | sw_work[b->side].rep ) & KEY_DOWN ) b->cursor ++ ;
-	b->cursor = ( b->cursor + 10 ) % 10 ;
-	if( b->cursor == 6 && host_key_handheld() ) b->cursor = old < 6 ? 7 : 5 ;	/* past VIBRATE, the way it moved */
-#else
+	return ;
+#endif
+	STrPrint( b->side * 53 + 30, 40, b->side + 32, "PLAYER%d", b->side + 1 ) ;
 	if( port_peri[b->side]->support & ( PDD_DGT_TC | PDD_DGT_TZ ) ){
 		btn_config_line( b, 10, 8 ) ;
 		btn_config_line( b, 36, 2 ) ;
@@ -877,7 +859,6 @@ static void btn_config_pl( PAUSE_WORK *w, BTN_WORK *b )
 	if( ( sw_work[b->side].on | sw_work[b->side].rep ) & KEY_UP ) b->cursor -- ;
 	if( ( sw_work[b->side].on | sw_work[b->side].rep ) & KEY_DOWN ) b->cursor ++ ;
 	b->cursor = ( b->cursor + 10 ) % 10 ;
-#endif
 	if( old != b->cursor ) na_req( 1 ) ;
 	switch( b->cursor ){
 	case 0 :
@@ -939,15 +920,12 @@ static void btn_config_pl( PAUSE_WORK *w, BTN_WORK *b )
 	}
 	for( i = 0 ; i < 6 ; i ++ ){
 		mes = &pause_mes[b->key[i] + 20] ;
-		STrPrint( mes->x + BTN_COL( b->side ), mes->y + i * 4, mes->col + i, mes->mes ) ;
+		STrPrint( mes->x + b->side * 53, mes->y + i * 4, mes->col + i, mes->mes ) ;
 	}
 	mes = &pause_mes[b->vib + 32] ;
-#if defined( HOST_PORT ) && defined( __vita__ )
-	if( !host_key_handheld() )
-#endif
-	STrPrint( mes->x + BTN_COL( b->side ), mes->y, mes->col, mes->mes ) ;
+	STrPrint( mes->x + b->side * 53, mes->y, mes->col, mes->mes ) ;
 	mes = &pause_mes[b->com_time + 34] ;
-	STrPrint( mes->x + BTN_COL( b->side ), mes->y - BTN_UP( 7 ), mes->col, mes->mes ) ;
+	STrPrint( mes->x + b->side * 53, mes->y, mes->col, mes->mes ) ;
 }
 
 /*==============================================================*/
@@ -961,7 +939,7 @@ static void btn_config_move( PAUSE_WORK *w )
 		if( w->open_timer ) w->open_timer -- ;
 		else w->config_open ++ ;
 	} else {
-		STrPrint( 60, 34, 51, "BUTTON CONFIG." ) ;
+		STrPrint( 60, CFG_TITLE_Y, 51, "BUTTON CONFIG." ) ;
 		btn_config_pl( w, &btn_work[0] ) ;
 #if defined( HOST_PORT ) && defined( __vita__ )
 		if( !host_key_handheld() )

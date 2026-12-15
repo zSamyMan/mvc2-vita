@@ -28,12 +28,13 @@ static const char* const scheme_names[PM_SCHEMES] = { "VITA", "PS2", "GRIP", "PS
      GRIP  L assist 1, R assist 2; the rear's right PUNCH, its left KICK; the right stick up LIGHT, down HEAVY
      PSTV  (a DualShock) L1 assist 1, R1 assist 2, R2 PUNCH, L2 KICK; the right stick as VITA's */
 enum { J_LP, J_HP, J_LK, J_HK, J_A1, J_A2, J_PUNCH, J_KICK, J_LIGHT, J_HEAVY, J_ASSIST, J_START_LK };
+#define J_TAUNT J_START_LK  /* START + L.KICK: the taunt, SELECT's in every scheme */
 static const unsigned char presets[PM_SCHEMES][PM_SOURCES] = {
-    /*            sq    tri   cross circle L     R        rear L  rear R   up       down     L2      R2 */
-    [PM_VITA] = { J_LP, J_HP, J_LK, J_HK, J_A1, J_A2,    PM_OFF, PM_OFF,  J_PUNCH, J_KICK,  PM_OFF, PM_OFF },
-    [PM_PS2] = { J_LP, J_HP, J_LK, J_HK, J_A1, J_LIGHT, J_A2,   J_HEAVY, J_PUNCH, J_KICK,  J_A2,   J_HEAVY },
-    [PM_GRIP] = { J_LP, J_HP, J_LK, J_HK, J_A1, J_A2,    J_KICK, J_PUNCH, J_LIGHT, J_HEAVY, PM_OFF, PM_OFF },
-    [PM_PSTV] = { J_LP, J_HP, J_LK, J_HK, J_A1, J_A2,    PM_OFF, PM_OFF,  J_PUNCH, J_KICK,  J_KICK, J_PUNCH },
+    /*            sq    tri   cross circle L     R        rear L  rear R   up       down     L2      R2       SELECT */
+    [PM_VITA] = { J_LP, J_HP, J_LK, J_HK, J_A1, J_A2,    PM_OFF, PM_OFF,  J_PUNCH, J_KICK,  PM_OFF, PM_OFF,  J_TAUNT },
+    [PM_PS2] = { J_LP, J_HP, J_LK, J_HK, J_A1, J_LIGHT, J_A2,   J_HEAVY, J_PUNCH, J_KICK,  J_A2,   J_HEAVY, J_TAUNT },
+    [PM_GRIP] = { J_LP, J_HP, J_LK, J_HK, J_A1, J_A2,    J_KICK, J_PUNCH, J_LIGHT, J_HEAVY, PM_OFF, PM_OFF,  J_TAUNT },
+    [PM_PSTV] = { J_LP, J_HP, J_LK, J_HK, J_A1, J_A2,    PM_OFF, PM_OFF,  J_PUNCH, J_KICK,  J_KICK, J_PUNCH, J_TAUNT },
 };
 
 const char* pad_map_scheme_name(int scheme) {
@@ -93,13 +94,15 @@ static int scheme_named(const char* v) {
     return -1;
 }
 
-/* a mapping's line read: 12 characters, each a job (0-9, A, B) or none (C); 0 if it is not one */
+/* a mapping's line read: a character a source, each a job (0-9, A, B) or none (C); 0 if it is not one. One written
+   before SELECT was a source (12 characters) has SELECT's taunt */
 static int map_read(const char* v, unsigned char* out) {
-    int i;
-    if (v == NULL || strlen(v) != PM_SOURCES) {
+    int i, n;
+    if (v == NULL || ((n = (int)strlen(v)) != PM_SOURCES && n != PM_SELECT)) {
         return 0;
     }
-    for (i = 0; i < PM_SOURCES; i++) {
+    out[PM_SELECT] = J_TAUNT;
+    for (i = 0; i < n; i++) {
         int c = v[i];
         int j = c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'C' ? c - 'A' + 10 : c >= 'a' && c <= 'c' ? c - 'a' + 10 : -1;
         if (j < 0 || (i < PM_REAR_L && j == PM_OFF)) {
@@ -146,7 +149,8 @@ void pad_map_load(void) {
 static int mode = -1;   /* the bindings made: 1 the fights', 0 the menus' */
 
 static void bind(int fighting) {
-    static const unsigned char menus[PM_SOURCES] = { 0, 1, 2, 3, 4, 5, PM_OFF, PM_OFF, PM_OFF, PM_OFF, PM_OFF, PM_OFF };
+    static const unsigned char menus[PM_SOURCES] = { 0, 1, 2, 3, 4, 5, PM_OFF, PM_OFF, PM_OFF, PM_OFF, PM_OFF, PM_OFF,
+                                                     PM_OFF };
     input_map(0, fighting ? pad_map[0] : menus);
     input_map(1, fighting ? pad_map[1] : menus);
     mode = fighting;
@@ -181,14 +185,17 @@ void pad_map_save(void) {
 }
 
 void pad_map_save_changed(void) {
-    static unsigned char saved[2][6];
+    static unsigned char saved[2][PM_SOURCES];
+    static int saved_scheme[2];
     static int have;
     int side, i, same = have;
     for (side = 0; side < 2; side++) {
-        for (i = 0; i < 6; i++) {
+        for (i = 0; i < PM_SOURCES; i++) {
             same &= saved[side][i] == pad_map[side][i];
             saved[side][i] = pad_map[side][i];
         }
+        same &= saved_scheme[side] == pad_scheme[side];
+        saved_scheme[side] = pad_scheme[side];
     }
     if (!have) {
         have = 1;

@@ -53,6 +53,7 @@ static inline SDL_Gamepad* pad_open_added(const SDL_Event* e) {
 
 #define SDL_Gamepad SDL_GameController
 #define SDL_CloseGamepad SDL_GameControllerClose
+#define SDL_RumbleGamepad SDL_GameControllerRumble
 #define SDL_GetGamepadName SDL_GameControllerName
 #define SDL_GetGamepadButton SDL_GameControllerGetButton
 #define SDL_GetGamepadAxis SDL_GameControllerGetAxis

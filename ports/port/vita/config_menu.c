@@ -1873,18 +1873,18 @@ typedef struct {
     int source;
 } KC_LINE;
 #define KC_LEFT 3
-#define KC_RIGHT 9
+#define KC_RIGHT 10
 static const KC_LINE kc_left[KC_LEFT] = { { 55, 10, 15, PM_L }, { 50, 80, 143, KC_MOVE }, { 150, 315, 313, PM_REAR_R } };
 static const KC_LINE kc_right[KC_RIGHT] = {
     { 478, 10, 15, PM_R },      { 457, 82, 35, PM_SQUARE }, { 481, 58, 57, PM_TRIANGLE }, { 504, 82, 82, PM_CIRCLE },
     { 481, 105, 105, PM_CROSS }, { 466, 126, 126, PM_UP },  { 466, 164, 156, PM_DOWN },   { 484, 191, 190, KC_PAUSE },
-    { 380, 315, 316, PM_REAR_L }
+    { 458, 191, 214, PM_SELECT }, { 380, 315, 316, PM_REAR_L }
 };
 
 static const char* kc_word(int side, int source) {
     static const char* const jobs[PM_JOBS] = { "L.PUNCH", "H.PUNCH", "L.KICK", "H.KICK", "PARTNER A", "PARTNER B",
                                                "L.P+H.P", "L.K+H.K", "L.P+L.K", "H.P+H.K", "PARTNER A+B",
-                                               "START+L.K" };
+                                               "TAUNT" };
     if (source == KC_MOVE) {
         return "MOVE";
     }

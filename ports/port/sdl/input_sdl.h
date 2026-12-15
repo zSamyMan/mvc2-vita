@@ -9,14 +9,14 @@
 
 #include "naomi_input.h"
 
-enum { ACTIONS = 12, MAX_BINDINGS = 14 };   /* a button of the game's from up to 12 sources (pad_map.c) and its key */
+enum { ACTIONS = 12, MAX_BINDINGS = 18 };   /* a button of the game's from up to 13 sources (pad_map.c, L2 and R2 two ways) and its key */
 
 typedef struct {
     const char* name;
     uint32_t bit;           /* 0 for the coin */
 } INPUT_ACTION;
 
-enum { BIND_NONE, BIND_KEY, BIND_BUTTON, BIND_AXIS, BIND_TOUCH };  /* BIND_TOUCH (the Vita): the rear panel's upper left (0) or right (1) */
+enum { BIND_NONE, BIND_KEY, BIND_BUTTON, BIND_AXIS, BIND_TOUCH, BIND_JOY };  /* BIND_TOUCH (the Vita): the rear panel's upper left (0) or right (1); BIND_JOY (the Vita): a button of the pad's joystick by its number */
 
 typedef struct {
     int type;

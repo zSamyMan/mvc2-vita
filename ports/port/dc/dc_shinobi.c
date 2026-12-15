@@ -199,19 +199,34 @@ PDS_PERIPHERALINFO* pdGetPeripheralInfo(Uint32 port) {
     return pdGetPeripheral(port)->info;
 }
 
-Sint32 pdVibMxIsReady(Uint32 port) {
-    (void)port;
-    return 0;
+/* the vibration packs: one in each side's first socket (1 and 7, src/vib.c's vib_port), the side's pad's motors
+   (input_sdl.c: a PS TV's DualShock) */
+extern int input_rumble_ready(int side) __attribute__((weak));
+extern void input_rumble(int side, int strength) __attribute__((weak));
+
+static int vib_side(Uint32 port) {
+    return port % 6 == 1 && port < 12 ? (int)(port / 6) : -1;
 }
 
+Sint32 pdVibMxIsReady(Uint32 port) {
+    int side = vib_side(port);
+    return side >= 0 && input_rumble_ready != NULL && input_rumble_ready(side);
+}
+
+/* its power (-7 to 7, the sign its way of shaking) as the motors' strength */
 Sint32 pdVibMxStart(Uint32 port, PDS_VIBPARAM* param) {
-    (void)port;
-    (void)param;
+    int side = vib_side(port);
+    if (side >= 0 && input_rumble != NULL) {
+        input_rumble(side, param->power);
+    }
     return 0;
 }
 
 Sint32 pdVibMxStop(Uint32 port) {
-    (void)port;
+    int side = vib_side(port);
+    if (side >= 0 && input_rumble != NULL) {
+        input_rumble(side, 0);
+    }
     return 0;
 }
 

@@ -954,6 +954,11 @@ void net_gekko_close(void) {
     ng_session = 0;
 }
 
+/* the side this console plays in a session (its pad's vibration, input_sdl.c), -1 when none */
+int vita_gekko_local_side(void) {
+    return ng != NULL ? ng_local : -1;
+}
+
 int vita_gekko_net_on(void) {
 #ifdef MVC2_PC_GUEST
     if (ng_replay) {

@@ -9,9 +9,9 @@
 #ifndef PAD_MAP_H
 #define PAD_MAP_H
 
-/* the sources: the first six the game's own lines (its pad's X, Y, A, B, L and R) */
+/* the sources: the first six the game's own lines (its pad's X, Y, A, B, L and R); SELECT on both consoles */
 enum { PM_SQUARE, PM_TRIANGLE, PM_CROSS, PM_CIRCLE, PM_L, PM_R, PM_REAR_L, PM_REAR_R, PM_UP, PM_DOWN, PM_L2, PM_R2,
-       PM_SOURCES };
+       PM_SELECT, PM_SOURCES };
 
 /* the jobs: the game's (L.PUNCH, H.PUNCH, L.KICK, H.KICK, PARTNER-A, PARTNER-B, PUNCH, KICK, LIGHT, HEAVY, ASSIST,
    START + L.KICK), then none */
@@ -33,8 +33,8 @@ void pad_map_apply(void);
 void pad_map_frame(int fighting);
 /* BUTTON_MAP, BUTTON_MAP2, CONTROL_SCHEME and RIGHT_STICK set from the mappings and written to env.txt */
 void pad_map_save(void);
-/* the same, and the bindings made again, when the game's six lines changed since the last call (the pause's
-   BUTTON CONFIG, which keeps its lines each change: its first call, as it opens, only notes them) */
+/* the same, and the bindings made again, when the mappings changed since the last call (the pause's BUTTON CONFIG,
+   which keeps its lines each change: the first call only notes them) */
 void pad_map_save_changed(void);
 /* the schemes this console offers, in their order on the menus */
 int pad_map_schemes(const int** list);

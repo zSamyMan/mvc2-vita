@@ -362,10 +362,15 @@ static uint32_t touch_menu_bits(void) {
  */
 void input_map(int pl, const unsigned char* jobs) {
     enum { LP = 4, HP, A1, LK, HK, A2, START };
-    static const BINDING source[12] = {
+    static const BINDING source[13] = {
         BUTTON(WEST), BUTTON(NORTH), BUTTON(SOUTH), BUTTON(EAST), BUTTON(LEFT_SHOULDER), BUTTON(RIGHT_SHOULDER),
         TOUCH(0), TOUCH(1), AXIS(RIGHTY, -1), AXIS(RIGHTY, 1), AXIS(LEFT_TRIGGER, 1), AXIS(RIGHT_TRIGGER, 1),
+        BUTTON(BACK),
     };
+    /* L2 and R2 also as buttons: SDL's PS Vita joystick has them as its 12th and 13th (SCE_CTRL_L2, R2) besides the
+       triggers' axes, which are only the pressure a pad reports (none in Vita3K, a DualShock 3's only when pressed
+       past half) */
+    static const BINDING also[13] = { [10] = { BIND_JOY, 12, 0 }, [11] = { BIND_JOY, 13, 0 } };
     /* the game's buttons each job presses: L.PUNCH, H.PUNCH, L.KICK, H.KICK, PARTNER-A, PARTNER-B, PUNCH, KICK,
        LIGHT, HEAVY, ASSIST, START + L.KICK */
     static const signed char job_actions[12][2] = {
@@ -385,13 +390,16 @@ void input_map(int pl, const unsigned char* jobs) {
             put(pl, a, key_defaults[pl][a]);
         }
     }
-    for (s = 0; s < 12; s++) {
+    for (s = 0; s < 13; s++) {
         if (jobs[s] >= 12) {
             continue;
         }
         for (k = 0; k < 2; k++) {
             if (job_actions[jobs[s]][k] >= 0) {
                 put(pl, job_actions[jobs[s]][k], source[s]);
+                if (also[s].type != BIND_NONE) {
+                    put(pl, job_actions[jobs[s]][k], also[s]);
+                }
             }
         }
         if (pl == 0 && source[s].type == BIND_TOUCH) {
@@ -406,6 +414,8 @@ int input_held(int pl, const BINDING* b) {
 #ifdef __vita__
     case BIND_TOUCH:
         return pl == 0 && b->code >= 0 && b->code < 2 && rear_zone[b->code];
+    case BIND_JOY:
+        return pads[pl] != NULL && SDL_JoystickGetButton(SDL_GameControllerGetJoystick(pads[pl]), b->code);
 #endif
     case BIND_KEY:
         return key_held(b->code);
@@ -466,4 +476,47 @@ void input_read(HOST_INPUT* in) {
         in->coin = 0;
     }
 #endif
+}
+
+/* a side's vibration (dc_shinobi.c's vibration packs): a PS TV's DualShock's motors, a handheld having none; in a
+   session this console's pad, for its own side only */
+#ifdef __vita__
+int vita_pstv(void);
+int vita_gekko_local_side(void);
+#endif
+
+static SDL_Gamepad* rumble_pad(int side) {
+#ifdef __vita__
+    int local;
+    if (!vita_pstv()) {
+        return NULL;
+    }
+    local = vita_gekko_local_side();
+    if (local >= 0) {
+        return side == local ? pads[0] : NULL;
+    }
+#endif
+    return side >= 0 && side < 2 ? pads[side] : NULL;
+}
+
+int input_rumble_ready(int side) {
+    return rumble_pad(side) != NULL;
+}
+
+/* strength 0 (stopped) to 7, the pack's; the game stops it when its time is up (two seconds at most, should it not) */
+void input_rumble(int side, int strength) {
+    SDL_Gamepad* pad = rumble_pad(side);
+    Uint16 big, small;
+    if (pad == NULL) {
+        return;
+    }
+    if (strength < 0) {
+        strength = -strength;
+    }
+    if (strength > 7) {
+        strength = 7;
+    }
+    big = (Uint16)(strength * 0xffff / 7);
+    small = strength >= 5 ? 0xffff : 0;     /* the small motor (a DualShock 3's on or off) for the strong ones */
+    SDL_RumbleGamepad(pad, big, small, strength ? 2000 : 0);
 }
