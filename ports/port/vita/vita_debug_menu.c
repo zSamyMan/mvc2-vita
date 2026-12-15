@@ -57,7 +57,11 @@ int host_dbg_stage(void) {
             port_dbg_stage = atoi(e);
         }
     }
+#ifdef MVC2_HUNT
+    return port_dbg_stage;      /* a replay's, for pictures of a stage (VITA/pc-guest/cenarios.sh) */
+#else
     return vita_net_active() ? -1 : port_dbg_stage;
+#endif
 }
 
 void host_dbg_report(int task, int scene, int stage, int fight) {

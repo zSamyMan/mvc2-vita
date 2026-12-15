@@ -178,9 +178,17 @@ int vita_state_resim(void) {
 
 extern int rd_discard;  /* render/rd.c: the frame's drawing dropped (its models not even turned and lit) */
 
+#ifdef MVC2_PC_GUEST
+int vita_pc_guest_hiding(void);      /* pc_guest.c */
+#endif
+
 static void resim_set(int on) {
     resim = on;
+#ifdef MVC2_PC_GUEST
+    rd_discard = on || vita_pc_guest_hiding();
+#else
     rd_discard = on;
+#endif
 }
 
 /* ---- the port's statics the game reads ---- */
@@ -652,6 +660,11 @@ int vita_state_live(int on) {
 static SNAP* snap_of(uint32_t frame) {
     SNAP* s = &snaps[frame % SNAPS];
     return s->valid && s->frame == frame ? s : NULL;
+}
+
+/* the game's thread, once a frame's end was kept (-1 before) */
+SceUID vita_state_game_thread(void) {
+    return live_on && have_ctx ? stack_owner : -1;
 }
 
 int vita_state_live_has(uint32_t frame) {
@@ -1259,6 +1272,15 @@ static uint32_t snd_pass;               /* each taking back's run again its own 
 int vita_state_sound(uint32_t request) {
     uint32_t f = host_frame();
     int i, k = (int)(f % SND_FRAMES);
+#ifdef MVC2_PC_GUEST
+    {
+        extern int pc_guest_net_ops(void);
+        extern void vita_gekko_disc_op(void);
+        if (pc_guest_net_ops()) {
+            vita_gekko_disc_op();       /* a test: the frame waits or is given up here, as at a file */
+        }
+    }
+#endif
     if (!live_on) {
         return 1;
     }

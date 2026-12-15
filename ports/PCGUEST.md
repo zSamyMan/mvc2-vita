@@ -49,3 +49,15 @@ What it doesn't show: Wi-Fi between two consoles, AdHoc, a second Vita's speed, 
   (`set07_00.c`). The game's locals now start at 0 (`-ftrivial-auto-var-init=zero`, `CMakeLists.txt`).
 - `pc-guest/cacar.sh [PAIRS]` looks for more of these: each session in `caca/s` (recorded, or made up by
   `sintetica.py`) run by two copies of the guest at different addresses (`MVC2_HUNT`), their sums held frame by frame.
+
+## Rollback tests (2026-12-14)
+
+- `pc-guest/rollback.sh SECONDS NETCODE LAG JITTER [MASH FRAMES OPS]`: two guests of the current source (`caca/build-a`
+  and `-b`, built with `ninja` first; the service stopped) against each other, in `caca/rb-host` and `caca/rb-conv`.
+  Their `pc_net.txt` holds the netcode (1 rollback AUTO, 17/33/49/65 with the DELAY box 0–3, 0 delay-based), each
+  message held LAG ms + up to JITTER, MASH random buttons for 1..MASH frames in a fight, the session's end at FRAMES,
+  OPS 1 each sound request taken as a disc operation (waits and frames given up).
+- `pc-guest/rollbacks.sh` < lines of those values: each session, then the guest side's record run again without a
+  rollback (`caca/um.sh`); `caca/rollbacks.txt`. The host's record has no card and can't be run again.
+- The hidden frames' pacing catches up after a wait; a hold moves it on by a frame (`pc_guest_held`).
+- `cenarios.sh FOLDER [STAGES]` and `parede.py`: each stage photographed at both walls (WIDE checks).

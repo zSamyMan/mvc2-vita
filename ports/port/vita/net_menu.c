@@ -191,12 +191,12 @@ static const char* help_of(const SHOWN* s, const ROW* r, int n) {
                                                   "they come, instead of the game waiting. The host's choice is used."
                                                 : "Delay-based netcode: the controls wait a few frames for the other "
                                                   "console's. The host's choice is used.")
-               : id == M_DELAY ? (s->delay_box < 0 ? "AUTO: the delay from the ping, rollback covering what's late. "
-                                                     "Lower is more responsive and rolls back more. The host's is used."
-                                  : s->delay_box == 0 ? "0: pure rollback, no delay: every late control is guessed and put "
-                                                        "right. Most responsive. The host's is used."
-                                                      : "The frames of delay, rollback covering the rest. Lower is more "
-                                                        "responsive and rolls back more. The host's is used.")
+               : id == M_DELAY ? (s->delay_box < 0 ? "AUTO: the delay from the ping, less the 2 frames that rollback "
+                                                     "covers in a fight. The host's is used."
+                                  : s->delay_box == 0 ? "0: no delay, rollback covering up to 2 frames. Raised by itself "
+                                                        "when the ping asks for more. The host's is used."
+                                                      : "The frames of delay, rollback covering up to 2 more. Raised by "
+                                                        "itself when the ping asks for more. The host's is used.")
                : id == M_FRAMES ? "Show the ping and the netcode's frames (delay, rollback) between the two hyper gauges "
                                   "in the fight."
                                 : "Return to the main menu.";

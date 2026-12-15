@@ -29,6 +29,9 @@ compression.h, session/game_session.h):
   dropped the next input).
 - gekko_newest_input: the newest frame a remote player's inputs are in for, read only (the port counts short stops
   in the other side's input with it).
+- gekko_incorrect_frame: the earliest frame run on a wrong guess and not rolled back yet, read only (the port asks in
+  the middle of a frame that is about to touch the disc).
+- Without limited saving a health check goes out for one frame in 16 (every frame), as with it.
 - INPUT_RETRY_INTERVAL is 30 ms (200): both sides stopped for lost inputs go on sooner (inputs already sent go again
   only while there is no new frame to send, so nothing more is sent in a session that runs).
 - include/private/gekko_types.h: the 32-bit types are int and unsigned int, which newlib's int32_t (long) isn't.

@@ -288,6 +288,11 @@ f32 Gekko::GameSession::FramesAhead()
     return ahead;
 }
 
+i32 Gekko::GameSession::IncorrectFrame()
+{
+    return _started ? _sync.GetMinIncorrectFrame() : -1;
+}
+
 void Gekko::GameSession::NetworkStats(i32 player, GekkoNetworkStats* stats)
 {
     std::vector<std::unique_ptr<Player>>* current = &_msg.remotes;
@@ -520,6 +525,11 @@ void Gekko::GameSession::SendSessionHealthCheck()
         }
 
         if (confirmed <= _last_sent_healthcheck) {
+            return;
+        }
+
+        // one frame in HEALTH_CHECK_INTERVAL, as with limited saving: every frame is seen here in turn.
+        if (confirmed % HEALTH_CHECK_INTERVAL != 0) {
             return;
         }
 

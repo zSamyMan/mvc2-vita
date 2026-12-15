@@ -282,12 +282,13 @@ void nlWaitVSync(void) {
     x87_check();
 #ifdef MVC2_PC_GUEST
     extern int vita_pc_guest_hidden(void);      /* vita/pc_guest.c: a frame not drawn, its time waited out */
-    if (vita_pc_guest_hidden()) {
-        rd_begin_frame();
-    } else
 #endif
     if (vita_state_resim != NULL && vita_state_resim()) {
         rd_begin_frame();       /* its triangles dropped: the frame is run again only for its state */
+#ifdef MVC2_PC_GUEST
+    } else if (vita_pc_guest_hidden()) {
+        rd_begin_frame();
+#endif
     } else {
         nl_tex_frame();
         host_present();
@@ -298,6 +299,18 @@ void nlWaitVSync(void) {
     coro_switch(host_coro);
     if (vita_state_after_switch != NULL) {
         vita_state_after_switch();
+    }
+}
+
+/* the frame being run given up where it stands (vita/net_gekko.c: run on a guess that came out wrong): the game's
+   thread gives way and goes on only from a save put back */
+void board_frame_drop(void) {
+    rd_begin_frame();
+    for (;;) {
+        coro_switch(host_coro);
+        if (vita_state_after_switch != NULL) {
+            vita_state_after_switch();
+        }
     }
 }
 

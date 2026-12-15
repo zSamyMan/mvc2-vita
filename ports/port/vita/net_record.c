@@ -82,7 +82,7 @@ void net_rec_open(uint32_t session, int host, int delay) {
 void net_rec_frame(unsigned f, uint32_t pads, uint32_t sum, uint32_t part) {
     REC_FRAME* r;
     REC_PART* p;
-    if (!on || f != count) {
+    if (!on || f > count) {       /* one before the last: run again after a rollback, and those after it will be */
         return;
     }
 #ifdef MVC2_PC_GUEST
@@ -95,7 +95,7 @@ void net_rec_frame(unsigned f, uint32_t pads, uint32_t sum, uint32_t part) {
     p = &parts[f % PARTS];
     p->frame = f;
     p->n = vita_net_part_words(f, p->w, PART_WORDS);
-    count++;
+    count = f + 1;
 }
 
 void net_rec_desync(unsigned f, uint32_t here, uint32_t there) {

@@ -1325,11 +1325,19 @@ void gdFsFinish(void) {
 /* the game's opens, closes and reads of the disc (and dc_adx.c's song starts and stops), counted: a frame with one
    is one a rollback must not run again (vita/net_gekko.c), as the port's side of them isn't in a save */
 unsigned dc_disc_ops;
+void vita_gekko_disc_op(void) __attribute__((weak));   /* vita/net_gekko.c: a session's frame run on a guess waits here */
+
+void dc_disc_op(void) {
+    if (vita_gekko_disc_op) {
+        vita_gekko_disc_op();       /* may not return: the frame given up before it touches the disc */
+    }
+    dc_disc_ops++;
+}
 
 GDFS gdFsOpen(const char* fname, void* dirrec) {
     int i;
     (void)dirrec;
-    dc_disc_ops++;
+    dc_disc_op();
     for (i = 0; i < GD_MAX_OPEN; i++) {
         if (files[i].f == NULL) {
             GDFS gd = &files[i];
@@ -1388,7 +1396,7 @@ GDFS gdFsOpen(const char* fname, void* dirrec) {
 }
 
 void gdFsClose(GDFS gd) {
-    dc_disc_ops++;
+    dc_disc_op();
     async_wait(gd);
 #ifdef __vita__
     if (gd == due_gd) {
@@ -1537,7 +1545,7 @@ static void read_sectors(GDFS gd, Sint32 nsct, void* buf) {
 }
 
 Sint32 gdFsRead(GDFS gd, Sint32 nsct, void* buf) {
-    dc_disc_ops++;
+    dc_disc_op();
     if (gd == NULL || gd->f == NULL) {
         return -1;
     }
@@ -1568,7 +1576,7 @@ Sint32 gdFsRead(GDFS gd, Sint32 nsct, void* buf) {
 }
 
 Sint32 gdFsReqRd32(GDFS gd, Sint32 nsct, void* buf) {
-    dc_disc_ops++;
+    dc_disc_op();
     if (gd == NULL || gd->f == NULL) {
         return -1;
     }
@@ -1636,6 +1644,7 @@ Sint32 gdFsReqRd32(GDFS gd, Sint32 nsct, void* buf) {
 /* moves to a sector: from the file's start (origin 0), from where it is (1) or from its end (2) (the ADX player) */
 Sint32 gdFsSeek(GDFS gd, Sint32 offset, Sint32 origin) {
     long base;
+    dc_disc_op();
     if (gd == NULL || gd->f == NULL) {
         return -1;
     }

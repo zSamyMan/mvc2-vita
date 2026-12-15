@@ -111,6 +111,11 @@ int gekko_newest_input(GekkoSession* session, int player)
     return session->NewestInput(player);
 }
 
+int gekko_incorrect_frame(GekkoSession* session)
+{
+    return session->IncorrectFrame();
+}
+
 int gekko_spectator_buffered_frames(GekkoSession* session)
 {
     return session->SpectatorBufferedFrames();

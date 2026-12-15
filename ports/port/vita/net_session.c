@@ -46,7 +46,8 @@ void ADXT_Stop(void* adxt);
 void pdInitPeripheral(int32_t logic, void* recvbuf, void* sendbuf);  /* dc_shinobi.c */
 
 /* net_gekko.c: the session's frames */
-void net_gekko_open(int host, uint32_t session, int delay);
+void net_gekko_open(int host, uint32_t session, int delay, int rollback, int box);
+int net_gekko_delay(void);
 void net_gekko_close(void);
 int net_gekko_ping_ms(void);
 
@@ -62,10 +63,10 @@ static char end_why[64];
 static int fast;                        /* the program started again: straight to the mode menu (net_hooks.h) */
 static int conn_lost;                   /* the session ended by the other console gone: the CONNECTION LOST screen */
 
-/* the netcode: the ONLINE boxes (net_menu.c) and the session's (the host's choice). The session plays delay-based
-   whatever the NETCODE box says, for now: GekkoNet's rollback comes once its saves cost less (ports/GEKKONET.md) */
+/* the netcode: the ONLINE boxes (net_menu.c) and the session's (the host's choice) */
 static int want_rollback, want_frames, want_delay = -1;     /* want_delay: the DELAY box, -1 AUTO */
 static int frames_shown;
+static int session_netcode;                /* as vita_net_rollback_wanted gives it: the host's */
 
 void vita_net_set_netcode(int rb, int shown, int delay_box) {
     want_rollback = rb, want_frames = shown, want_delay = delay_box;
@@ -77,9 +78,7 @@ int vita_net_rollback_wanted(void) {
 }
 
 void net_session_netcode(int rb, int online) {
-    if (rb & 1) {
-        host_log("net: the host asked for rollback: the session plays delay-based (rollback comes later)");
-    }
+    session_netcode = rb;
     frames_shown = online && want_frames;
 }
 
@@ -106,9 +105,9 @@ const char* vita_net_hud_text(void) {
         ping_shown_at = host_frame();
     }
     if (ping_shown < 0) {
-        snprintf(text, sizeof text, "PING --  DELAY %d", delay);
+        snprintf(text, sizeof text, "PING --  DELAY %d", net_gekko_delay());
     } else {
-        snprintf(text, sizeof text, "PING %dms  DELAY %d", ping_shown, delay);
+        snprintf(text, sizeof text, "PING %dms  DELAY %d", ping_shown, net_gekko_delay());
     }
     return text;
 }
@@ -119,7 +118,7 @@ int net_session_state(void) {
 
 #ifdef MVC2_PC_GUEST
 int vita_net_delay(void) {      /* pc_guest.c */
-    return delay;
+    return net_gekko_delay();
 }
 #endif
 
@@ -178,6 +177,7 @@ void net_session_end(const char* why) {
    the HUD's ping and delay shown */
 void net_session_loopback(int frames_ahead) {
     frames_shown = 1;
+    session_netcode = vita_net_rollback_wanted();
     net_session_begin(1, (uint32_t)sceKernelGetProcessTimeWide() | 1u, (uint32_t)time(NULL), host_unlock, frames_ahead,
                       NULL);
 }
@@ -275,7 +275,7 @@ void vita_net_before_frame(void) {
     nl_random_next = 1;
     pdInitPeripheral(0, NULL, NULL);
     if (restart_session) {
-        net_gekko_open(host, session, delay);
+        net_gekko_open(host, session, delay, session_netcode & 1, (session_netcode >> 4 & 7) - 1);
     }
 }
 

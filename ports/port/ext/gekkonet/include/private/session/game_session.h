@@ -42,6 +42,8 @@ namespace Gekko {
         f32 FramesAhead() override;
         i32 NewestInput(i32 player) override;
 
+        i32 IncorrectFrame() override;
+
         void NetworkStats(i32 player, GekkoNetworkStats* stats) override;
 
         void RollbackStats(GekkoRollbackStats* stats) override;

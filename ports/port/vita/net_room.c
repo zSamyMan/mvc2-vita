@@ -35,6 +35,9 @@
 #include "net_proto.h"
 #include "net_room.h"
 #include "net_session.h"
+#ifdef MVC2_PC_GUEST
+#include "pc_guest.h"
+#endif
 
 #define MAGIC NET_MAGIC
 #define VERSION NET_VERSION
@@ -244,14 +247,18 @@ static int sync_start_host(uint64_t t) {
     sync.clock = (uint32_t)time(NULL);
     sync.unlock = host_unlock;
     sync.rollback = vita_net_rollback_wanted();
+#ifdef MVC2_PC_GUEST
+    sync.rollback = pc_guest_net_rollback();
+#endif
     /* the frames between a control's reading and its frame, from the slow round trips (net_room_delay_for): 2 on
        AdHoc and a quiet network, more over the internet */
     {
         int rtt = view.ping_worst_ms >= 0 ? view.ping_worst_ms : view.ping_ms >= 0 ? view.ping_ms : 20;
+#ifdef MVC2_PC_GUEST
+        rtt += (int)(pc_guest_net_rtt());       /* a test's made-up distance */
+#endif
         sync.delay = net_room_delay_for(rtt);
-        if ((sync.rollback & 1) && (sync.rollback >> 4) != 0) {
-            sync.delay = (sync.rollback >> 4) - 1;      /* the DELAY box's (0 to 3), rollback covering the rest */
-        }
+        /* with the rollback this is the delay outside the fights; in one, net_gekko.c's, from this and the DELAY box */
     }
     f = fopen(card_path(1), "rb");
     sync.card = f != NULL && fread(sync.bytes, NET_CARD_BYTES, 1, f) == 1;
@@ -576,9 +583,7 @@ static int net_main(SceSize args, void* argp) {
                 }
                 sync.id = p->session, sync.clock = p->clock, sync.unlock = p->unlock, sync.card = p->card;
                 sync.rollback = p->netcode;
-                sync.delay = p->delay >= ((sync.rollback & 1) ? 0 : NET_DELAY_MIN) && p->delay <= NET_DELAY_MAX
-                                 ? p->delay
-                                 : NET_DELAY_MIN;
+                sync.delay = p->delay >= NET_DELAY_MIN && p->delay <= NET_DELAY_MAX ? p->delay : NET_DELAY_MIN;
                 sync.since = sync.progress_at = t;
                 if (!sync.card) {
                     sync.ready = sync_card_write();

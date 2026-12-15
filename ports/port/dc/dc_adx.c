@@ -798,10 +798,10 @@ void ADXT_Pause(ADXT adxt, Sint32 sw) {
 }
 
 /* the file opened and its header read with the player stopped, so with the sound thread off it */
-extern unsigned dc_disc_ops;   /* dc_gd.c */
+void dc_disc_op(void);          /* dc_gd.c */
 
 void ADXT_StartFname(ADXT adxt, char* fname) {
-    dc_disc_ops++;
+    dc_disc_op();
     if (adxt == NULL) {
         return;
     }
@@ -853,7 +853,7 @@ void ADXT_StartFname(ADXT adxt, char* fname) {
 void ADXT_Stop(ADXT adxt) {
     if (adxt != NULL) {
         if (__atomic_load_n(&adxt->stat, __ATOMIC_ACQUIRE) != ADXT_STAT_STOP) {
-            dc_disc_ops++;      /* a song stopped (a stop of none changes nothing) */
+            dc_disc_op();      /* a song stopped (a stop of none changes nothing) */
         }
         FILL_LOCK();
         if (adxt->stat == ADXT_STAT_PLAYING && getenv("MVC2_SNDLOG")) {

@@ -36,6 +36,13 @@ int pc_guest_replay_pads(unsigned f, uint32_t* pads);
 void pc_guest_replay_sum(unsigned f, uint32_t sum);
 void pc_guest_replay_over(void);
 
+/* net_room.c's and net_gekko.c's: pc_net.txt, a test's netcode and made-up distance */
+int pc_guest_net_rollback(void);
+int pc_guest_net_rtt(void);
+int pc_guest_net_ops(void);
+void pc_guest_held(void);
+uint64_t pc_guest_net_lag_us(void);
+
 /* main_sdl.c's: each frame, before the session's step, and before the game's frame */
 
 void pc_guest_rooms(void);

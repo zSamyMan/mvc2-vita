@@ -254,6 +254,32 @@ Cada fase termina com uma build testável e um critério de saída medido no log
   - custo médio da correção: cerca de 1,1 + 2,6 ms por quadro; 3 quadros já encostam nos 16,7 ms.
 - **Depois:** fase 6 nos dois consoles (só o estresse local foi validado) e fase 8.
 
+## Situação em 2026-12-14: rollback de até 2 quadros na sessão real (fase 5)
+
+- **Escolha do host:** NETCODE em ROLLBACK. O `delay` do NET_SESSION continua sendo o atraso inteiro pedido pelo ping
+  (`net_room_delay_for`). Na luta, cada lado usa esse atraso menos 2 quadros, no mínimo 1 em AUTO; a caixa DELAY
+  (0–3) fixa outro valor, mas nunca abaixo desse piso. Fora da luta (menus, carregamentos) o jogo roda por atraso,
+  com o atraso inteiro. Cada lado troca o próprio atraso e a janela de predição quando quer
+  (`gekko_set_local_delay`, `gekko_set_input_prediction_window`).
+- **Na luta:** 120 quadros com o anel ligado para aprender a RAM, depois janela 2. O save só acontece antes de um
+  quadro rodado com palpite. Quando os controles chegam diferentes do palpite, o load volta ao quadro anterior ao
+  primeiro errado, e os quadros seguintes rodam de novo sem desenho. O anel desliga 60 quadros depois que as barras
+  somem.
+- **Disco:** um quadro com palpite que vai abrir, ler ou fechar um arquivo, ou iniciar ou parar uma música, espera
+  ali pelos controles (`vita_gekko_disc_op`, chamada por `dc_disc_op`). Se o palpite estava certo, segue; se estava
+  errado, o quadro é abandonado na hora (`board_frame_drop`) e roda de novo depois do load. Com uma leitura pendente
+  não há palpite, e nos 20 quadros depois do disco volta o atraso inteiro.
+- **Somas:** as partes da soma rolante voltam com o load, e o registro reescreve os quadros refeitos. O GekkoNet,
+  sem `limited_saving`, manda a checagem de saúde de 1 quadro em 16 (antes era todo quadro) e só de quadros
+  confirmados. Novo `gekko_incorrect_frame`.
+- **Ritmo:** com palpites, segura um quadro a partir de 0,5 quadro à frente, e solta um quadro inteiro depois de 3
+  esperas seguidas.
+- **Teste no PC:** `pc-guest/rollback.sh` e `rollbacks.sh` (ver PCGUEST.md). Em 6 sessões de convidado contra
+  convidado, com 8 a 70 ms (+ variação), botões aleatórios e operações de disco falsas, houve 0 dessincronias. A
+  repetição sem rollback dos controles gravados deu 0 quadros diferentes. Numa sessão de 15.000 quadros: 2.888
+  quadros com palpite, 296 voltas e 44 quadros abandonados no disco. No emulador, o load leva cerca de 0,06 ms e o
+  quadro refeito cerca de 2,3 ms. Falta o teste com o Vita.
+
 ## O que o 3DS do upstream ensina (2026-12-11)
 
 O 3DS **não faz rollback**. O `ctr_net.c` declara `lockstep = 1` e o `3DS.md` diz: "rollback costs more than a

@@ -66,6 +66,53 @@ static int hosting(void) {
     return on;
 }
 
+/* ---- a test's netcode and distance: ux0:data/mvc_2/pc_net.txt, "NETCODE LAG JITTER MASH FRAMES OPS" ----
+
+   NETCODE as the host's NET_SESSION has it (1 rollback, + 16 * (the DELAY box + 1)); each GekkoNet message from the
+   other side is kept LAG ms, and up to JITTER more. MASH not 0: in a fight, buttons and the stick at random for 1 to
+   MASH frames each, for as many wrong guesses as can be. FRAMES: the session ends there (its record is
+   written). OPS 1: each sound asked for stands for a file opened (net_gekko.c's vita_gekko_disc_op). Without the file: delay-based, no distance (a console's host
+   says its own netcode, and the guest follows). */
+
+static int net_test[6], net_test_read;
+
+static void net_test_look(void) {
+    FILE* f;
+    if (net_test_read) {
+        return;
+    }
+    net_test_read = 1;
+    f = fopen("ux0:data/mvc_2/pc_net.txt", "r");
+    if (f != NULL) {
+        if (fscanf(f, "%d %d %d %d %d %d", &net_test[0], &net_test[1], &net_test[2], &net_test[3],
+                   &net_test[4], &net_test[5]) < 1) {
+            net_test[0] = 0;
+        }
+        fclose(f);
+        host_log("guest: a test's netcode %d, %d ms away (up to %d more)", net_test[0], net_test[1], net_test[2]);
+    }
+}
+
+int pc_guest_net_rollback(void) {
+    net_test_look();
+    return net_test[0];
+}
+
+int pc_guest_net_ops(void) {
+    net_test_look();
+    return net_test[5];
+}
+
+int pc_guest_net_rtt(void) {
+    net_test_look();
+    return 2 * net_test[1] + net_test[2];
+}
+
+uint64_t pc_guest_net_lag_us(void) {
+    net_test_look();
+    return (uint64_t)net_test[1] * 1000u + (net_test[2] > 0 ? pc_guest_random() % ((unsigned)net_test[2] * 1000u) : 0);
+}
+
 /* ---- a recorded session run again ----
 
    ux0:data/mvc_2/replay.bin (a sessao_<session>.bin, or one with the console's last frames joined: desync.py) and
@@ -536,8 +583,17 @@ extern int rd_discard;      /* render/rd.c */
 void nl_tex_frame(void);    /* nl/nl_tex.c */
 static int hide;
 
+int vita_pc_guest_hiding(void) {
+    return hide != 0;
+}
+
+static uint64_t next;           /* when the next hidden frame ends */
+
+void pc_guest_held(void) {      /* net_gekko.c: a frame let go to fall level with the other side */
+    next = next != 0 ? next + 16683 : 0;
+}
+
 int vita_pc_guest_hidden(void) {    /* naomi_board.c, at the frame's end */
-    static uint64_t next;
     uint64_t t;
     if (!hide) {
         next = 0;
@@ -570,6 +626,34 @@ static void view(int session) {
     }
     n++;
     hide = rd_discard = session && (every == 0 || n % (unsigned)every != 0);
+#ifdef MVC2_HUNT
+    {
+        /* pc_shots.txt (cenarios.sh): the session's frames a picture is taken of, the 40 before each drawn */
+        extern int rd_gpu_tl;       /* the models by the CPU: the emulator gets the WIDE widening of vs_tl_src wrong left of the middle */
+        static int at[64], shots = -1, i;
+        static unsigned s;
+        if (shots < 0) {
+            FILE* f = fopen("ux0:data/mvc_2/pc_shots.txt", "r");
+            shots = 0;
+            while (f != NULL && shots < 64 && fscanf(f, "%d", &at[shots]) == 1) {
+                shots++;
+            }
+            if (f != NULL) {
+                fclose(f);
+            }
+        }
+        s = session ? s + 1 : 0;
+        for (i = 0; session && i < shots; i++) {
+            if ((int)s > at[i] - 40 && (int)s < at[i] + 20) {
+                hide = rd_discard = 0, rd_gpu_tl = 0;
+                if ((int)s == at[i]) {
+                    host_log("foto %d", i);     /* the screen still for 4 s: taken from outside (glReadPixels is black there) */
+                    sceKernelDelayThread(4000000);
+                }
+            }
+        }
+    }
+#endif
 }
 
 void pc_guest_pad(uint32_t* player1) {
@@ -586,6 +670,10 @@ void pc_guest_pad(uint32_t* player1) {
         return;
     }
     frame++;
+    net_test_look();
+    if (net_test[4] > 0 && frame == (unsigned)net_test[4]) {
+        net_session_end("the test is over");
+    }
     if (selecting) {
         fought = 0;
         /* the stage (step 2) is the host's to choose */
@@ -595,6 +683,15 @@ void pc_guest_pad(uint32_t* player1) {
         static unsigned since;
         int on;
         sw = fight_pad(&on);
+        if (on && net_test[3] > 0) {
+            static unsigned mash;
+            static int left;
+            if (left-- <= 0) {
+                mash = pc_guest_random() & pc_guest_random() & (LEVER | BUTTONS);
+                left = pick(net_test[3]);
+            }
+            sw = mash;
+        }
         since = on ? 0 : since + 1;
         fought |= on;
         if (!on && fought && since % 240 > 236) {

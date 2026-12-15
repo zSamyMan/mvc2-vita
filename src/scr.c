@@ -406,12 +406,12 @@ Float scr_wide_screen_dx( void )
    the wider screen's side: with the camera drawn with (the eye as scr_matrix_set has it) */
 extern void host_wide_stage( int on, Float xe, Float ez ) ;
 extern void host_stage_draw( int on ) ;		/* rd.c: the fight's stage models drawn (the Vita's GPU turns those) */
-/* only the stages whose models end short of the wider screen: the desert (1, 10), the swamp (4), the cave (5, 14) and
-   the clock tower (6, 15). The others keep their shapes (Abyss's, 8: his core, a sphere among the stage's objects,
+/* only the stages whose models end short of the wider screen, each with its other look: the desert (1, 10), the swamp
+   (4, 13), the cave (5, 14) and the clock tower (6, 15). The others keep their shapes (Abyss's, 8: his core, a sphere among the stage's objects,
    was drawn 12% wider, an ellipse) */
 void scr_wide_stage( int on )
 {
-	static const Uint8 widened[17] = { 0, 1, 0, 0, 1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0 } ;
+	static const Uint8 widened[17] = { 0, 1, 0, 0, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1, 0 } ;
 	int st = stage_no ;
 
 	host_stage_draw( on ) ;
