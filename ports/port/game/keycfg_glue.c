@@ -54,7 +54,7 @@ static const unsigned char rows_vita[15] = {
 	ROW_CTYPE, ROW_COMMAND, ROW_DEFAULT, ROW_EXIT
 } ;
 static const unsigned char rows_tv[14] = {
-	PM_SQUARE, PM_TRIANGLE, PM_CROSS, PM_CIRCLE, PM_L, PM_R, PM_L2, PM_R2, PM_SELECT, ROW_CTYPE, ROW_VIB, ROW_COMMAND, ROW_DEFAULT,
+	PM_SQUARE, PM_TRIANGLE, PM_CROSS, PM_CIRCLE, PM_R, PM_R2, PM_L, PM_L2, PM_SELECT, ROW_CTYPE, ROW_VIB, ROW_COMMAND, ROW_DEFAULT,
 	ROW_EXIT
 } ;
 
@@ -494,10 +494,7 @@ int host_key_pause( BTN_WORK *b, int decide )
 			/* a PS TV's shoulders in the window's letters, each side's two together (R1, R2, then L1, L2) */
 			pause_text( x0, y, col, r == PM_L ? "L1" : r == PM_R ? "R1" : names[r], 0 ) ;
 		} else if( r == PM_SELECT && tv ){
-			/* a PS TV's two columns leave three characters before the arrow: the word as the shoulders' are drawn,
-			   smaller */
-			rd_vgl_game_item( RD_GI_KEY, lit, "SELECT", option_w.adjust_x + x0 * 4.0f + 16.0f,
-					  option_w.adjust_y + y * 4.0f + 8.0f, 9.0f, 1.0f ) ;
+			pause_text( x0, y, col, "SEL", 0 ) ;	/* a PS TV's two columns leave three characters before the arrow */
 		} else if( r < PM_SOURCES ){
 			pause_text( x0, y, col, names[r], 0 ) ;
 		} else if( r == ROW_VIB ){

@@ -260,7 +260,7 @@ else()
             ${PORT}/vita/net_adhoc.c ${PORT}/vita/net_room.c ${PORT}/vita/net_menu.c
             ${PORT}/vita/net_session.c ${PORT}/vita/net_state.c ${PORT}/vita/net_tiles.c ${PORT}/vita/vita_prof.c
             ${PORT}/vita/net_mqtt.c ${PORT}/vita/net_online.c ${PORT}/vita/net_gekko.c ${PORT}/vita/net_record.c
-            ${PORT}/vita/net_build.c)
+            ${PORT}/vita/net_build.c ${PORT}/vita/io_watch.c)
         if(MVC2_PC_GUEST)
             list(APPEND FRONT_SOURCES ${PORT}/vita/pc_guest.c)
         endif()
@@ -581,7 +581,11 @@ function(mvc2_executable TARGET)
             SceGxm_stub SceDisplay_stub SceKernelDmacMgr_stub SceCommonDialog_stub SceAppMgr_stub stdc++
             ${SDL_LIBS} SceCtrl_stub m)
         target_link_options(${TARGET} PRIVATE ${RELOC_FLAGS}
-            -Wl,--wrap=__aeabi_idiv,--wrap=__aeabi_uidiv,--wrap=__aeabi_idivmod,--wrap=__aeabi_uidivmod)
+            -Wl,--wrap=__aeabi_idiv,--wrap=__aeabi_uidiv,--wrap=__aeabi_idivmod,--wrap=__aeabi_uidivmod
+            # the card's calls timed (vita/io_watch.c)
+            -Wl,--wrap=sceIoOpen,--wrap=sceIoClose,--wrap=sceIoRead,--wrap=sceIoWrite,--wrap=sceIoPread,--wrap=sceIoPwrite
+            -Wl,--wrap=sceIoRemove,--wrap=sceIoRename,--wrap=sceIoGetstat,--wrap=sceIoDopen,--wrap=sceIoMkdir
+            -Wl,--wrap=sceIoSyncByFd)
         # UNSAFE: kubridge's kernel calls map main RAM
         vita_create_self(${TARGET}.self ${TARGET} UNSAFE)
         # the title id and the trophies' NP communication id (cache: a test build may take others)

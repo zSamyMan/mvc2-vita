@@ -5819,6 +5819,10 @@ void rd_vgl_present(void) {
     int i;
     sceKernelWaitSema(sem_free, 1, NULL);   /* the render thread has read the frame before */
     game_wait_us += now_us() - t0;
+    {
+        extern void io_watch_frame(void);   /* vita/io_watch.c: the stutters' watcher */
+        io_watch_frame();
+    }
     if (trace != NULL && TRACE_ON(presented + 1)) {
         trace[TRACE_SLOT(presented + 1)].game_wait = (uint32_t)(now_us() - t0);
     }

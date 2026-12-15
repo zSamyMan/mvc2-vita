@@ -146,9 +146,12 @@ static void log_start(void) {
     th = sceKernelCreateThread("log_writer", log_main, 190, 32 * 1024, 0, 0x00040000, NULL);
     if (th >= 0) {
         extern void rd_vgl_watch_thread(const char* name, int id) __attribute__((weak));
+        extern void io_watch_quiet(SceUID th), io_watch_start(void);     /* io_watch.c */
         if (rd_vgl_watch_thread) {
             rd_vgl_watch_thread("LOG", th);
         }
+        io_watch_quiet(th);
+        io_watch_start();
     }
     if (log_sema < 0 || th < 0 || sceKernelStartThread(th, 0, NULL) < 0) {
         char note[96];
