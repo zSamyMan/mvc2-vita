@@ -82,26 +82,37 @@ typedef struct {
                                    over (job 5), while the frame before is drawn: prepare waits for them */
     char hud[64];               /* the netcode's frames between the hyper gauges (net_session.c), "" for none */
     char names[2][32];          /* a session's players under the life gauges, "" for none */
-    char label[24];             /* a word of the port's on the game's screen (rd_vgl_game_label), "" for none */
-    float label_x, label_y, label_h, label_a;
+    RD_GAME_ITEM items[RD_GAME_ITEMS];  /* the port's words and pictures on the game's screen (rd_vgl_game_item) */
+    int nitems;
 } VFRAME;
 
 const char* vita_net_hud_text(void) __attribute__((weak));     /* net_session.c */
 void mg_hud_text(const char* s, float x, float cy, float scale, float width);    /* config_menu.c: outside menus */
 void mg_hud_text_side(const char* s, float x, float cy, float scale, float width, int align);
 int vita_net_hud_names(char* p1, char* p2, int n) __attribute__((weak));       /* net_session.c */
-void mg_game_label(const char* s, float x, float cy, float height, float alpha);  /* config_menu.c */
+void mg_game_item(const RD_GAME_ITEM* it, float x, float y, float h);   /* config_menu.c */
+void mg_game_service(void);                                              /* config_menu.c */
+void mg_game_flush(void);                                                /* config_menu.c */
 
-/* a word of the port's on the game's screen this frame (OPTION's VITA CONFIG., option_glue.c): the game's thread's,
-   handed over with its frame, drawn with it under the CRT filter */
-static struct {
-    char s[24];
-    float x, y, h, a;
-} label_next;
+/* the port's words and pictures on the game's screen this frame (OPTION's VITA CONFIG., BUTTON CONFIG's glyphs and
+   lines: option_glue.c, keycfg_glue.c): the game's thread's, handed over with its frame, drawn with it under the
+   CRT filter */
+static RD_GAME_ITEM items_next[RD_GAME_ITEMS];
+static int nitems_next;
+
+void rd_vgl_game_item(int kind, int arg, const char* s, float gx, float gy, float height, float alpha) {
+    RD_GAME_ITEM* it;
+    if (nitems_next >= RD_GAME_ITEMS || alpha <= 0.0f) {
+        return;
+    }
+    it = &items_next[nitems_next++];
+    snprintf(it->s, sizeof it->s, "%s", s != NULL ? s : "");
+    it->kind = (short)kind, it->arg = (short)arg;
+    it->x = gx, it->y = gy, it->h = height, it->a = alpha > 1.0f ? 1.0f : alpha;
+}
 
 void rd_vgl_game_label(const char* s, float gx, float gy, float height, float alpha) {
-    snprintf(label_next.s, sizeof label_next.s, "%s", s);
-    label_next.x = gx, label_next.y = gy, label_next.h = height, label_next.a = alpha;
+    rd_vgl_game_item(RD_GI_LABEL, 0, s, gx, gy, height, alpha);
 }
 
 static VFRAME* vf[2];
@@ -4852,16 +4863,36 @@ static void draw_crt(void) {
     draw_crt_at(view_x0, view_w);
 }
 
-/* the frame being drawn's word of the port's (rd_vgl_game_label), the game's pixels to the screen's */
-static const VFRAME* drawing_v;
+/* the frame being drawn's words of the port's: copied from it before it goes back to the game (which fills it again
+   while it is drawn: read from it, the word flickered) */
+static struct {
+    RD_GAME_ITEM items[RD_GAME_ITEMS];
+    int nitems;
+    char hud[64];
+    char names[2][32];
+} drawn;
+
+static void drawn_keep(const VFRAME* v) {
+    drawn.nitems = v->nitems;
+    memcpy(drawn.items, v->items, sizeof drawn.items[0] * (size_t)v->nitems);
+    memcpy(drawn.hud, v->hud, sizeof drawn.hud);
+    memcpy(drawn.names, v->names, sizeof drawn.names);
+}
+
+float rd_vgl_view_right(void) {
+    return view_x0 + view_w;
+}
+
+/* the port's words and pictures on the frame drawn (rd_vgl_game_item), the game's pixels to the screen's */
 static void draw_game_label(void) {
-    const VFRAME* v = drawing_v;
     float k = SCREEN_H / (float)RD_HEIGHT;
-    if (v == NULL || v->label[0] == 0 || v->label_a <= 0.0f) {
-        return;
+    int i;
+    mg_game_service();
+    for (i = 0; i < drawn.nitems; i++) {
+        const RD_GAME_ITEM* it = &drawn.items[i];
+        mg_game_item(it, view_x0 + (it->x - game_x0) * view_w / game_w, it->y * k, it->h * k);
     }
-    mg_game_label(v->label, view_x0 + (v->label_x - game_x0) * view_w / game_w, v->label_y * k, v->label_h * k,
-                  v->label_a);
+    mg_game_flush();
 }
 
 /* the first start's screen while the disc's files are unpacked (rd_vgl_boot_progress): First_boot.png, its black bar
@@ -5496,26 +5527,26 @@ static int render_main(SceSize args, void* argp) {
         want = v->shot ? RD_VGL_SHOT : 0;
         v->shot = 0;
         prepare(v);
+        drawn_keep(v);
         tp = now_us();
         sceKernelSignalSema(sem_free, 1);   /* the frame goes back to the game */
         want |= __sync_fetch_and_and(&requests, 0);
-        drawing_v = v;
         draw_frame();
-        if (v->hud[0] != 0) {
+        if (drawn.hud[0] != 0) {
             /* WIDE: centred between the hyper gauges (moved to the corners), on their row, as small as fits the gap
                (258 of its 280 pixels: clear of their arrows). The 4:3 views leave the gauges almost touching in the
                middle: just above them */
             if (view_w > 900.0f) {
-                mg_hud_text(v->hud, view_x0 + view_w * 0.5f, SCREEN_H - 22.0f, 0.65f, 258.0f);
+                mg_hud_text(drawn.hud, view_x0 + view_w * 0.5f, SCREEN_H - 22.0f, 0.65f, 258.0f);
             } else {
-                mg_hud_text(v->hud, view_x0 + view_w * 0.5f, SCREEN_H - 52.0f, 0.62f, view_w * 0.45f);
+                mg_hud_text(drawn.hud, view_x0 + view_w * 0.5f, SCREEN_H - 52.0f, 0.62f, view_w * 0.45f);
             }
         }
-        if (v->names[0][0] != 0 || v->names[1][0] != 0) {
+        if (drawn.names[0][0] != 0 || drawn.names[1][0] != 0) {
             /* under each side's life gauge and partners' (the game's 44, 113 from its corner), where WIDE moves them */
             float k = view_w / ((float)RD_WIDTH + 2.0f * host_wide_x), y = 116.0f * SCREEN_H / (float)RD_HEIGHT;
-            mg_hud_text_side(v->names[0], view_x0 + 44.0f * k, y, 0.68f, 200.0f * k, 0);
-            mg_hud_text_side(v->names[1], view_x0 + view_w - 44.0f * k, y, 0.68f, 200.0f * k, 2);
+            mg_hud_text_side(drawn.names[0], view_x0 + 44.0f * k, y, 0.68f, 200.0f * k, 0);
+            mg_hud_text_side(drawn.names[1], view_x0 + view_w - 44.0f * k, y, 0.68f, 200.0f * k, 2);
         }
         td = now_us();
         last_draw_us = td - tp;
@@ -5850,9 +5881,9 @@ void rd_vgl_present(void) {
         if (vita_net_hud_names == NULL || !vita_net_hud_names(v->names[0], v->names[1], (int)sizeof v->names[0])) {
             v->names[0][0] = v->names[1][0] = 0;
         }
-        memcpy(v->label, label_next.s, sizeof v->label);
-        v->label_x = label_next.x, v->label_y = label_next.y, v->label_h = label_next.h, v->label_a = label_next.a;
-        label_next.s[0] = 0;
+        v->nitems = nitems_next;
+        memcpy(v->items, items_next, sizeof items_next[0] * (size_t)nitems_next);
+        nitems_next = 0;
     }
     v->frame_no = ++presented;
     v->handed = now_us();

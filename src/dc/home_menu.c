@@ -46,6 +46,10 @@ void secret_factor( void ) ;
 void vm_menu( void ) ;
 void mode8_main( void ) ;
 void option_key_move( OPTION_WORK *ow, Uint16 side ) ;
+#if defined( HOST_PORT ) && defined( __vita__ )
+extern void host_key_set( void ) ;
+extern void host_key_move( OPTION_WORK *ow ) ;
+#endif
 int lr_select( Uint16 sw, int no, int max, int mode ) ;
 int ud_select_loop( Uint16 sw, int no, int max ) ;
 
@@ -694,7 +698,11 @@ void option_key( OPTION_WORK *ow )
 		dm0c_wall_paper( 1 ) ;
 		headline_set( 2 ) ;
 		headline_sub_set( 2 ) ;
+#if defined( HOST_PORT ) && defined( __vita__ )
+		host_key_set() ;	/* the port's page: the console's buttons, its mapping (ports/port/game/keycfg_glue.c) */
+#else
 		option_key_set() ;
+#endif
 		fade_set( 0xff000000, 10, FADE_IN ) ;
 	} else if( Sys->routine_2 == 1 ){
 		if( !fade_cnt() ) Sys->routine_2 ++ ;
@@ -702,8 +710,12 @@ void option_key( OPTION_WORK *ow )
 		if( ++ Sys->timer3 < 8 ) return ;
 		else Sys->timer3 = 8 ;
 		if( Sys->routine_2 == 2 ){
+#if defined( HOST_PORT ) && defined( __vita__ )
+			host_key_move( ow ) ;
+#else
 			option_key_move( ow, 0 ) ;
 			option_key_move( ow, 1 ) ;
+#endif
 		} else {
 			option_return() ;
 		}

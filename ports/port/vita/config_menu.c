@@ -13,6 +13,7 @@
  * state below, which only this thread changes.
  */
 
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,7 +31,7 @@
 #include "rd_vgl.h"
 #include "vita_sys.h"
 
-void input_scheme(const char* scheme, int right_stick);     /* input_sdl.c */
+#include "pad_map.h"
 
 /* ---- the settings ---- */
 
@@ -173,23 +174,24 @@ static void from_env(void) {
     m.hide = v != NULL && strcasecmp(v, "OFF") == 0;
 }
 
-/* env.txt rewritten: the menu's lines first, then any other line it had (the test runs' own) as it was */
+/* env.txt rewritten: the settings' lines first (the menus' and the mapping's, pad_map.c: from the environment, as
+   set), then any other line it had (the test runs' own) as it was */
 #define MANAGED 9
-static const char* const managed[MANAGED] = { "ASPECT_RATIO", "BORDERS", "CONTROL_SCHEME", "RIGHT_STICK",
-                                              "SECRET_FACTOR", "PRESET", "DEBUG_OPTIONS", "CONFIG_MENU",
-                                              "CRT_FILTER" };
+static const char* const managed[] = { "ASPECT_RATIO", "BORDERS", "CONTROL_SCHEME", "RIGHT_STICK",
+                                       "SECRET_FACTOR", "PRESET", "DEBUG_OPTIONS", "CONFIG_MENU",
+                                       "CRT_FILTER", "CONTROL_SCHEME2", "BUTTON_MAP", "BUTTON_MAP2" };
+#define WRITTEN ((int)(sizeof managed / sizeof managed[0]))
 
-static void to_env(void) {
-    char vals[MANAGED][16];
+void vita_env_rewrite(void) {
     static char kept[32][160];
     int nkept = 0, i;
-    char line[160];
+    char line[160], told[320];
     FILE* f = fopen(VITA_DATA_DIR "env.txt", "r");
     while (f != NULL && fgets(line, sizeof line, f) != NULL && nkept < 32) {
         size_t n = strcspn(line, "=\r\n");
         int mine = 0;
         line[strcspn(line, "\r\n")] = 0;
-        for (i = 0; i < MANAGED; i++) {
+        for (i = 0; i < WRITTEN; i++) {
             mine |= strlen(managed[i]) == n && strncmp(line, managed[i], n) == 0;
         }
         mine |= n == 6 && strncmp(line, "CLOCKS", 6) == 0;     /* PRESET's before it, dropped */
@@ -200,6 +202,29 @@ static void to_env(void) {
     if (f != NULL) {
         fclose(f);
     }
+    f = fopen(VITA_DATA_DIR "env.txt", "w");
+    if (f == NULL) {
+        host_log("menu: env.txt could not be written");
+        return;
+    }
+    told[0] = 0;
+    for (i = 0; i < WRITTEN; i++) {
+        const char* v = getenv(managed[i]);
+        if (v != NULL) {
+            fprintf(f, "%s=%s\n", managed[i], v);
+            snprintf(told + strlen(told), sizeof told - strlen(told), " %s=%s", managed[i], v);
+        }
+    }
+    for (i = 0; i < nkept; i++) {
+        fprintf(f, "%s\n", kept[i]);
+    }
+    fclose(f);
+    host_log("menu: env.txt written:%s", told);
+}
+
+static void to_env(void) {
+    char vals[MANAGED][16];
+    int i;
     snprintf(vals[0], sizeof vals[0], "%s", aspect_names[m.value[O_ASPECT]]);
     snprintf(vals[1], sizeof vals[1], "%s", border_env[m.borders]);
     snprintf(vals[2], sizeof vals[2], "%s", scheme_names[m.scheme]);
@@ -212,21 +237,17 @@ static void to_env(void) {
     for (i = 0; i < MANAGED; i++) {
         setenv(managed[i], vals[i], 1);
     }
-    f = fopen(VITA_DATA_DIR "env.txt", "w");
-    if (f == NULL) {
-        host_log("menu: env.txt could not be written");
-        return;
+}
+
+/* the controls after the menu: the mapping the scheme's again when CONTROL TYPE or RIGHT ANALOG STICK changed (a
+   mapping made on BUTTON CONFIG kept otherwise); env.txt written with it all */
+static void controls_after(int scheme_was, int stick_was) {
+    pad_map_load();
+    if (m.scheme != scheme_was || m.value[O_STICK] != stick_was) {
+        pad_map_preset(0, m.scheme, m.value[O_STICK]);
+        pad_map_apply();
     }
-    for (i = 0; i < MANAGED; i++) {
-        fprintf(f, "%s=%s\n", managed[i], vals[i]);
-    }
-    for (i = 0; i < nkept; i++) {
-        fprintf(f, "%s\n", kept[i]);
-    }
-    fclose(f);
-    host_log("menu: env.txt written: ASPECT_RATIO=%s BORDERS=%s CONTROL_SCHEME=%s RIGHT_STICK=%s SECRET_FACTOR=%s "
-             "PRESET=%s DEBUG_OPTIONS=%s CONFIG_MENU=%s CRT_FILTER=%s", vals[0], vals[1], vals[2], vals[3], vals[4],
-             vals[5], vals[6], vals[7], vals[8]);
+    pad_map_save();
 }
 
 /* ---- its pictures: read here, made into textures by the render thread at its first frame ---- */
@@ -259,8 +280,11 @@ static struct {
 } strip = { NULL, 0, 0, 0, 0, -1, -1, 0 };
 
 /* T_CTL0 + a scheme's picture: VITA, PS2, GRIP, PSTV, and PS2's on a PS TV (CTL_PS2_TV) */
-enum { T_MARBLE, T_PILLS, T_FONT, T_ICONS, T_CTL0, T_CTL1, T_CTL2, T_CTL3, T_CTL4, PICS };
+enum { T_MARBLE, T_PILLS, T_FONT, T_ICONS, T_KC, T_CTL0, T_CTL1, T_CTL2, T_CTL3, T_CTL4, PICS };
 enum { CTL_PS2_TV = 4 };
+/* BUTTON CONFIG's handheld console's picture, kc_vita.rgba (kc_diagram) */
+#define KC_ART_W 533
+#define KC_ART_H 497
 static PIC pics[PICS];
 
 static uint8_t* read_whole(const char* path, size_t* n) {
@@ -550,6 +574,36 @@ static void put_vtx(RD2D_VTX* v, float x, float y, float u, float t, unsigned c)
 
 /* a quad into v (6 vertices): the texture's pixels sx0..sx1, sy0..sy1 of a w by h one on the screen's x0..x1,
    y0..y1, coloured top to bottom */
+/* the 2D drawing batched: the triangles of one texture in a row sent in one draw (a menu's frame or the game's
+   items each make hundreds: each its own draw cost frames), sent when the texture changes, the batch fills or the
+   frame's drawing ends (draw2d_flush) */
+static RD2D_VTX batch_v[1536];
+static int batch_n;
+static unsigned batch_tex;
+
+static void draw2d_flush(void) {
+    if (batch_n > 0) {
+        rd_vgl_2d_draw(batch_tex, batch_v, batch_n);
+    }
+    batch_n = 0;
+}
+
+static void draw2d(unsigned tex, const RD2D_VTX* v, int n) {
+    if (n <= 0) {
+        return;
+    }
+    if (tex != batch_tex || batch_n + n > (int)(sizeof batch_v / sizeof batch_v[0])) {
+        draw2d_flush();
+        batch_tex = tex;
+    }
+    if (n > (int)(sizeof batch_v / sizeof batch_v[0])) {
+        rd_vgl_2d_draw(tex, v, n);
+        return;
+    }
+    memcpy(&batch_v[batch_n], v, sizeof v[0] * (size_t)n);
+    batch_n += n;
+}
+
 static int quad_at(RD2D_VTX* v, int pic, float x0, float y0, float x1, float y1, float sx0, float sy0, float sx1,
                    float sy1, unsigned top, unsigned bottom) {
     float w = pic >= 0 ? (float)pics[pic].w : 1.0f, h = pic >= 0 ? (float)pics[pic].h : 1.0f;
@@ -573,7 +627,7 @@ static void quad(int pic, float x0, float y0, float x1, float y1, float sx0, flo
     if (pic >= 0 && pics[pic].tex == 0) {
         return;
     }
-    rd_vgl_2d_draw(tex_of(pic), v, quad_at(v, pic, x0, y0, x1, y1, sx0, sy0, sx1, sy1, top, bottom));
+    draw2d(tex_of(pic), v, quad_at(v, pic, x0, y0, x1, y1, sx0, sy0, sx1, sy1, top, bottom));
 }
 
 static void fill(float x0, float y0, float x1, float y1, unsigned top, unsigned bottom) {
@@ -592,7 +646,7 @@ static void tri(float x0, float y0, float x1, float y1, float x2, float y2, unsi
     put_vtx(&v[0], x0, y0, 0, 0, c);
     put_vtx(&v[1], x1, y1, 0, 0, c);
     put_vtx(&v[2], x2, y2, 0, 0, c);
-    rd_vgl_2d_draw(0, v, 3);
+    draw2d(0, v, 3);
 }
 
 /* a pill from the pills' texture (its rect sx, sy, sw, sh), its round ends kept round and its middle stretched */
@@ -646,7 +700,7 @@ static void pill(const RECT* r, float x0, float y0, float x1, float y1, unsigned
     n += quad_at(v + n, T_PILLS, x0, y0, x0 + dcap, y1, sx0, sy0, r->x + cap, sy1, c, c);
     n += quad_at(v + n, T_PILLS, x0 + dcap, y0, x1 - dcap, y1, r->x + cap, sy0, r->x + r->w - cap, sy1, c, c);
     n += quad_at(v + n, T_PILLS, x1 - dcap, y0, x1, y1, r->x + r->w - cap, sy0, sx1, sy1, c, c);
-    rd_vgl_2d_draw(pics[T_PILLS].tex, v, n);
+    draw2d(pics[T_PILLS].tex, v, n);
 }
 
 static void icon(const RECT* r, float x, float y, float scale, unsigned c) {
@@ -684,7 +738,7 @@ static void text_pass(const char* s, float x, float y, float scale, float dx, fl
                      cx + ink_x1[c - 32], cy + GLYPH, top, bottom);
         x += (w + 2.0f) * scale;
     }
-    rd_vgl_2d_draw(pics[T_FONT].tex, v, n);
+    draw2d(pics[T_FONT].tex, v, n);
 }
 
 enum { LEFT, CENTRE, RIGHT };
@@ -765,7 +819,7 @@ static void ellipse(float cx, float cy, float rx, float ry, unsigned mid, unsign
         put_vtx(&v[i * 3 + 1], cx + rx * __builtin_cosf(a0), cy + ry * __builtin_sinf(a0), 0, 0, edge);
         put_vtx(&v[i * 3 + 2], cx + rx * __builtin_cosf(a1), cy + ry * __builtin_sinf(a1), 0, 0, edge);
     }
-    rd_vgl_2d_draw(0, v, SIDES * 3);
+    draw2d(0, v, SIDES * 3);
 }
 
 /* a button's glyph (START, SELECT): a dark rounded pill with its name, its left at x, its middle at cy; its width */
@@ -1056,12 +1110,11 @@ static void page_controls(void) {
          RGBA(255, 120, 100, 255), RGBA(225, 20, 30, 255), RGBA(20, 20, 45, 255), 2.0f, 1);
 }
 
-static void menu_draw(void) {
+/* the render thread's: the textures of the pictures read by parts made, the strip read put in its own */
+static void strips_put(void) {
     int i;
-    for (i = 0; i < PICS; i++) {
-        if (pics[i].px != NULL && pics[i].tex == 0) {
-            pics[i].tex = rd_vgl_2d_texture(pics[i].px, pics[i].w, pics[i].h, 1);
-        } else if (pics[i].file != NULL && pics[i].tex == 0) {
+    for (i = T_CTL0; i < PICS; i++) {
+        if (pics[i].file != NULL && pics[i].tex == 0) {
             pics[i].tex = rd_vgl_2d_texture_blank(pics[i].w, pics[i].h, 1);
         }
     }
@@ -1074,6 +1127,23 @@ static void menu_draw(void) {
         __sync_synchronize();
         strip.full = 0;
     }
+}
+
+static void menu_draw_body(void);
+
+static void menu_draw(void) {
+    menu_draw_body();
+    draw2d_flush();
+}
+
+static void menu_draw_body(void) {
+    int i;
+    for (i = 0; i < PICS; i++) {
+        if (pics[i].px != NULL && pics[i].tex == 0) {
+            pics[i].tex = rd_vgl_2d_texture(pics[i].px, pics[i].w, pics[i].h, 1);
+        }
+    }
+    strips_put();
     draws++;
     cursor_at((unsigned)(m.page * 100 + m.row * 2 + m.side));
     background();
@@ -1361,12 +1431,16 @@ static void strip_start(void) {
     }
 }
 
-static void strip_end(void) {
+static void strip_halt(void) {
     if (strip_th >= 0) {
         strip_stop = 1;
         sceKernelWaitThreadEnd(strip_th, NULL, NULL);
         strip_th = -1;
     }
+}
+
+static void strip_end(void) {
+    strip_halt();
     if (strip.fd >= 0) {
         sceIoClose(strip.fd);
     }
@@ -1498,6 +1572,10 @@ static int preload_main(SceSize args, void* argp) {
     /* the font first, at once: OPTION's VITA CONFIG. word and the rooms' menu want it, and read from the card when
        they came to it (the cache still reading) it held their screens black for 0.7 s */
     font_load(menu_disc);
+    if (!vita_pstv()) {
+        /* BUTTON CONFIG's console (kc_diagram), kept: its page shows it from its first frame */
+        asset_rgba("kc_vita", KC_ART_W, KC_ART_H, &pics[T_KC]);
+    }
     if (vita_pstv()) {
         return 0;   /* the rest not read ahead on a PS TV, as before (its menus read them when they open) */
     }
@@ -1512,11 +1590,12 @@ void vita_config_menu(const char* disc) {
     static int ran;
     snprintf(menu_disc, sizeof menu_disc, "%s", disc);
     const char* soft = getenv("MVC2_RENDERER");
-    int show;
+    int show, scheme_was, stick_was;
     if (ran++) {
         return;     /* once a run: not again when the game is restarted */
     }
     from_env();
+    scheme_was = m.scheme, stick_was = m.value[O_STICK];
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);     /* the left stick read too */
     show = (buttons() & SCE_CTRL_SELECT) != 0 || !m.hide;
     if (getenv("MVC2_FRAMES") != NULL || (soft != NULL && strcmp(soft, "soft") == 0)) {
@@ -1532,12 +1611,15 @@ void vita_config_menu(const char* disc) {
         run();
         fade_out();
         to_env();
+        controls_after(scheme_was, stick_was);
         vita_clocks_apply();
         vita_debug_set(m.value[O_DEBUG]);
         rd_vgl_menu(NULL, NULL);
         pics_free();
     }
-    input_scheme(scheme_names[m.scheme], m.value[O_STICK]);
+    if (!show) {
+        pad_map_load();
+    }
     /* the menu not shown: its pictures read now, beside the game's start, for the rooms' menu */
     if (!base_ready) {
         preload = sceKernelCreateThread("menu_pics", preload_main, 160, 64 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
@@ -1563,9 +1645,10 @@ extern int host_unlock;     /* nl_am.c */
 void vita_trophy_off(void); /* vita_trophy.c */
 
 int vita_config_ingame(void (*sound_fn)(unsigned char)) {
-    int saved;
+    int saved, scheme_was, stick_was;
     ingame = 1, ingame_se = sound_fn;
     from_env();
+    scheme_was = m.scheme, stick_was = m.value[O_STICK];
     mg_load();
     pics_load(menu_disc, 1);
     strip_start();
@@ -1574,9 +1657,9 @@ int vita_config_ingame(void (*sound_fn)(unsigned char)) {
     fade_out();
     if (saved) {
         to_env();
+        controls_after(scheme_was, stick_was);
         vita_clocks_apply();
         vita_debug_set(m.value[O_DEBUG]);
-        input_scheme(scheme_names[m.scheme], m.value[O_STICK]);
         host_unlock = m.value[O_SECRET];
         if (host_unlock) {
             vita_trophy_off();
@@ -1700,33 +1783,347 @@ void mg_hud_text(const char* s, float x, float cy, float scale, float width) {
     text(s, x, cy, scale, LEFT, RGBA(255, 255, 255, 255), RGBA(215, 220, 235, 255), RGBA(0, 0, 0, 200), 1.0f, 0);
 }
 
-/* a word on the game's screen as the disc's menus write theirs (rd_vgl.c's, under the CRT filter): centred on x, cy,
-   its letters height tall, bold and outlined, faded by alpha (OPTION's VITA CONFIG.) */
-void mg_game_label(const char* s, float x, float cy, float height, float alpha) {
-    float scale = height / GLYPH;
-    unsigned a = (unsigned)(alpha * 255.0f + 0.5f);
-    if (pics[T_FONT].tex == 0) {
-        if (pics[T_FONT].px == NULL) {
-            return;
-        }
-        pics[T_FONT].tex = rd_vgl_2d_texture(pics[T_FONT].px, pics[T_FONT].w, pics[T_FONT].h, 1);
-    }
+/* ---- the port's words, glyphs and pictures on the game's screen (rd_vgl.c's rd_vgl_game_item: OPTION's VITA
+   CONFIG., BUTTON CONFIG's lines, keycfg_glue.c), drawn by the render thread under the CRT filter ---- */
+
+static unsigned dim(unsigned c, int lit) {
+    float k = lit ? 1.0f : 0.6f;
+    return RGBA((unsigned)((c & 255) * k), (unsigned)((c >> 8 & 255) * k), (unsigned)((c >> 16 & 255) * k), c >> 24);
+}
+
+static unsigned with_alpha(unsigned c, float alpha) {
+    return (c & 0xffffffu) | (unsigned)(alpha * 255.0f + 0.5f) << 24;
+}
+
+/* a word in the heavy style of the disc's: the font's strokes three times over, outlined. Its middle at x (align
+   CENTRE) or its left end, its middle height cy */
+static void heavy_text(const char* s, float x, float cy, float height, int align, unsigned top, unsigned bottom,
+                       unsigned edge) {
     static const float ring[8][2] = { { -1, -1 }, { 0, -1 }, { 1, -1 }, { -1, 0 }, { 1, 0 }, { -1, 1 }, { 0, 1 }, { 1, 1 } };
-    const unsigned top = RGBA(255, 240, 110, a > 255 ? 255 : a), bottom = RGBA(255, 135, 0, a > 255 ? 255 : a);
-    const unsigned edge = RGBA(50, 15, 5, a > 255 ? 255 : a);
-    float y, e, w;
+    float scale = height / GLYPH * 0.82f, y, e = 2.2f * height / GLYPH * 0.82f, w;
     int i;
-    /* the disc's words are a heavy face a little shorter than a unit: the font's strokes three times over */
-    scale *= 0.82f;
-    e = 2.2f * scale;
     w = text_width(s, scale) + 2.0f * scale;
-    x -= w * 0.5f, y = cy - GLYPH * scale * 0.5f;
+    if (align == CENTRE) {
+        x -= w * 0.5f;
+    }
+    y = cy - GLYPH * scale * 0.5f;
     for (i = 0; i < 8; i++) {
         text_pass(s, x, y, scale, ring[i][0] * e, ring[i][1] * e, edge, edge);
         text_pass(s, x, y, scale, ring[i][0] * e + 2.0f * scale, ring[i][1] * e, edge, edge);
     }
     for (i = 0; i < 3; i++) {
         text_pass(s, x, y, scale, (float)i * scale, 0, top, bottom);
+    }
+}
+
+/* a stroke from x0, y0 to x1, y1, w wide, its ends out by half its width (a shape's corners closed) */
+static void stroke(float x0, float y0, float x1, float y1, float w, unsigned c) {
+    float dx = x1 - x0, dy = y1 - y0, l = sqrtf(dx * dx + dy * dy), nx, ny;
+    if (l <= 0.0f) {
+        return;
+    }
+    dx /= l, dy /= l;
+    x0 -= dx * w * 0.5f, y0 -= dy * w * 0.5f, x1 += dx * w * 0.5f, y1 += dy * w * 0.5f;
+    nx = -dy * w * 0.5f, ny = dx * w * 0.5f;
+    tri(x0 + nx, y0 + ny, x1 + nx, y1 + ny, x0 - nx, y0 - ny, c);
+    tri(x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, c);
+}
+
+/* a PlayStation face button's mark (0 square, 1 triangle, 2 cross, 3 circle), h tall about cx, cy: its colour's
+   strokes on a dark outline */
+static void glyph(int shape, float cx, float cy, float h, int lit, float alpha) {
+    static const unsigned colour[4] = { RGBA(240, 130, 210, 255), RGBA(70, 220, 180, 255), RGBA(130, 170, 255, 255),
+                                        RGBA(255, 95, 105, 255) };
+    const unsigned edge = with_alpha(RGBA(25, 10, 35, 255), alpha), c = with_alpha(dim(colour[shape & 3], lit), alpha);
+    int pass;
+    for (pass = 0; pass < 2; pass++) {
+        float w = pass == 0 ? h * 0.25f : h * 0.13f, r = h * 0.36f;
+        unsigned k = pass == 0 ? edge : c;
+        int i;
+        switch (shape & 3) {
+        case 0:
+            stroke(cx - r, cy - r, cx + r, cy - r, w, k), stroke(cx + r, cy - r, cx + r, cy + r, w, k);
+            stroke(cx + r, cy + r, cx - r, cy + r, w, k), stroke(cx - r, cy + r, cx - r, cy - r, w, k);
+            break;
+        case 1: {
+            float t = cy - h * 0.40f, b = cy + h * 0.30f, s2 = h * 0.42f;
+            stroke(cx, t, cx + s2, b, w, k), stroke(cx + s2, b, cx - s2, b, w, k), stroke(cx - s2, b, cx, t, w, k);
+            break;
+        }
+        case 2:
+            stroke(cx - r, cy - r, cx + r, cy + r, w, k), stroke(cx + r, cy - r, cx - r, cy + r, w, k);
+            break;
+        default:
+            for (i = 0; i < 20; i++) {
+                float a0 = (float)i * 6.2831853f / 20, a1 = (float)(i + 1) * 6.2831853f / 20;
+                stroke(cx + cosf(a0) * r, cy + sinf(a0) * r, cx + cosf(a1) * r, cy + sinf(a1) * r, w * 0.85f, k);
+            }
+            break;
+        }
+    }
+}
+
+/* BUTTON CONFIG's handheld console (kc_vita.rgba: Control_schemes_VITA.png's front over back, no words or lines,
+   tools/kc_vita_art.py): each source's place on it, and the height its word would like (the picture's dots, as the
+   schemes' pictures had them), the words on its left and its right in their order down (KC_MOVE the d-pad, KC_PAUSE
+   START; the back panel's halves seen from behind, left for right) */
+enum { KC_MOVE = 100, KC_PAUSE };
+typedef struct {
+    float x, y, want;
+    int source;
+} KC_LINE;
+#define KC_LEFT 3
+#define KC_RIGHT 9
+static const KC_LINE kc_left[KC_LEFT] = { { 55, 10, 15, PM_L }, { 50, 80, 143, KC_MOVE }, { 150, 315, 313, PM_REAR_R } };
+static const KC_LINE kc_right[KC_RIGHT] = {
+    { 478, 10, 15, PM_R },      { 457, 82, 35, PM_SQUARE }, { 481, 58, 57, PM_TRIANGLE }, { 504, 82, 82, PM_CIRCLE },
+    { 481, 105, 105, PM_CROSS }, { 466, 126, 126, PM_UP },  { 466, 164, 156, PM_DOWN },   { 484, 191, 190, KC_PAUSE },
+    { 380, 315, 316, PM_REAR_L }
+};
+
+static const char* kc_word(int side, int source) {
+    static const char* const jobs[PM_JOBS] = { "L.PUNCH", "H.PUNCH", "L.KICK", "H.KICK", "PARTNER A", "PARTNER B",
+                                               "L.P+H.P", "L.K+H.K", "L.P+L.K", "H.P+H.K", "PARTNER A+B",
+                                               "START+L.K" };
+    if (source == KC_MOVE) {
+        return "MOVE";
+    }
+    if (source == KC_PAUSE) {
+        return "PAUSE";
+    }
+    return pad_map[side & 1][source] < PM_JOBS ? jobs[pad_map[side & 1][source]] : "OFF";
+}
+
+/* a leader: a dark edge under a white line, a dot where it meets its button */
+static void kc_lead(float x0, float y0, float x1, float y1, float x2, float y2, float alpha) {
+    const unsigned edge = with_alpha(RGBA(15, 10, 35, 255), alpha * 0.8f), white = with_alpha(RGBA(255, 255, 255, 255), alpha);
+    int pass;
+    for (pass = 0; pass < 2; pass++) {
+        float w = pass ? 1.6f : 3.6f;
+        unsigned c = pass ? white : edge;
+        stroke(x0, y0, x1, y1, w, c);
+        stroke(x1, y1, x2, y2, w, c);
+        fill(x0 - w, y0 - w, x0 + w, y0 + w, c, c);
+    }
+}
+
+/* the words of a column spread to at least step apart, each as near the height it would like, inside lo..hi */
+static void kc_spread(float* y, int n, float step, float lo, float hi) {
+    int i;
+    for (i = 0; i < n; i++) {
+        if (y[i] < lo + i * step) {
+            y[i] = lo + i * step;
+        }
+        if (i > 0 && y[i] < y[i - 1] + step) {
+            y[i] = y[i - 1] + step;
+        }
+    }
+    for (i = n - 1; i >= 0; i--) {
+        if (y[i] > hi - (n - 1 - i) * step) {
+            y[i] = hi - (n - 1 - i) * step;
+        }
+        if (i < n - 1 && y[i] > y[i + 1] - step) {
+            y[i] = y[i + 1] - step;
+        }
+    }
+}
+
+/* the right column's words' heights for an order of them: each as near its button's wish, spread apart */
+static void kc_place(const int* order, float* ly, float ax, float ay, float s, float step, float lo, float hi) {
+    int k;
+    for (k = 0; k < KC_RIGHT; k++) {
+        ly[k] = ay + kc_right[order[k]].want * s;
+    }
+    kc_spread(ly, KC_RIGHT, step, lo, hi);
+}
+
+static int kc_cross(float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy) {
+    float d1 = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx), d2 = (dx - cx) * (by - cy) - (dy - cy) * (bx - cx);
+    float d3 = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax), d4 = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax);
+    return ((d1 > 0) != (d2 > 0)) && ((d3 > 0) != (d4 > 0));
+}
+
+/* how many of the right column's lines (a button to its bend) cross */
+static int kc_crossings(const int* order, const float* ly, float ax, float ay, float s, float bend) {
+    int i, j, n = 0;
+    for (i = 0; i < KC_RIGHT; i++) {
+        for (j = i + 1; j < KC_RIGHT; j++) {
+            const KC_LINE *a = &kc_right[order[i]], *b = &kc_right[order[j]];
+            n += kc_cross(ax + a->x * s, ay + a->y * s, bend, ly[i], ax + b->x * s, ay + b->y * s, bend, ly[j]);
+        }
+    }
+    return n;
+}
+
+static void kc_word_at(int side, int source, float x, float cy, int align, float scale, float alpha) {
+    const char* w = kc_word(side, source);
+    int is_off = w[0] == 'O' && w[1] == 'F';
+    unsigned top = is_off ? RGBA(150, 150, 165, 255) : RGBA(255, 255, 255, 255);
+    unsigned bottom = is_off ? RGBA(130, 130, 145, 255) : RGBA(205, 215, 240, 255);
+    text(w, x, cy - GLYPH * scale * 0.5f, scale, align, with_alpha(top, alpha), with_alpha(bottom, alpha),
+         with_alpha(RGBA(15, 10, 35, 255), alpha), 1.5f, 0);
+}
+
+/* the console and a side's mapping on it, fitted to x0..x1 by y0..y1 (the screen's): the words in a column each side,
+   joined to their buttons by the port's lines. Where that leaves the console small (ASPECT_RATIO=ORIGINAL's 4:3), the
+   left's words go over and under it instead (the d-pad's left out) and the console takes the width */
+static void kc_diagram(int side, float x0, float x1, float y0, float y1, float alpha) {
+    const PIC* pic = &pics[T_KC];
+    const float scale = 0.6f, th = GLYPH * scale, step = th + 4.0f, fan = 22.0f, gap = 4.0f;
+    float lw = 0.0f, rw = 0.0f, s, ax, ay, aw, ah, ly[KC_RIGHT];
+    int i, narrow;
+    if (pic->tex == 0) {
+        return;     /* the words with the picture, not before it */
+    }
+    for (i = 0; i < KC_LEFT; i++) {
+        float w = text_width(kc_word(side, kc_left[i].source), scale);
+        lw = w > lw ? w : lw;
+    }
+    for (i = 0; i < KC_RIGHT; i++) {
+        float w = text_width(kc_word(side, kc_right[i].source), scale);
+        rw = w > rw ? w : rw;
+    }
+    s = (x1 - x0 - lw - rw - 2.0f * (fan + gap)) / KC_ART_W;
+    narrow = s < 0.4f;
+    if (narrow) {
+        s = (x1 - x0 - rw - fan - gap) / KC_ART_W;
+        if (s * KC_ART_H > y1 - y0 - 2.0f * step) {
+            s = (y1 - y0 - 2.0f * step) / KC_ART_H;
+        }
+    } else if (s * KC_ART_H > y1 - y0) {
+        s = (y1 - y0) / KC_ART_H;
+    }
+    aw = KC_ART_W * s, ah = KC_ART_H * s;
+    if (narrow) {
+        ax = x0 + (x1 - x0 - (aw + fan + gap + rw)) * 0.5f;
+    } else {
+        ax = x0 + (x1 - x0 - (lw + rw + 2.0f * (fan + gap) + aw)) * 0.5f + lw + fan + gap;
+    }
+    ay = y0 + (y1 - y0 - ah) * 0.5f;
+    quad(T_KC, ax, ay, ax + aw, ay + ah, 0, 0, KC_ART_W, KC_ART_H, with_alpha(RGBA(255, 255, 255, 255), alpha),
+         with_alpha(RGBA(255, 255, 255, 255), alpha));
+    /* the right's column: its words in the order whose lines cross least (from their buttons' heights down, neighbours
+       swapped while that crosses fewer) */
+    {
+        int order[KC_RIGHT], k, better = 1, tries;
+        float ex = ax + aw + fan, bend = ex - fan * 0.45f;
+        for (i = 0; i < KC_RIGHT; i++) {
+            order[i] = i;
+        }
+        for (i = 1; i < KC_RIGHT; i++) {
+            for (k = i; k > 0 && kc_right[order[k]].y < kc_right[order[k - 1]].y; k--) {
+                int t = order[k];
+                order[k] = order[k - 1], order[k - 1] = t;
+            }
+        }
+        kc_place(order, ly, ax, ay, s, step, y0 + th * 0.5f, y1 - th * 0.5f);
+        for (tries = 0; better && tries < 12; tries++) {
+            int now = kc_crossings(order, ly, ax, ay, s, bend);
+            better = 0;
+            for (k = 0; k + 1 < KC_RIGHT; k++) {
+                float ly2[KC_RIGHT];
+                int t = order[k], n2;
+                order[k] = order[k + 1], order[k + 1] = t;
+                kc_place(order, ly2, ax, ay, s, step, y0 + th * 0.5f, y1 - th * 0.5f);
+                n2 = kc_crossings(order, ly2, ax, ay, s, bend);
+                if (n2 < now) {
+                    memcpy(ly, ly2, sizeof ly2);
+                    now = n2, better = 1;
+                } else {
+                    order[k + 1] = order[k], order[k] = t;
+                }
+            }
+        }
+        for (k = 0; k < KC_RIGHT; k++) {
+            const KC_LINE* l = &kc_right[order[k]];
+            kc_lead(ax + l->x * s, ay + l->y * s, bend, ly[k], ex, ly[k], alpha);
+            kc_word_at(side, l->source, ex + gap, ly[k], LEFT, scale, alpha);
+        }
+    }
+    /* the left's: a column, or over and under the console */
+    if (!narrow) {
+        for (i = 0; i < KC_LEFT; i++) {
+            ly[i] = ay + kc_left[i].want * s;
+        }
+        kc_spread(ly, KC_LEFT, step, y0 + th * 0.5f, y1 - th * 0.5f);
+        for (i = 0; i < KC_LEFT; i++) {
+            float bx = ax + kc_left[i].x * s, by = ay + kc_left[i].y * s, ex = ax - fan;
+            kc_lead(bx, by, ex + fan * 0.45f, ly[i], ex, ly[i], alpha);
+            kc_word_at(side, kc_left[i].source, ex - gap, ly[i], RIGHT, scale, alpha);
+        }
+    } else {
+        const KC_LINE* l = &kc_left[0];     /* L, over the console's top left */
+        float bx = ax + l->x * s, by = ay + l->y * s, wy = ay - step * 0.75f;
+        kc_lead(bx, by, bx, wy + th * 0.5f, bx, wy + th * 0.5f, alpha);
+        kc_word_at(side, l->source, bx - th * 0.3f, wy - 1.0f, LEFT, scale, alpha);
+        l = &kc_left[2];                    /* the back's right half, under the console */
+        bx = ax + l->x * s, by = ay + l->y * s, wy = ay + ah + step * 0.75f;
+        kc_lead(bx, by, bx, wy - th * 0.5f, bx, wy - th * 0.5f, alpha);
+        kc_word_at(side, l->source, bx - th * 0.3f, wy + 1.0f, LEFT, scale, alpha);
+    }
+}
+
+void mg_game_flush(void) {
+    draw2d_flush();
+}
+
+/* the render thread's, before the game's items: BUTTON CONFIG's console's texture made (its pixels read at start-up,
+   kc_preload), so it is there on the page's first frame */
+void mg_game_service(void) {
+    if (pics[T_KC].tex == 0 && pics[T_KC].px != NULL) {
+        pics[T_KC].tex = rd_vgl_2d_texture(pics[T_KC].px, pics[T_KC].w, pics[T_KC].h, 1);
+    }
+}
+
+void mg_game_item(const RD_GAME_ITEM* it, float x, float y, float h) {
+    int lit = it->arg & 1;
+    float a = it->a;
+    if (pics[T_FONT].tex == 0 && it->kind != RD_GI_GLYPH && it->kind != RD_GI_PIC) {
+        if (pics[T_FONT].px == NULL) {
+            return;
+        }
+        pics[T_FONT].tex = rd_vgl_2d_texture(pics[T_FONT].px, pics[T_FONT].w, pics[T_FONT].h, 1);
+    }
+    switch (it->kind) {
+    case RD_GI_LABEL:
+        heavy_text(it->s, x, y, h, CENTRE, with_alpha(RGBA(255, 240, 110, 255), a), with_alpha(RGBA(255, 135, 0, 255), a),
+                   with_alpha(RGBA(50, 15, 5, 255), a));
+        break;
+    case RD_GI_ROW:     /* as the disc's VIBRATE and COMMAND */
+        heavy_text(it->s, x, y, h, LEFT, with_alpha(dim(RGBA(255, 90, 235, 255), lit), a),
+                   with_alpha(dim(RGBA(225, 0, 165, 255), lit), a), with_alpha(RGBA(45, 0, 40, 255), a));
+        break;
+    case RD_GI_VALUE:   /* as the jobs' words on their pills */
+        heavy_text(it->s, x, y, h, CENTRE, with_alpha(dim(RGBA(255, 255, 255, 255), lit), a),
+                   with_alpha(dim(RGBA(225, 225, 235, 255), lit), a), with_alpha(RGBA(0, 0, 70, 255), a));
+        break;
+    case RD_GI_KEY:     /* as the disc's X, Y, A, B, L and R: lit white to cyan, else blue to purple */
+        heavy_text(it->s, x, y, h, CENTRE, with_alpha(lit ? RGBA(235, 250, 255, 255) : RGBA(70, 110, 210, 255), a),
+                   with_alpha(lit ? RGBA(0, 180, 240, 255) : RGBA(150, 60, 190, 255), a), with_alpha(RGBA(20, 10, 40, 255), a));
+        break;
+    case RD_GI_GLYPH:
+        glyph(it->arg & 3, x, y, h, (it->arg & 16) != 0, a);
+        break;
+    case RD_GI_ARROW: { /* a pill's arrow, as the disc's: a dark edge, its tone, lit cyan */
+        int tone = it->arg >> 2;
+        float s2 = (it->arg & 2) ? 1.0f : -1.0f, hw = h * 0.36f, hh = h * 0.5f, e = h * 0.12f;
+        unsigned c, edge = with_alpha(RGBA(20, 10, 40, 255), a);
+        if (lit) {
+            c = RGBA(90, 215, 255, 255);
+        } else if (tone >= 16) {
+            c = RGBA(200, 0, 150, 255);
+        } else {
+            float t = (float)tone / 15.0f;
+            c = RGBA((unsigned)(70 + 90 * t), (unsigned)(110 - 50 * t), (unsigned)(215 - 25 * t), 255);
+        }
+        c = with_alpha(c, a);
+        tri(x + s2 * (hw + e * 1.4f), y, x - s2 * (hw + e * 0.6f), y - hh - e, x - s2 * (hw + e * 0.6f), y + hh + e, edge);
+        tri(x + s2 * hw, y, x - s2 * hw, y - hh, x - s2 * hw, y + hh, c);
+        break;
+    }
+    case RD_GI_DIAGRAM: /* a handheld's console and a side's mapping, from x to the picture's right end */
+        kc_diagram(it->arg, x, rd_vgl_view_right() - 30.0f, y, y + h, a);   /* clear of the screen's edge or the 4:3's borders */
+        break;
     }
 }
 

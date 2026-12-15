@@ -1340,7 +1340,17 @@ void pl_sw_config_sub( int side )
 	Uint16 *conf ;
 
 	for( i = 0 ; i < 6 ; i ++ ) key_on[side][i] = sw_work[side].now & key_bit_tbl[i] ;
+#if defined( HOST_PORT ) && defined( __vita__ )
+	/* the port maps the pads to the jobs itself (port/vita/pad_map.c), before a session's inputs are sent: the
+	   buttons here are the jobs already, whatever button config the RAM has (the host's, in a session) */
+	{
+		static const Uint16 port_conf[6] = { 0, 1, 2, 3, 4, 5 } ;
+
+		conf = ( Uint16 * )port_conf ;
+	}
+#else
 	conf = option_w.key_config[side] ;
+#endif
 	sw = 0 ;
 	for( i = 0 ; i < 6 ; i ++ ){
 		if( key_on[side][i] ){

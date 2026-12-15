@@ -9,7 +9,7 @@
 
 #include "naomi_input.h"
 
-enum { ACTIONS = 12, MAX_BINDINGS = 6 };
+enum { ACTIONS = 12, MAX_BINDINGS = 14 };   /* a button of the game's from up to 12 sources (pad_map.c) and its key */
 
 typedef struct {
     const char* name;

@@ -108,7 +108,8 @@ endif()
 list(APPEND ARC_SOURCES ${PORT}/game/shl23_00_host.c ${PORT}/game/at02_scene_host.c ${PORT}/game/pl_char_host.c)
 # the trophies' and the touch screen's hooks in the game's program (routines only: its data stays laid out as the
 # disc's)
-list(APPEND ARC_SOURCES ${PORT}/game/trophy_glue.c ${PORT}/game/touch_glue.c ${PORT}/game/option_glue.c)
+list(APPEND ARC_SOURCES ${PORT}/game/trophy_glue.c ${PORT}/game/touch_glue.c ${PORT}/game/option_glue.c
+     ${PORT}/game/keycfg_glue.c)
 set_source_files_properties(${PORT}/game/shl23_00_host.c ${PORT}/game/at02_scene_host.c ${PORT}/game/pl_char_host.c
                             ${PORT}/game/set05_05_host.c PROPERTIES INCLUDE_DIRECTORIES ${GAME}/src)
 # on ARM, three routines that test a float as a Uint32 too: a negative wraps on the SH4 and stops at 0 on ARM
@@ -250,7 +251,7 @@ else()
     if(VITA)
         # the GPU back end on its render thread (MVC2_RENDERER=soft: rd_soft.c through SDL's renderer)
         list(APPEND FRONT_SOURCES ${PORT}/vita/vita_sys.c ${PORT}/render/rd_vgl.c ${PORT}/vita/vita_code.c
-            ${PORT}/vita/vita_debug_menu.c ${PORT}/vita/config_menu.c ${PORT}/vita/vita_trophy.c
+            ${PORT}/vita/vita_debug_menu.c ${PORT}/vita/config_menu.c ${PORT}/vita/pad_map.c ${PORT}/vita/vita_trophy.c
             ${PORT}/vita/net_adhoc.c ${PORT}/vita/net_room.c ${PORT}/vita/net_menu.c
             ${PORT}/vita/net_session.c ${PORT}/vita/net_state.c ${PORT}/vita/net_tiles.c ${PORT}/vita/vita_prof.c
             ${PORT}/vita/net_mqtt.c ${PORT}/vita/net_online.c ${PORT}/vita/net_gekko.c ${PORT}/vita/net_record.c
@@ -603,7 +604,8 @@ function(mvc2_executable TARGET)
             list(APPEND VITA_ASSETS FILE ${PORT}/vita/assets/${pic}.565 assets/${pic}.565)
         endforeach()
         # the settings menu's: its control schemes' pictures and its icons (RGBA 8888)
-        foreach(pic ctl_ps2 ctl_vita ctl_grip ctl_pstv ctl_ps2tv menu_icons)
+        # and BUTTON CONFIG's handheld (kc_vita: ctl_ps2's console and lines, its words erased, tools/kc_vita_art.py)
+        foreach(pic ctl_ps2 ctl_vita ctl_grip ctl_pstv ctl_ps2tv menu_icons kc_vita)
             list(APPEND VITA_ASSETS FILE ${PORT}/vita/assets/${pic}.rgba assets/${pic}.rgba)
         endforeach()
         # the trophies (port/vita/vita_trophy.c), by the NP communication id their pack names

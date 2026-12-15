@@ -56,6 +56,21 @@ void rd_vgl_trace_game(unsigned frame, unsigned game_us, unsigned sound_us);
 
 /* CRT_FILTER's values in env.txt (the settings menu's, in its order) */
 #define RD_CRT_KINDS 9
+
+/* the port's words, glyphs and pictures on the game's screen, a frame's (rd_vgl_game_item): at gx, gy of the game's
+   640 by 480 (a word's middle, a word of RD_GI_ROW's left end), height tall, alpha */
+enum { RD_GI_LABEL, RD_GI_ROW, RD_GI_VALUE, RD_GI_KEY, RD_GI_GLYPH, RD_GI_PIC, RD_GI_ARROW, RD_GI_DIAGRAM };
+/* the screen's right end of the game's picture (ASPECT_RATIO's), in the screen's dots */
+float rd_vgl_view_right(void);
+#define RD_GAME_ITEMS 96
+typedef struct {
+    char s[16];
+    short kind, arg;            /* arg: lit (1) or not for the words; a glyph's shape (0 square, 1 triangle, 2 cross,
+                                   3 circle) and lit (16); a picture's number; an arrow's lit (1), right (2) and
+                                   tone (4 up: 0 to 15 blue to purple, 16 magenta) */
+    float x, y, h, a;
+} RD_GAME_ITEM;
+void rd_vgl_game_item(int kind, int arg, const char* s, float gx, float gy, float height, float alpha);
 extern const char* const rd_vgl_crt_env[RD_CRT_KINDS];
 
 #endif

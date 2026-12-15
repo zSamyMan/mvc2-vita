@@ -355,72 +355,49 @@ static uint32_t touch_menu_bits(void) {
 #define TOUCH(z) { BIND_TOUCH, z, 0 }
 
 /*
- * The schemes (the settings menu's pictures: ports/port/vita/assets' PS2, Vita, Grip_Controls.png, and on a PS TV
- * PSTV_Scheme.png and PS2_TVControls.png). The face buttons the same in
- * all: square light punch, triangle heavy punch, cross light kick, circle heavy kick. A tag is light punch and light
- * kick together (partner 1), heavy punch and heavy kick (partner 2): src/pl_com.c's pl_change_ck.
- *   VITA  L assist 1, R assist 2; the right stick up light and heavy punch, down light and heavy kick
- *   PS2   L assist 1, the rear's left assist 2, R tags partner 1, the rear's right partner 2; the right stick as VITA's
- *   GRIP  L assist 1, R assist 2; the rear's right light and heavy punch, its left light and heavy kick; the right
- *         stick up tags partner 1, down partner 2
- *   PSTV  (a DualShock) L1 assist 1, R1 assist 2, R2 light and heavy punch, L2 light and heavy kick; the right stick as
- *         VITA's (always on: the menu does not offer it off on a PS TV)
- * A DualShock's L2 and R2 (a PS TV's) stand for the rear's left and right in PS2 too; a handheld has neither.
+ * A side's mapping (vita/pad_map.c): each source of the pad given a job of the game's (its BUTTON CONFIG's twelve:
+ * src/dc/system.c's key_func_tbl) or none (PM_OFF, 12). A job is pressed as the game's own buttons with the game's
+ * button config as it came (each of the six its own job: src/dc/system.c's pl_sw_config_sub under HOST_PORT), so a
+ * session's inputs are the jobs already. The keyboard's keys stay the six buttons.
  */
-void input_scheme(const char* scheme, int right_stick) {
-    enum { LP = 4, HP, A1, LK, HK, A2 };
-    static const BINDING face[6] = { BUTTON(WEST), BUTTON(NORTH), { BIND_NONE }, BUTTON(SOUTH), BUTTON(EAST),
-                                     { BIND_NONE } };
-    const BINDING l = BUTTON(LEFT_SHOULDER), r = BUTTON(RIGHT_SHOULDER), up = AXIS(RIGHTY, -1), down = AXIS(RIGHTY, 1);
-    const BINDING rear_l = TOUCH(0), rear_r = TOUCH(1), l2 = AXIS(LEFT_TRIGGER, 1), r2 = AXIS(RIGHT_TRIGGER, 1);
-    int ps2 = scheme != NULL && strcasecmp(scheme, "PS2") == 0;
-    int grip = scheme != NULL && strcasecmp(scheme, "GRIP") == 0;
-    int pstv = scheme != NULL && strcasecmp(scheme, "PSTV") == 0;
-    int pl, a;
-    rear_used = ps2 || grip;
-    for (pl = 0; pl < 2; pl++) {
-        for (a = 0; a < ACTIONS; a++) {
-            input_defaults(pl, a);
-        }
-        for (a = LP; a <= A2; a++) {
-            memset(bindings[pl][a], 0, sizeof bindings[pl][a]);
-            if (key_defaults[pl][a].type != BIND_NONE) {
-                put(pl, a, key_defaults[pl][a]);
-            }
-            if (face[a - LP].type != BIND_NONE) {
-                put(pl, a, face[a - LP]);
-            }
-        }
-        put(pl, A1, l);
-        if (grip) {
-            put(pl, A2, r);
-            put(pl, LP, rear_r), put(pl, HP, rear_r);
-            put(pl, LK, rear_l), put(pl, HK, rear_l);
-            if (right_stick) {
-                put(pl, LP, up), put(pl, LK, up);
-                put(pl, HP, down), put(pl, HK, down);
-            }
-            continue;
-        }
-        if (ps2) {
-            put(pl, A2, rear_l), put(pl, A2, l2);
-            put(pl, LP, r), put(pl, LK, r);
-            put(pl, HP, rear_r), put(pl, HK, rear_r);
-            put(pl, HP, r2), put(pl, HK, r2);
-        } else if (pstv) {
-            put(pl, A2, r);
-            put(pl, LP, r2), put(pl, HP, r2);
-            put(pl, LK, l2), put(pl, HK, l2);
-        } else {
-            put(pl, A2, r);
-        }
-        if (right_stick) {
-            put(pl, LP, up), put(pl, HP, up);
-            put(pl, LK, down), put(pl, HK, down);
+void input_map(int pl, const unsigned char* jobs) {
+    enum { LP = 4, HP, A1, LK, HK, A2, START };
+    static const BINDING source[12] = {
+        BUTTON(WEST), BUTTON(NORTH), BUTTON(SOUTH), BUTTON(EAST), BUTTON(LEFT_SHOULDER), BUTTON(RIGHT_SHOULDER),
+        TOUCH(0), TOUCH(1), AXIS(RIGHTY, -1), AXIS(RIGHTY, 1), AXIS(LEFT_TRIGGER, 1), AXIS(RIGHT_TRIGGER, 1),
+    };
+    /* the game's buttons each job presses: L.PUNCH, H.PUNCH, L.KICK, H.KICK, PARTNER-A, PARTNER-B, PUNCH, KICK,
+       LIGHT, HEAVY, ASSIST, START + L.KICK */
+    static const signed char job_actions[12][2] = {
+        { LP, -1 }, { HP, -1 }, { LK, -1 }, { HK, -1 }, { A1, -1 }, { A2, -1 },
+        { LP, HP }, { LK, HK }, { LP, LK }, { HP, HK }, { A1, A2 }, { START, LK },
+    };
+    int a, s, k;
+    if (pl == 0) {
+        rear_used = 0;
+    }
+    for (a = 0; a < ACTIONS; a++) {
+        input_defaults(pl, a);
+    }
+    for (a = LP; a <= A2; a++) {
+        memset(bindings[pl][a], 0, sizeof bindings[pl][a]);
+        if (key_defaults[pl][a].type != BIND_NONE) {
+            put(pl, a, key_defaults[pl][a]);
         }
     }
-    host_log("input: control scheme %s, right stick %s", grip ? "GRIP" : ps2 ? "PS2" : pstv ? "PSTV" : "VITA",
-             right_stick ? "on" : "off");
+    for (s = 0; s < 12; s++) {
+        if (jobs[s] >= 12) {
+            continue;
+        }
+        for (k = 0; k < 2; k++) {
+            if (job_actions[jobs[s]][k] >= 0) {
+                put(pl, job_actions[jobs[s]][k], source[s]);
+            }
+        }
+        if (pl == 0 && source[s].type == BIND_TOUCH) {
+            rear_used = 1;
+        }
+    }
 }
 #endif
 
@@ -440,10 +417,23 @@ int input_held(int pl, const BINDING* b) {
     return 0;
 }
 
+#ifdef __vita__
+/* a fight on and not paused (the frames the game counts: host_fight_frames, host_pause_frames), for the mapping */
+void pad_map_frame(int fighting);  /* vita/pad_map.c */
+static void fight_bindings(void) {
+    static unsigned fight_seen, pause_seen, fight_quiet = 999, pause_quiet = 999;
+    fight_quiet = host_fight_frames != fight_seen ? 0 : fight_quiet + 1;
+    pause_quiet = host_pause_frames != pause_seen ? 0 : pause_quiet + 1;
+    fight_seen = host_fight_frames, pause_seen = host_pause_frames;
+    pad_map_frame(fight_quiet < 10 && pause_quiet >= 2);
+}
+#endif
+
 void input_read(HOST_INPUT* in) {
     static int coin_held;
     int pl, a, i, coin = 0;
 #ifdef __vita__
+    fight_bindings();
     rear_touch_read();
     if (!vita_net_active()) {
         in->player[0] |= touch_menu_bits();     /* not in an AdHoc session: the controls are both consoles' */
