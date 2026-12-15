@@ -5233,18 +5233,19 @@ static int render_main(SceSize args, void* argp) {
         draw_frame();
         if (v->hud[0] != 0) {
             /* WIDE: centred between the hyper gauges (moved to the corners), on their row, as small as fits the gap
-               (230 pixels). The 4:3 views leave the gauges almost touching in the middle: just above them there */
+               (258 of its 280 pixels: clear of their arrows). The 4:3 views leave the gauges almost touching in the
+               middle: just above them */
             if (view_w > 900.0f) {
-                mg_hud_text(v->hud, view_x0 + view_w * 0.5f, SCREEN_H - 22.0f, 0.5f, 230.0f);
+                mg_hud_text(v->hud, view_x0 + view_w * 0.5f, SCREEN_H - 22.0f, 0.65f, 258.0f);
             } else {
-                mg_hud_text(v->hud, view_x0 + view_w * 0.5f, SCREEN_H - 50.0f, 0.5f, view_w * 0.4f);
+                mg_hud_text(v->hud, view_x0 + view_w * 0.5f, SCREEN_H - 52.0f, 0.62f, view_w * 0.45f);
             }
         }
         if (v->names[0][0] != 0 || v->names[1][0] != 0) {
             /* under each side's life gauge and partners' (the game's 44, 113 from its corner), where WIDE moves them */
-            float k = view_w / ((float)RD_WIDTH + 2.0f * host_wide_x), y = 113.0f * SCREEN_H / (float)RD_HEIGHT;
-            mg_hud_text_side(v->names[0], view_x0 + 44.0f * k, y, 0.5f, 200.0f * k, 0);
-            mg_hud_text_side(v->names[1], view_x0 + view_w - 44.0f * k, y, 0.5f, 200.0f * k, 2);
+            float k = view_w / ((float)RD_WIDTH + 2.0f * host_wide_x), y = 116.0f * SCREEN_H / (float)RD_HEIGHT;
+            mg_hud_text_side(v->names[0], view_x0 + 44.0f * k, y, 0.68f, 200.0f * k, 0);
+            mg_hud_text_side(v->names[1], view_x0 + view_w - 44.0f * k, y, 0.68f, 200.0f * k, 2);
         }
         td = now_us();
         last_draw_us = td - tp;

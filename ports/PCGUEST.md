@@ -18,7 +18,9 @@ How it works:
   One not seen yet is skipped, with a line in the log.
 - A session's frames are not drawn (`rd_discard`; `pc_view.txt` N: one in N is): drawn, the emulator doesn't keep 60.
 - Main RAM: Vita3K has no `kuKernelAllocMemBlock` and no P2 mirror, so it is reserved and committed at 0x8C000000.
-- The lobby is public: a host whose LAN address is not in the PC's /24 is refused. The guest's name is fixed, "PC (CPU)".
+- The lobby is public. `ux0:data/mvc_2/pc_rooms.txt` (one host name a line, `#` for a comment, case ignored) names
+  the rooms joined, from any network; no list: only a host whose LAN address is in the PC's /24. The service's list
+  holds the user's room (pc-guest/fs). The guest's name is fixed, "PC (CPU)".
 - With no room for 40 s it looks at the other broker. It never presses START, and leaves the stage to the host.
 
 What it doesn't show: Wi-Fi between two consoles, AdHoc, a second Vita's speed, and pictures.

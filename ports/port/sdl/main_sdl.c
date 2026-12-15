@@ -970,8 +970,14 @@ int main(int argc, char** argv) {
 #endif
 #ifdef __vita__
             {
+                /* a session's turn held to keep level ran no frame: no sound frame either. The sound is the game's
+                   frames' (its music mixed a frame's worth each): one made for a hold too ran it 1/6 fast when a
+                   rollback fight held 100 turns in 10 s, the queue dropping as much */
+                extern int vita_gekko_take_held(void);
                 Uint64 a0 = SDL_GetPerformanceCounter();
-                sdl_audio_frame();
+                if (!vita_gekko_take_held()) {
+                    sdl_audio_frame();
+                }
                 audio_ticks += SDL_GetPerformanceCounter() - a0;
                 if (SDL_GetPerformanceCounter() - a0 > audio_worst) {
                     audio_worst = SDL_GetPerformanceCounter() - a0;

@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/rng.h>
@@ -183,6 +184,42 @@ void pc_guest_replay_over(void) {
 
 /* ---- the rooms ---- */
 
+/* ---- the rooms joined: ux0:data/mvc_2/pc_rooms.txt, a name a line (the host's, as the lobby shows it) ---- */
+
+#define ROOM_NAMES 8
+static char room_names[ROOM_NAMES][32];
+static int n_room_names = -1;
+
+int pc_guest_room_names(void) {
+    if (n_room_names < 0) {
+        FILE* f = fopen("ux0:data/mvc_2/pc_rooms.txt", "r");
+        char line[64];
+        n_room_names = 0;
+        while (f != NULL && n_room_names < ROOM_NAMES && fgets(line, sizeof line, f) != NULL) {
+            size_t n = strcspn(line, "\r\n");
+            line[n] = 0;
+            if (n > 0 && line[0] != '#') {
+                snprintf(room_names[n_room_names++], sizeof room_names[0], "%s", line);
+                host_log("guest: rooms named \"%s\" joined, from any network", line);
+            }
+        }
+        if (f != NULL) {
+            fclose(f);
+        }
+    }
+    return n_room_names;
+}
+
+int pc_guest_room_named(const char* name) {
+    int i;
+    for (i = 0; i < pc_guest_room_names(); i++) {
+        if (strcasecmp(name, room_names[i]) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 void pc_guest_rooms(void) {
     static int open, asked, told_state = -1;
     static uint64_t wait_until, idle_since;
@@ -257,7 +294,7 @@ void pc_guest_rooms(void) {
         return;
     }
     for (i = 0; i < v.rooms; i++) {
-        if (v.room[i].why[0] == 0) {
+        if (v.room[i].why[0] == 0 && (pc_guest_room_names() == 0 || pc_guest_room_named(v.room[i].name))) {
             host_log("guest: joining the room \"%s\"", v.room[i].name);
             net_room_join(i);
             asked = 1;

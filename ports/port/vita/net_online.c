@@ -44,6 +44,9 @@
 #include "net_link.h"
 #include "net_mqtt.h"
 #include "net_proto.h"
+#ifdef MVC2_PC_GUEST
+#include "pc_guest.h"
+#endif
 
 #define ROOT "mvc2vita/v1"
 #define ONLINE_MEMORY (512 * 1024)
@@ -495,9 +498,10 @@ static void on_message(const char* topic, const uint8_t* m, unsigned len) {
                 memcpy(&p->pub_ip, body, 4), memcpy(&p->pub_port, body + 4, 2);
                 memcpy(&p->lan_ip, body + 6, 4), memcpy(&p->lan_port, body + 10, 2);
 #ifdef MVC2_PC_GUEST
-                /* the lobby is public: only a console on this PC's own network is played */
-                if (p->lan_ip == 0 || ((p->lan_ip ^ my_lan_ip) & 0x00FFFFFFu) != 0 ||
-                    (my_pub_ip != 0 && p->pub_ip != 0 && p->pub_ip != my_pub_ip)) {
+                /* the lobby is public: only the rooms pc_rooms.txt names (pc_guest.c chooses by name), else only a
+                   console on this PC's own network */
+                if (pc_guest_room_names() == 0 && (p->lan_ip == 0 || ((p->lan_ip ^ my_lan_ip) & 0x00FFFFFFu) != 0 ||
+                    (my_pub_ip != 0 && p->pub_ip != 0 && p->pub_ip != my_pub_ip))) {
                     way_set(slot, W_REFUSED, "a room of another network: not joined");
                     p->pending_len = 0;
                     break;

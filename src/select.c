@@ -208,9 +208,9 @@ void SelectMainMove_yu( void )
 		Sys->ended_mode = Sys->home_mode ;
 		return ;
 	}
-	/* and says so at its top, in the game's own letters (style 2: green, 16 high, placed by 16) */
+	/* and says so at its foot, in the middle, in the game's own letters (style 2: green, 16 high, placed by 16) */
 	if( host_net_session() == 2 && Sys->routine_0 == 3 ){
-		STrPrint( 13, 1, 2, "PRESS START TO QUIT" ) ;
+		STrPrint( 13, 28, 2, "PRESS START TO QUIT" ) ;
 	}
 #endif
 	sel_jmp[Sys->routine_0]() ;

@@ -279,10 +279,11 @@ Cada fase termina com uma build testável e um critério de saída medido no log
 - **HUD:** "PING Nms  DELAY d  Rollback:XF", em que X é quantos quadros a última correção refez (0 depois de meio
   segundo sem correção). Os apelidos dos dois jogadores aparecem embaixo da barra de vida e das barras dos parceiros
   de cada lado (`vita_net_hud_names`, desenhados em `rd_vgl.c`).
-- **Música acelerada (relatada no Vita em algumas lutas, causa ainda não achada):** no PC, a ADX consome exatamente
-  as amostras que a saída pede, sem quadros descartados. Cada relatório `netplay:` agora traz uma linha "the sound:"
-  (quadros de áudio feitos, descartados e que faltaram, a fila, e as amostras da música tomadas contra as feitas)
-  para medir no console.
+- **Música acelerada (corrigida, build 23:20:02):** o laço principal fazia um quadro de som a cada volta, inclusive
+  nas voltas em que a sessão só segurava o ritmo (`ng_hold`, "held to keep level"). Nas lutas com rollback o Vita
+  segurava ~100 voltas a cada 10 s: 700 quadros de música para 600 do jogo, a fila cheia descartando ~100. Os holds
+  e os descartes batiam um a um no log. Agora `vita_gekko_take_held()` diz ao laço que a volta não rodou quadro, e
+  nenhum som é feito nela. A linha "the sound:" segue nos relatórios.
 - **Teste no PC:** `pc-guest/rollback.sh` e `rollbacks.sh` (ver PCGUEST.md). Em 6 sessões de convidado contra
   convidado, com 8 a 70 ms (+ variação), botões aleatórios e operações de disco falsas, houve 0 dessincronias. A
   repetição sem rollback dos controles gravados deu 0 quadros diferentes. Numa sessão de 15.000 quadros: 2.888

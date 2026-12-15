@@ -36,6 +36,11 @@ int pc_guest_replay_pads(unsigned f, uint32_t* pads);
 void pc_guest_replay_sum(unsigned f, uint32_t sum);
 void pc_guest_replay_over(void);
 
+/* net_online.c's and its own: pc_rooms.txt, the room names (a host's name) joined from any network, one a line; 0
+   when there is no list (only a console on the PC's own network is then joined) */
+int pc_guest_room_names(void);
+int pc_guest_room_named(const char* name);
+
 /* net_room.c's and net_gekko.c's: pc_net.txt, a test's netcode and made-up distance */
 int pc_guest_net_rollback(void);
 int pc_guest_net_rtt(void);

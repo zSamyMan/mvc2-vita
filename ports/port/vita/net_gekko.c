@@ -1031,8 +1031,17 @@ static void ng_events(void) {
 }
 
 /* a frame's time with the other side's messages read as they come (the frame left out) */
+static int ng_held_now;     /* the main loop's: this turn ran no frame (a hold), so it makes no sound frame */
+
+int vita_gekko_take_held(void) {
+    int h = ng_held_now;
+    ng_held_now = 0;
+    return h;
+}
+
 static void ng_hold(void) {
     ng_st.holds++;
+    ng_held_now = 1;
 #ifdef MVC2_PC_GUEST
     pc_guest_held();
 #endif
