@@ -20,6 +20,7 @@
 
 #include <psp2/ctrl.h>
 #include <psp2/display.h>
+#include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 
 #include "naomi_host.h"
@@ -519,8 +520,9 @@ int vita_net_wanted(void) {
    Versus, a PS TV's two pads) */
 int vita_net_rooms(void (*sound_fn)(unsigned char)) {
     uint32_t prev, repeat_at = 0;
-    unsigned frames = 0;
+    unsigned frames = 0, held_told = 0;
     int finished = 0, was_room = 0;
+    uint64_t t_top = 0, t_vbl = 0, t_snd = 0;
     se = sound_fn;
     host_log("net: the rooms' menu");
     prev = mg_buttons();
@@ -540,8 +542,19 @@ int vita_net_rooms(void (*sound_fn)(unsigned char)) {
         const uint32_t dirs = SCE_CTRL_UP | SCE_CTRL_DOWN;
         int n, in_room;
         float tx, ty;
+        uint64_t t_was = t_top, vbl_was = t_vbl, snd_was = t_snd;
+        t_top = sceKernelGetProcessTimeWide();
+        if (t_was != 0 && t_top - t_was > 50000 && held_told < 20) {
+            /* a frame of the menu's held (the music is made a frame at a time here): where, to be put right */
+            held_told++;
+            host_log("net: the menu's frame took %u ms (vblank %u, sound %u, the rest %u; state %d)",
+                     (unsigned)((t_top - t_was) / 1000), (unsigned)((vbl_was - t_was) / 1000),
+                     (unsigned)((snd_was - vbl_was) / 1000), (unsigned)((t_top - snd_was) / 1000), cur.view.state);
+        }
         sceDisplayWaitVblankStart();
+        t_vbl = sceKernelGetProcessTimeWide();
         sdl_audio_frame();
+        t_snd = sceKernelGetProcessTimeWide();
         frames++;
         cur.fade = cur.fade > FADE_STEP ? cur.fade - FADE_STEP : 0;
         if ((now & dirs) != 0 && (now & dirs) == (prev & dirs)) {

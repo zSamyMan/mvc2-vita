@@ -20,6 +20,7 @@
 #include "naomi_host.h"
 #include "net_record.h"
 #include "vita_sys.h"
+#include "vita_file.h"
 
 #define DIR_PATH "ux0:data/mvc_2"
 #define PART_WORDS 5470         /* a 64th of the data and bss (net_session.c), and room */
@@ -68,7 +69,9 @@ void net_rec_open(uint32_t session, int host, int delay) {
 #ifdef MVC2_PC_GUEST
     {
         /* as the session starts: the game may write to it */
-        FILE* f = vita_net_card() != NULL ? fopen(vita_net_card(), "rb") : NULL;
+        FILE* f;
+        vita_write_flush();
+        f = vita_net_card() != NULL ? fopen(vita_net_card(), "rb") : NULL;
         if (f != NULL) {
             head.card = (uint32_t)fread(card, 1, sizeof card, f);
             fclose(f);

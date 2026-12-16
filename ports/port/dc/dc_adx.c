@@ -21,6 +21,7 @@
 #ifdef __vita__
 #include <stdio.h>
 #include <psp2/kernel/threadmgr.h>
+#include "../vita/vita_file.h"
 #endif
 
 #define ADX_SECTORS 16
@@ -257,6 +258,9 @@ static int ahead_ready(const struct _adx_talk* p, uint32_t n) {
 /* a request of the card's each: on a card that takes 0.5 s for any request, 64 KB pieces (1.5 s of a song) only just
    kept up; 512 KB ones are 8 times fewer */
 #define PRE_PIECE (512u << 10)
+/* the first piece smaller: the song's first 2.6 s in one quick request, so a song whose head is not in memory starts
+   at once (with a 512 KB first piece a fight's song began after 1.5 s of silence on a slow card) */
+#define PRE_FIRST (128u << 10)
 #define PRE_ROOM (8u << 20)     /* the largest song (ADX_*.BIN) is under 6 MB: one buffer, never moved */
 static struct {
     SceUID thread, go, lock;
@@ -300,14 +304,14 @@ static int pre_main(SceSize args, void* argp) {
 #ifdef __vita__
         dc_gd_bg_wait();    /* the game's opens and reads first: a song's piece in the way held an open up */
 #endif
-        f = fopen(path, "rb");
+        f = vita_fopen_read(path);     /* sceIoOpen alone (fopen asked for a stat first), unbuffered */
         if (f == NULL) {
             host_log("adx: could not open %s to read it ahead", path);
         }
         if (f != NULL) {
-            setvbuf(f, NULL, _IONBF, 0);
             while (pre.ready < size && pre.gen == gen) {
-                uint32_t n = size - pre.ready < PRE_PIECE ? size - pre.ready : PRE_PIECE;
+                uint32_t piece = pre.ready == 0 ? PRE_FIRST : PRE_PIECE;
+                uint32_t n = size - pre.ready < piece ? size - pre.ready : piece;
 #ifdef __vita__
                 dc_gd_bg_wait();
 #endif

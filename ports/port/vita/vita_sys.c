@@ -47,7 +47,7 @@ static int log_off;             /* DEBUG_OPTIONS=0: no log at all */
  * and one on the game's or the renderer's thread was a missed frame. Lines go into a ring under a lightweight
  * mutex; before the writer is started they are written at once. A full ring drops the line and says so later.
  */
-#define LOG_RING (128 * 1024)
+#define LOG_RING (256 * 1024)
 static char log_ring[LOG_RING];
 static volatile unsigned log_head, log_tail, log_dropped;
 static SceKernelLwMutexWork log_lock;
@@ -94,11 +94,13 @@ static void log_put(const char* s, int n) {
 /* the lines gathered for up to LOG_GATHER_US (or LOG_GATHER bytes) and written in one go, once the game is not at the
    card: a write a line was dozens of small writes a second, and on a card that takes a long time for each (0.5 s
    seen), the game's opens waited behind them (stutters at the start and in the menus, on the larger card) */
-#define LOG_GATHER_US 1000000
-#define LOG_GATHER (32u * 1024)
+/* every 5 s (was 1 s): on the large SD card each write kept the card from answering anything else for 250 to 400 ms
+   (every "game held" of the io_watch build had the log's write under way), so as few as can be */
+#define LOG_GATHER_US 5000000
+#define LOG_GATHER (64u * 1024)
 int dc_gd_card_busy(void);
 static int log_main(SceSize args, void* argp) {
-    static char chunk[32 * 1024];
+    static char chunk[64 * 1024];   /* a gathering in one write */
     (void)args, (void)argp;
     for (;;) {
         unsigned n = 0;
@@ -108,7 +110,7 @@ static int log_main(SceSize args, void* argp) {
         while (log_head - log_tail < LOG_GATHER && sceKernelGetProcessTimeWide() - t0 < LOG_GATHER_US) {
             sceKernelDelayThread(50000);
         }
-        for (n = 0; n < 200 && dc_gd_card_busy(); n++) {   /* 1 s at most: the ring must not fill */
+        for (n = 0; n < 400 && dc_gd_card_busy(); n++) {   /* 2 s at most: the ring must not fill */
             sceKernelDelayThread(5000);
         }
         while (sceKernelPollSema(log_sema, 1) >= 0) {
@@ -536,6 +538,7 @@ static const char* const player_vars[] = { "ASPECT_RATIO", "BORDERS", "PRESET", 
 static const char* const debug_vars[] = { "MVC2_STAGE", "MVC2_BOSS", "MVC2_TEST", "MVC2_PSTV",
 #ifdef MVC2_PC_GUEST
                                            "MVC2_CONTROL",      /* the emulator's pictures, for the tests */
+                                           "MVC2_SHOT", "MVC2_SHOT_SOFT", "MVC2_GPU_TL",    /* rd_soft's pictures of listed frames; models on the CPU */
 #endif
 };
 

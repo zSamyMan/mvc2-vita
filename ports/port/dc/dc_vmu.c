@@ -7,8 +7,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/stat.h>
 
 #include "naomi_host.h"
+#ifdef __vita__
+#include "../vita/vita_file.h"
+#endif
 #include "types.h"
 
 enum {
@@ -159,6 +163,13 @@ static void save_card(void) {
     if (!keep) {
         return;
     }
+#ifdef __vita__
+    /* on the card writer's thread (to path.new, then in place of path): the game's thread held 4 to 5.6 s for the
+       six requests on a slow card */
+    (void)tmp, (void)f;
+    vita_write_later(path, card, sizeof card, 1);
+    return;
+#endif
     snprintf(tmp, sizeof tmp, "%s.new", path);
     f = fopen(tmp, "wb");
     if (f == NULL || fwrite(card, sizeof card, 1, f) != 1) {
@@ -283,6 +294,23 @@ int buInit(int capacity, int drives, void* work, void (*func)(void)) {
                  : vita_net_card && vita_net_card() != NULL ? vita_net_card()     /* an AdHoc guest: the host's */
                                                             : host_save_path("vmu_save_A1.bin"));
         f = fopen(path, "rb");
+        {
+            /* no card file, but a whole path.new: a save cut short between its two steps (written whole, the old
+               file removed, not yet renamed: the game closed then). The new one is the card, put in place now;
+               before, a blank card was used and the next save wrote it over the player's */
+            char tmp[1110];
+            struct stat st;
+            snprintf(tmp, sizeof tmp, "%s.new", path);
+            if (f == NULL && stat(tmp, &st) == 0 && st.st_size == (off_t)sizeof card) {
+                if (rename(tmp, path) == 0) {
+                    host_log("the memory card's last save was left in %s: put in place", tmp);
+                    f = fopen(path, "rb");
+                } else {
+                    host_log("the memory card's last save is in %s: read from there", tmp);
+                    f = fopen(tmp, "rb");
+                }
+            }
+        }
         if (f != NULL) {
             if (fread(card, sizeof card, 1, f) != 1) {
                 host_log("%s is not a 128 KB memory card; a blank one is used", path);

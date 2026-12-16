@@ -44,6 +44,7 @@
 #include "rd.h"
 #include "rd_list.h"
 #include "rd_vgl.h"
+#include "../vita/vita_file.h"
 
 const char* config_get(const char* key);    /* port/sdl/start.c */
 extern int vita_debug;                      /* port/vita/vita_sys.c: DEBUG_OPTIONS */
@@ -4565,10 +4566,9 @@ static GLuint pic_load(const char* name) {
     GLuint t = 0;
     size_t n = (size_t)PIC_W * PIC_H * 2;
     uint16_t* px = malloc(n);
-    FILE* f;
     snprintf(path, sizeof path, "app0:assets/%s.565", name);
-    f = fopen(path, "rb");
-    if (px != NULL && f != NULL && fread(px, 1, n, f) == n) {
+    /* in one read (stdio's fread of it went 1 KB at a time: a thousand requests for a picture) */
+    if (px != NULL && vita_read_into(path, px, n)) {
         glGenTextures(1, &t);
         glBindTexture(GL_TEXTURE_2D, t);
         cur.tex = t;
@@ -4577,9 +4577,6 @@ static GLuint pic_load(const char* name) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     } else {
         host_log("vgl: picture %s not read", path);
-    }
-    if (f != NULL) {
-        fclose(f);
     }
     free(px);
     return t;
@@ -5299,6 +5296,7 @@ static void menu_frame(void) {
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         draw();
+        mg_game_flush();    /* the menus' last batch (the rooms' help box's words were left in it, never drawn) */
         if (render_no > 0) {
             /* a menu of the running game's (VERSUS's rooms, a session's end): CRT_FILTER over it as over the game's
                own screens, the whole screen as it fills it. The settings menu at the start (no game frame yet) clear */

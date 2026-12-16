@@ -483,6 +483,7 @@ static void async_wait(GDFS gd) {
  */
 #include <psp2/io/dirent.h>
 #include <psp2/kernel/sysmem.h>
+#include "../vita/vita_file.h"
 #define CACHE_FILES 768
 static struct {
     char name[24];
@@ -638,11 +639,10 @@ static int read_head(const char* name, uint32_t size) {
     }
     dc_disc_path(path, sizeof path, root, name, buckets);
     bg_wait();
-    if ((f = fopen(path, "rb")) == NULL) {
+    if ((f = vita_fopen_read(path)) == NULL) {     /* sceIoOpen alone: fopen asked the card for a stat first */
         free(d);
         return 0;
     }
-    setvbuf(f, NULL, _IONBF, 0);
     ok = bg_read(f, d, want);
     fclose(f);
     if (!ok) {
@@ -736,7 +736,8 @@ static int read_rank(const char* n) {
         return (id % 4 ? 200 + (int)(id % 4 - 1) * 20 : 100) + 14 + (int)(id / 4);
     }
     if (strncmp(n, "ADX", 3) == 0) {
-        return 130;         /* the songs' heads: a song's start read on the game's thread without one */
+        return 99;          /* the songs' heads (6 MB), before the demos' sets: a fight's song began in silence, its
+                               head still on the card at 130 s on a slow card */
     }
     return 400 + cache_rank(n);
 }
@@ -752,27 +753,28 @@ static int cache_cmp(const void* a, const void* b) {
 #define INDEX_NAME "_index.bin"
 static int index_load(void) {
     char path[1200];
-    FILE* f;
-    char magic[8];
+    size_t len = 0;
+    uint8_t* d;
     uint32_t n = 0, i;
+    const uint32_t rec = sizeof listed[0].name + 4;
     snprintf(path, sizeof path, "%s/" INDEX_NAME, root);
-    if ((f = fopen(path, "rb")) == NULL) {
+    /* in one read (stdio's freads of it went to the card 1 KB at a time: 19 requests, up to 0.5 s each) */
+    if ((d = vita_read_whole(path, &len)) == NULL) {
         return 0;
     }
-    if (fread(magic, 1, 8, f) != 8 || memcmp(magic, "MVC2IDX1", 8) != 0 || fread(&n, 4, 1, f) != 1 || n == 0 ||
-        n > LISTED_MOST) {
-        fclose(f);
+    if (len >= 12) {
+        memcpy(&n, d + 8, 4);
+    }
+    if (len < 12 || memcmp(d, "MVC2IDX1", 8) != 0 || n == 0 || n > LISTED_MOST || len < 12 + (size_t)n * rec) {
+        free(d);
         return 0;
     }
     for (i = 0; i < n; i++) {
-        if (fread(listed[i].name, 1, sizeof listed[0].name, f) != sizeof listed[0].name ||
-            fread(&listed[i].size, 4, 1, f) != 1) {
-            fclose(f);
-            return 0;
-        }
+        memcpy(listed[i].name, d + 12 + i * rec, sizeof listed[0].name);
+        memcpy(&listed[i].size, d + 12 + i * rec + sizeof listed[0].name, 4);
         listed[i].name[sizeof listed[0].name - 1] = 0;
     }
-    fclose(f);
+    free(d);
     __sync_synchronize();
     nlisted = (int)n;
     return 1;
@@ -796,6 +798,10 @@ static void index_save(void) {
     fclose(f);
 }
 
+/* the list's file the cache has open and is reading now (-1 none): the game's open of it waits for it (both at the
+   card at once, the game's open of DM11POL.BIN took 1.5 s at the start) */
+static volatile int cache_reading = -1;
+
 /* one file of the list into its memory, giving way to the game's reads; 1 when read */
 static int cache_read(int i, uint32_t* done) {
     char path[1200];
@@ -803,16 +809,18 @@ static int cache_read(int i, uint32_t* done) {
     int ok = 0;
     dc_disc_path(path, sizeof path, root, cached[i].name, buckets);
     bg_wait();
-    if ((f = fopen(path, "rb")) == NULL) {
+    if ((f = vita_fopen_read(path)) == NULL) {
         return 0;
     }
-    setvbuf(f, NULL, _IONBF, 0);
+    cache_reading = i;
+    __sync_synchronize();
     if (bg_read(f, cached[i].mem, cached[i].size)) {
         __sync_synchronize();
         cached[i].ready = 1;
         *done += cached[i].size;
         ok = 1;
     }
+    cache_reading = -1;
     fclose(f);
     return ok;
 }
@@ -862,31 +870,20 @@ static int late_room(uint32_t sz, uint32_t* off) {
     return 1;
 }
 
-static void late_main(void) {
+/* MVC2_GD_LATE's block size (0: no late reads), once */
+static int late_setup(void) {
     const char* e = getenv("MVC2_GD_LATE");
-    unsigned seen = boost_seq;
-    if (e != NULL && atoi(e) <= 0) {
-        return;
+    if (late_size == 0 && (e == NULL || atoi(e) > 0)) {
+        late_size = (e != NULL ? (uint32_t)atoi(e) : 6u) << 20;
     }
-    late_size = (e != NULL ? (uint32_t)atoi(e) : 6u) << 20;
-    for (;;) {
-        char a[8], b[8], id[3];
-        int kind, j;
-        sceKernelDelayThread(20000);
-        if (boost_seq == seen) {
-            continue;
-        }
-        seen = boost_seq;
-        __sync_synchronize();
-        kind = boost_kind;
-        memcpy(id, boost_id, sizeof id);
-        if (kind == 2) {
-            snprintf(a, sizeof a, "STG%s", id);
-            snprintf(b, sizeof b, "STG%s", id);
-        } else {
-            snprintf(a, sizeof a, "PL%s_", id);
-            snprintf(b, sizeof b, "S_PL%s", id);
-        }
+    return late_size != 0;
+}
+
+/* the files left out of the list whose names start a or b, read into the late block (until the game asks for
+   another fighter or stage: boost_seq past seen) */
+static void late_read(const char* a, const char* b, unsigned seen) {
+    int j;
+    {
         for (j = 0; j < nlisted && boost_seq == seen; j++) {
             uint64_t t0;
             uint32_t sz = listed[j].size, off, done = 0;
@@ -916,10 +913,9 @@ static void late_main(void) {
             t0 = sceKernelGetProcessTimeWide();
             dc_disc_path(path, sizeof path, root, listed[j].name, buckets);
             bg_wait();
-            if ((f = fopen(path, "rb")) == NULL) {
+            if ((f = vita_fopen_read(path)) == NULL) {
                 continue;
             }
-            setvbuf(f, NULL, _IONBF, 0);
             i = ncached;
             snprintf(cached[i].name, sizeof cached[0].name, "%s", listed[j].name);
             cached[i].size = sz;
@@ -940,6 +936,38 @@ static void late_main(void) {
             host_log("gd: %s read ahead for the fight, %u KB in %.1f ms%s", listed[j].name, sz >> 10,
                      (sceKernelGetProcessTimeWide() - t0) / 1000.0, done ? "" : " (failed)");
         }
+    }
+}
+
+/* the boosted fighter's or stage's names: a and b (8 bytes each) */
+static void boost_names(int kind, const char* id, char* a, char* b) {
+    if (kind == 2) {
+        snprintf(a, 8, "STG%s", id);
+        snprintf(b, 8, "STG%s", id);
+    } else {
+        snprintf(a, 8, "PL%s_", id);
+        snprintf(b, 8, "S_PL%s", id);
+    }
+}
+
+static void late_main(void) {
+    unsigned seen = boost_seq;
+    if (!late_setup()) {
+        return;
+    }
+    for (;;) {
+        char a[8], b[8], id[3];
+        int kind;
+        sceKernelDelayThread(20000);
+        if (boost_seq == seen) {
+            continue;
+        }
+        seen = boost_seq;
+        __sync_synchronize();
+        kind = boost_kind;
+        memcpy(id, boost_id, sizeof id);
+        boost_names(kind, id, a, b);
+        late_read(a, b, seen);
     }
 }
 
@@ -1082,22 +1110,24 @@ static int cache_main(SceSize args, void* argp) {
                 continue;
             }
             if (boost_seq != boost_done) {
-                /* the fighter the game asked for: its files still on the card first */
-                char a[8], b[8];
-                int j;
+                /* the fighter or stage the game asked for: its files still on the card first, those of the list
+                   and those left out of it (into the late block: a stage's textures over the budget, which the
+                   game read itself, 3.4 s held up, while the list was still being read) */
+                char a[8], b[8], id[3];
+                int j, kind;
                 boost_done = boost_seq;
-                if (boost_kind == 2) {
-                    snprintf(a, sizeof a, "STG%s", boost_id);
-                    snprintf(b, sizeof b, "STG%s", boost_id);
-                } else {
-                    snprintf(a, sizeof a, "PL%s_", boost_id);
-                    snprintf(b, sizeof b, "S_PL%s", boost_id);
-                }
+                __sync_synchronize();
+                kind = boost_kind;
+                memcpy(id, boost_id, sizeof id);
+                boost_names(kind, id, a, b);
                 for (j = i; j < n; j++) {
                     if (!cached[j].ready && (strncmp(cached[j].name, a, strlen(a)) == 0 ||
                                              strncmp(cached[j].name, b, strlen(b)) == 0)) {
                         got += cache_read(j, &done);
                     }
+                }
+                if (late_setup()) {
+                    late_read(a, b, boost_done);
                 }
             }
             if (!cached[i].ready) {
@@ -1241,18 +1271,41 @@ static FILE* open_file(const char* name) {
 #endif
     dc_disc_path(path, sizeof path, root, name, buckets);
 #ifdef __vita__
+    {
+        /* the cache reading this very file now: its bytes waited for (5 s at most), not a second open of it */
+        int k = cache_reading;
+        if (k >= 0 && strcmp(cached[k].name, name) == 0) {
+            uint64_t t0 = sceKernelGetProcessTimeWide();
+            const uint8_t* mem;
+            while (!cached[k].ready && cache_reading == k && sceKernelGetProcessTimeWide() - t0 < 5000000) {
+                sceKernelDelayThread(2000);
+            }
+            if (cached[k].ready && (f = cache_open(name, &mem)) != NULL) {
+                host_log("gd: %s waited for from the cache's read, %.1f ms", name,
+                         (sceKernelGetProcessTimeWide() - t0) / 1000.0);
+                return f;
+            }
+        }
+    }
     cache_boost(name);
     fg_begin();
 #endif
+#ifdef __vita__
+    /* sceIoOpen alone, unbuffered (fopen asked the card for a stat first: two requests, 0.3 to 1.3 s each on a slow
+       card, the game's thread waiting); MVC2_GD_NOBUF=0: stdio's, buffered */
+    if (getenv("MVC2_GD_NOBUF") == NULL || atoi(getenv("MVC2_GD_NOBUF")) != 0) {
+        f = vita_fopen_read(path);
+    } else {
+        f = fopen(path, "rb");
+    }
+#else
     f = fopen(path, "rb");
+#endif
 #ifdef __vita__
     fg_end();
     gd_account(name, t_open, 0, 1);
-    /* unbuffered, so newlib reads a request whole into the game's memory in one call: through stdio's buffer a
-       large read was cut into small ones, at about 3.4 MB/s (MVC2_GD_NOBUF=0: buffered) */
-    if (f != NULL && (getenv("MVC2_GD_NOBUF") == NULL || atoi(getenv("MVC2_GD_NOBUF")) != 0)) {
-        setvbuf(f, NULL, _IONBF, 0);
-    }
+    /* unbuffered (vita_fopen_read's), so a request is read whole into the game's memory in one call: through
+       stdio's buffer a large read was cut into small ones, at about 3.4 MB/s */
 #endif
 #ifdef __3DS__
     if (no_buf < 0) {

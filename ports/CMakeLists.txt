@@ -260,7 +260,8 @@ else()
             ${PORT}/vita/net_adhoc.c ${PORT}/vita/net_room.c ${PORT}/vita/net_menu.c
             ${PORT}/vita/net_session.c ${PORT}/vita/net_state.c ${PORT}/vita/net_tiles.c ${PORT}/vita/vita_prof.c
             ${PORT}/vita/net_mqtt.c ${PORT}/vita/net_online.c ${PORT}/vita/net_gekko.c ${PORT}/vita/net_record.c
-            ${PORT}/vita/net_build.c ${PORT}/vita/io_watch.c)
+            ${PORT}/vita/net_build.c ${PORT}/vita/io_watch.c
+            ${PORT}/vita/vita_file.c)
         if(MVC2_PC_GUEST)
             list(APPEND FRONT_SOURCES ${PORT}/vita/pc_guest.c)
         endif()

@@ -113,10 +113,19 @@ void dc_disc_path(char* out, size_t n, const char* dir, const char* name, int bu
 
 /* 1 when dir is laid out in subfolders (its program in its own one) */
 int dc_disc_buckets(const char* dir) {
+    /* a yes kept for the folder asked about: each stat cost the card 0.3 to 0.8 s (the menus asked on the game's
+       thread as they opened). A no is asked again: the start's unpacking or move into subfolders makes it a yes */
+    static char last[1100];
+    static int last_ok = -1;
     char path[1400];
     struct stat st;
+    if (last_ok == 1 && strcmp(last, dir) == 0) {
+        return 1;
+    }
     dc_disc_path(path, sizeof path, dir, "1ST_READ.BIN", 1);
-    return stat(path, &st) == 0;
+    last_ok = stat(path, &st) == 0;
+    snprintf(last, sizeof last, "%s", dir);
+    return last_ok;
 }
 
 /*

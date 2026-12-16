@@ -35,6 +35,7 @@
 #include "net_proto.h"
 #include "net_room.h"
 #include "net_session.h"
+#include "vita_file.h"
 #ifdef MVC2_PC_GUEST
 #include "pc_guest.h"
 #endif
@@ -260,6 +261,7 @@ static int sync_start_host(uint64_t t) {
         sync.delay = net_room_delay_for(rtt);
         /* with the rollback this is the delay outside the fights; in one, net_gekko.c's, from this and the DELAY box */
     }
+    vita_write_flush();     /* the game's last save on the card first (dc_vmu.c's, on the card writer's thread) */
     f = fopen(card_path(1), "rb");
     sync.card = f != NULL && fread(sync.bytes, NET_CARD_BYTES, 1, f) == 1;
     if (f != NULL) {
@@ -289,6 +291,7 @@ static int sync_start_host(uint64_t t) {
 /* the guest: the card whole, into its own file for the session (the guest's own card never touched) */
 static int sync_card_write(void) {
     FILE* f;
+    vita_write_flush();     /* no write of the last session's copy still to come */
     if (!sync.card) {
         remove(card_path(0));
         return 1;
@@ -319,6 +322,27 @@ int net_room_delay_for(int worst_ms) {
     return d < NET_DELAY_MIN ? NET_DELAY_MIN : d > NET_DELAY_MAX ? NET_DELAY_MAX : d;
 }
 
+/* this console's name in the rooms: the system's user name (read through AppUtil, on the room's thread) */
+static void self_name(void) {
+    char name[sizeof view.self];
+    SceAppUtilInitParam ai;
+    SceAppUtilBootParam ab;
+    memset(&ai, 0, sizeof ai);
+    memset(&ab, 0, sizeof ab);
+    sceAppUtilInit(&ai, &ab);   /* busy when it already is */
+#ifdef MVC2_PC_GUEST
+    snprintf(name, sizeof name, "PC (CPU)");
+    if (0)
+#endif
+    if (sceAppUtilSystemParamGetString(SCE_SYSTEM_PARAM_ID_USERNAME, (SceChar8*)name, sizeof name) < 0) {
+        snprintf(name, sizeof name, "PS Vita");
+    }
+    name[sizeof name - 1] = 0;
+    pthread_mutex_lock(&lock);
+    memcpy(view.self, name, sizeof name);
+    pthread_mutex_unlock(&lock);
+}
+
 static int net_main(SceSize args, void* argp) {
     static uint8_t buf[1536];
     NET_ADDR peer, from;
@@ -331,6 +355,12 @@ static int net_main(SceSize args, void* argp) {
     (void)args, (void)argp;
     memset(&peer, 0, sizeof peer);
     set_state(NR_DIALOG, "");
+    /* the link's opening (the system's modules, names looked up, the keys, the lobby's broker waited for) low and on
+       core 2, away from the game's thread on core 0: the rooms' menu keeps its frames and the music its sound (once
+       some 3.6 s of them lost while "Connecting..."); then up, so a ping is answered as it comes */
+    sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_2);
+    sceKernelChangeThreadPriority(sceKernelGetThreadId(), 175);
+    self_name();
     if (!link->open(&fail)) {
         set_state(NR_FAILED, fail);
         while (!stop_req) {
@@ -339,6 +369,8 @@ static int net_main(SceSize args, void* argp) {
         link->close();
         return 0;
     }
+    sceKernelChangeThreadPriority(sceKernelGetThreadId(), 96);
+    sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_0);
     state = NR_IDLE;
     set_state(NR_IDLE, "");
     while (!stop_req) {
@@ -706,25 +738,11 @@ void net_room_open(const NET_LINK* l) {
     memset(&view, 0, sizeof view);
     memset(heard, 0, sizeof heard);
     view.ping_ms = -1, view.ping_worst_ms = -1;
-    {
-        /* the system's settings read through AppUtil, started first (busy when it already is) */
-        SceAppUtilInitParam ai;
-        SceAppUtilBootParam ab;
-        memset(&ai, 0, sizeof ai);
-        memset(&ab, 0, sizeof ab);
-        sceAppUtilInit(&ai, &ab);
-    }
-#ifdef MVC2_PC_GUEST
-    snprintf(view.self, sizeof view.self, "PC (CPU)");
-    if (0)
-#endif
-    if (sceAppUtilSystemParamGetString(SCE_SYSTEM_PARAM_ID_USERNAME, (SceChar8*)view.self, sizeof view.self) < 0) {
-        snprintf(view.self, sizeof view.self, "PS Vita");
-    }
-    view.self[sizeof view.self - 1] = 0;
+    snprintf(view.self, sizeof view.self, "PS Vita");
     cmd = C_NONE, stop_req = 0;
-    /* above the game's and the log's threads, so a ping is answered as it comes; core 0, away from the renderer's */
-    thread = sceKernelCreateThread("net_room", net_main, 96, 64 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_0, NULL);
+    /* low on core 2 while the link opens; then above the game's and the log's threads, so a ping is answered as it
+       comes, on core 0, away from the renderer's (net_main) */
+    thread = sceKernelCreateThread("net_room", net_main, 175, 64 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
     if (thread < 0 || sceKernelStartThread(thread, 0, NULL) < 0) {
         host_log("net: no thread (%08X)", (unsigned)thread);
         if (thread >= 0) {

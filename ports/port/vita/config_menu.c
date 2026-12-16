@@ -32,6 +32,7 @@
 #include "vita_sys.h"
 
 #include "pad_map.h"
+#include "vita_file.h"
 
 /* ---- the settings ---- */
 
@@ -182,44 +183,59 @@ static const char* const managed[] = { "ASPECT_RATIO", "BORDERS", "CONTROL_SCHEM
                                        "CRT_FILTER", "CONTROL_SCHEME2", "BUTTON_MAP", "BUTTON_MAP2" };
 #define WRITTEN ((int)(sizeof managed / sizeof managed[0]))
 
+/* the other lines read once (only this writes the file), the new text written on the card writer's thread: the
+   game's thread held 2.5 to 4.6 s for the read and the write on a slow card */
 void vita_env_rewrite(void) {
     static char kept[32][160];
-    int nkept = 0, i;
-    char line[160], told[320];
-    FILE* f = fopen(VITA_DATA_DIR "env.txt", "r");
-    while (f != NULL && fgets(line, sizeof line, f) != NULL && nkept < 32) {
-        size_t n = strcspn(line, "=\r\n");
-        int mine = 0;
-        line[strcspn(line, "\r\n")] = 0;
-        for (i = 0; i < WRITTEN; i++) {
-            mine |= strlen(managed[i]) == n && strncmp(line, managed[i], n) == 0;
+    static int nkept = -1;
+    static char text[32 * 160 + WRITTEN * 48];
+    int i;
+    size_t used = 0;
+    char told[320];
+    if (nkept < 0) {
+        size_t n = 0, at = 0;
+        uint8_t* old = vita_read_whole(VITA_DATA_DIR "env.txt", &n);
+        nkept = 0;
+        while (old != NULL && at < n && nkept < 32) {
+            char line[160];
+            size_t len = 0, key;
+            int mine = 0;
+            while (at < n && old[at] != '\n') {
+                if (len < sizeof line - 1) {
+                    line[len++] = (char)old[at];
+                }
+                at++;
+            }
+            at++;
+            line[len] = 0;
+            line[strcspn(line, "\r")] = 0;
+            key = strcspn(line, "=");
+            for (i = 0; i < WRITTEN; i++) {
+                mine |= strlen(managed[i]) == key && strncmp(line, managed[i], key) == 0;
+            }
+            mine |= key == 6 && strncmp(line, "CLOCKS", 6) == 0;     /* PRESET's before it, dropped */
+            if (!mine && line[0] != 0) {
+                snprintf(kept[nkept++], sizeof kept[0], "%s", line);
+            }
         }
-        mine |= n == 6 && strncmp(line, "CLOCKS", 6) == 0;     /* PRESET's before it, dropped */
-        if (!mine && line[0] != 0) {
-            snprintf(kept[nkept++], sizeof kept[0], "%s", line);
-        }
-    }
-    if (f != NULL) {
-        fclose(f);
-    }
-    f = fopen(VITA_DATA_DIR "env.txt", "w");
-    if (f == NULL) {
-        host_log("menu: env.txt could not be written");
-        return;
+        free(old);
     }
     told[0] = 0;
     for (i = 0; i < WRITTEN; i++) {
         const char* v = getenv(managed[i]);
         if (v != NULL) {
-            fprintf(f, "%s=%s\n", managed[i], v);
+            used += (size_t)snprintf(text + used, sizeof text - used, "%s=%s\n", managed[i], v);
             snprintf(told + strlen(told), sizeof told - strlen(told), " %s=%s", managed[i], v);
         }
     }
-    for (i = 0; i < nkept; i++) {
-        fprintf(f, "%s\n", kept[i]);
+    for (i = 0; i < nkept && used < sizeof text; i++) {
+        used += (size_t)snprintf(text + used, sizeof text - used, "%s\n", kept[i]);
     }
-    fclose(f);
-    host_log("menu: env.txt written:%s", told);
+    if (used > sizeof text) {
+        used = sizeof text;
+    }
+    vita_write_later(VITA_DATA_DIR "env.txt", text, used, 0);
+    host_log("menu: env.txt to be written:%s", told);
 }
 
 static void to_env(void) {
@@ -270,6 +286,7 @@ static void (*ingame_se)(unsigned char);
    menu's first frame back about a second; read by the menu's thread, a strip took 40 ms while the disc's files were
    still being read into memory, and its frames slowed to 23 a second) */
 enum { STRIP_ROWS = 32 };
+static volatile int strip_stop, strip_alive;
 static struct {
     uint8_t* px;
     volatile int full;          /* read, not yet put */
@@ -287,23 +304,9 @@ enum { CTL_PS2_TV = 4 };
 #define KC_ART_H 497
 static PIC pics[PICS];
 
+/* a file whole, in one read (stdio's fread of it was cut into 1 KB requests: the font took 20 s on a slow card) */
 static uint8_t* read_whole(const char* path, size_t* n) {
-    FILE* f = fopen(path, "rb");
-    uint8_t* d = NULL;
-    long size;
-    if (f == NULL) {
-        return NULL;
-    }
-    if (fseek(f, 0, SEEK_END) == 0 && (size = ftell(f)) > 0 && fseek(f, 0, SEEK_SET) == 0) {
-        d = malloc((size_t)size);
-        if (d != NULL && fread(d, 1, (size_t)size, f) != (size_t)size) {
-            free(d);
-            d = NULL;
-        }
-        *n = (size_t)size;
-    }
-    fclose(f);
-    return d;
+    return vita_read_whole(path, n);
 }
 
 static uint32_t rd32(const uint8_t* p) {
@@ -515,7 +518,9 @@ static void pics_load(const char* disc, int controls) {
              (sceKernelGetProcessTimeWide() - t0) / 1000.0);
     if (own_pol) free((void*)pol);
     if (own_tex) free((void*)tex);
-    asset_rgba("menu_icons", 64, 32, &pics[T_ICONS]);
+    if (pics[T_ICONS].px == NULL) {
+        asset_rgba("menu_icons", 64, 32, &pics[T_ICONS]);
+    }
     base_ready = 1;
 schemes:
     if (!controls) {
@@ -1393,13 +1398,14 @@ static void strip_feed(void) {
         p->file = NULL;     /* the picture left out */
         return;
     }
+    if (strip_stop) {
+        return;     /* the menu closed meanwhile: its pictures' counts already reset */
+    }
     strip.pic = pic, strip.y = p->read;
     p->read += strip.n;
     __sync_synchronize();
     strip.full = 1;
 }
-
-static volatile int strip_stop;
 
 static int strip_main(SceSize args, void* argp) {
     (void)args, (void)argp;
@@ -1417,35 +1423,49 @@ static int strip_main(SceSize args, void* argp) {
         }
         sceKernelDelayThread(2000);
     }
+    /* its own file closed and buffer freed here: the menu's close never waits on the card (a strip's open, read and
+       close in hand held the game 1.2 s after VITA CONFIG. closed) */
+    if (strip.fd >= 0) {
+        sceIoClose(strip.fd);
+    }
+    free(strip.px);
+    strip.px = NULL, strip.full = 0, strip.fd = -1, strip.fd_pic = -1;
+    __sync_synchronize();
+    strip_alive = 0;
     return sceKernelExitDeleteThread(0);
 }
 
 static SceUID strip_th = -1;
 
 static void strip_start(void) {
+    int i;
+    /* the last menu's thread, when still in a read: its end waited for (once the menu opens again at once) */
+    for (i = 0; i < 3000 && strip_alive; i++) {
+        sceKernelDelayThread(1000);
+    }
+    if (strip_alive) {
+        host_log("menu: the control pictures' last thread still busy: none this time");
+        return;
+    }
+    for (i = T_CTL0; i < PICS; i++) {
+        pics[i].read = pics[i].put = 0;
+    }
     strip_stop = 0;
+    strip_alive = 1;
     strip_th = sceKernelCreateThread("menu_pics", strip_main, 191, 16 * 1024, 0, 0, NULL);
     if (strip_th < 0 || sceKernelStartThread(strip_th, 0, NULL) < 0) {
         host_log("menu: no thread for the control pictures (%08X)", (unsigned)strip_th);
         strip_th = -1;
+        strip_alive = 0;
     }
 }
 
-static void strip_halt(void) {
+/* the thread told to stop, not waited for: it closes its file and frees its strip itself */
+static void strip_end(void) {
     if (strip_th >= 0) {
         strip_stop = 1;
-        sceKernelWaitThreadEnd(strip_th, NULL, NULL);
         strip_th = -1;
     }
-}
-
-static void strip_end(void) {
-    strip_halt();
-    if (strip.fd >= 0) {
-        sceIoClose(strip.fd);
-    }
-    free(strip.px);
-    strip.px = NULL, strip.full = 0, strip.fd = -1, strip.fd_pic = -1;
 }
 
 /* the menu until START GAME (or START): 1; in the game (VITA CONFIG.), O on GAME SETUP leaves it unsaved: 2 */
@@ -1572,6 +1592,9 @@ static int preload_main(SceSize args, void* argp) {
     /* the font first, at once: OPTION's VITA CONFIG. word and the rooms' menu want it, and read from the card when
        they came to it (the cache still reading) it held their screens black for 0.7 s */
     font_load(menu_disc);
+    /* the menus' icons (8 KB) next: read last, when OPTION was opened early, their open, read and close behind the
+       disc cache's held VITA CONFIG.'s first frame 1.2 s */
+    asset_rgba("menu_icons", 64, 32, &pics[T_ICONS]);
     if (!vita_pstv()) {
         /* BUTTON CONFIG's console (kc_diagram), kept: its page shows it from its first frame */
         asset_rgba("kc_vita", KC_ART_W, KC_ART_H, &pics[T_KC]);
