@@ -206,6 +206,13 @@ static void say(const char* fmt, ...) {
     va_end(ap);
 }
 
+/* the build's date and time: net_build.c's, compiled again at every build (this file's own __DATE__ stayed at its last
+   change, so the log named an old build) */
+extern const char net_build_stamp[];
+static void say_built(void) {
+    say("Marvel vs. Capcom 2 for the PS Vita, built %s", net_build_stamp);
+}
+
 /* ---- the abort handler: a 0x0C... address moved to 0x8C... ---- */
 
 #define FIX_SITES 64
@@ -661,7 +668,7 @@ void vita_debug_set(int on) {
                 setenv(names[i], values[i], 1);
             }
         }
-        say("Marvel vs. Capcom 2 for the PS Vita, built " __DATE__ " " __TIME__);
+        say_built();
         say("vita: DEBUG_OPTIONS turned on by the settings menu");
         if (rd_vgl_debug_on) {
             rd_vgl_debug_on();
@@ -727,7 +734,7 @@ void vita_early_init(void) {
     } else {
         debug_tools_on();
     }
-    say("Marvel vs. Capcom 2 for the PS Vita, built " __DATE__ " " __TIME__);
+    say_built();
 #ifdef MVC2_VITA3K
     console_floats();
 #endif

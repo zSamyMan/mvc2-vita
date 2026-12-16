@@ -131,7 +131,7 @@ const char* vita_net_hud_text(void) {
         n = snprintf(text, sizeof text, "PING %dms  DELAY %d", ping_shown, net_gekko_delay());
     }
     if (rb_shown >= 0 && n > 0 && n < (int)sizeof text) {
-        snprintf(text + n, sizeof text - (size_t)n, "  Rollback:%dF", rb_shown);
+        snprintf(text + n, sizeof text - (size_t)n, "  ROLLBACK %dF", rb_shown);
     }
     return text;
 }

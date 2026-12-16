@@ -5546,6 +5546,9 @@ static int render_main(SceSize args, void* argp) {
             mg_hud_text_side(drawn.names[0], view_x0 + 44.0f * k, y, 0.68f, 200.0f * k, 0);
             mg_hud_text_side(drawn.names[1], view_x0 + view_w - 44.0f * k, y, 0.68f, 200.0f * k, 2);
         }
+        /* the words' last batch sent now: left over, it was drawn in the next frame's game items, under the scene (the
+           left name's white fill lost, its outline alone seen) */
+        mg_game_flush();
         td = now_us();
         last_draw_us = td - tp;
         if (gpu_time_left > 0) {
