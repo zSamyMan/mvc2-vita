@@ -4433,7 +4433,6 @@ static void dump_batches(void) {
     size_t room = 256 + (size_t)nbatches * 300 + (size_t)nverts * 130, n = 0;
     char* out = malloc(room);
     char name[96];
-    SceUID fd;
     int i;
     if (out == NULL) {
         return;
@@ -4490,14 +4489,11 @@ static void dump_batches(void) {
         }
         nl_tex_dump_slots(DATA_DIR, drawing_frame, slots, drawn, ns);
     }
+    /* on the card writer's thread: written here, the render thread held 2 s on a slow card (the whole capture 27 s,
+       its frames stopped) */
     snprintf(name, sizeof name, DATA_DIR "dump_%06u.txt", drawing_frame);
-    fd = sceIoOpen(name, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
-    if (fd >= 0) {
-        sceIoWrite(fd, out, n);
-        sceIoClose(fd);
-        host_log("vgl: batches in %s", name);
-    }
-    free(out);
+    vita_write_later_own(name, out, n, 0);
+    host_log("vgl: batches to %s (the card writer's)", name);
 }
 
 /* ux0:data/mvc_2/control.txt, written by a tool on the PC: "<number> <words>" with shot, dump or perf. Done once

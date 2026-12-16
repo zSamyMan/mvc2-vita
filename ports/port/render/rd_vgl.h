@@ -64,7 +64,10 @@ void rd_vgl_trace_game(unsigned frame, unsigned game_us, unsigned sound_us);
    at its middle, RD_GI_BAND a dark band of arg game dots across, height tall, about its middle, RD_GI_PREVIEW the
    DISPLAY FILTERS preview's picture over the view (arg: WIDE's), the fade's alpha */
 enum { RD_GI_LABEL, RD_GI_ROW, RD_GI_VALUE, RD_GI_KEY, RD_GI_GLYPH, RD_GI_PIC, RD_GI_ARROW, RD_GI_DIAGRAM, RD_GI_TITLE,
-       RD_GI_NUMBER, RD_GI_HELP, RD_GI_BAND, RD_GI_PREVIEW };
+       RD_GI_NUMBER, RD_GI_HELP, RD_GI_BAND, RD_GI_PREVIEW, RD_GI_HEADLINE, RD_GI_OPTLABEL, RD_GI_OPTVALUE, RD_GI_CAPTION };
+/* OPTION's VITA CONFIG. (game/vitacfg_glue.c), as GAME OPTION: RD_GI_HEADLINE the headline's word turned arg degrees,
+   RD_GI_OPTLABEL a line's name (lit, tone << 2), RD_GI_OPTVALUE a value (lit, chosen 2, greyed 4), RD_GI_CAPTION the
+   help (line << 4 | value) from its left and top */
 /* the screen's right end of the game's picture (ASPECT_RATIO's), in the screen's dots */
 float rd_vgl_view_right(void);
 #define RD_GAME_ITEMS 96

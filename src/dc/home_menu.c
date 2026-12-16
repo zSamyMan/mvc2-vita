@@ -50,6 +50,7 @@ void option_key_move( OPTION_WORK *ow, Uint16 side ) ;
 extern void host_key_set( void ) ;
 extern void host_key_move( OPTION_WORK *ow ) ;
 extern void host_disp_move( OPTION_WORK *ow ) ;
+extern void host_vitacfg_move( OPTION_WORK *ow ) ;
 #endif
 int lr_select( Uint16 sw, int no, int max, int mode ) ;
 int ud_select_loop( Uint16 sw, int no, int max ) ;
@@ -404,6 +405,10 @@ void home_game_start( void )
 extern int host_vita_config( void ( *sound )( Uint8 ) ) ;
 static void option_vita( OPTION_WORK *ow )
 {
+#ifdef __vita__
+	host_vitacfg_move( ow ) ;	/* the PS Vita's: a page as GAME OPTION (ports/port/game/vitacfg_glue.c) */
+	return ;
+#endif
 	if( fade_cnt() ) return ;
 	if( !Sys->routine_2 ++ ) return ;	/* a frame all black shown first: the menu takes the screen from it */
 	host_vita_config( na_req ) ;

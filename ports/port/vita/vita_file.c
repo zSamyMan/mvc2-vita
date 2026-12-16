@@ -263,14 +263,23 @@ static int later_start(void) {
 
 void vita_write_later(const char* path, const void* data, size_t len, int atomic) {
     uint8_t* d = malloc(len > 0 ? len : 1);
-    int i, at = -1;
-    static volatile int starting;
-    if (d == NULL || strlen(path) >= sizeof later[0].path) {
-        free(d);
+    if (d == NULL) {
         write_now(path, data, len, atomic);
         return;
     }
     memcpy(d, data, len);
+    vita_write_later_own(path, d, len, atomic);
+}
+
+void vita_write_later_own(const char* path, void* data, size_t len, int atomic) {
+    uint8_t* d = data;
+    int i, at = -1;
+    static volatile int starting;
+    if (strlen(path) >= sizeof later[0].path) {
+        write_now(path, d, len, atomic);
+        free(d);
+        return;
+    }
     while (__sync_lock_test_and_set(&starting, 1)) {
         sceKernelDelayThread(100);
     }

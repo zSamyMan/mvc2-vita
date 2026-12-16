@@ -20,6 +20,9 @@ int vita_read_into(const char* path, void* buf, size_t n);
    kept, and a later request for the same file before it is written replaces it. atomic: written to path.new, then
    put in place of path (a write cut short leaves the old file whole) */
 void vita_write_later(const char* path, const void* data, size_t len, int atomic);
+/* the same with a malloc'd block of the caller's, kept (and freed) by the writer instead of copied: a capture's
+   megabytes not held twice */
+void vita_write_later_own(const char* path, void* data, size_t len, int atomic);
 
 /* 1 while a write of path is waiting or under way */
 int vita_write_pending(const char* path);

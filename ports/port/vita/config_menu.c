@@ -180,7 +180,7 @@ static void from_env(void) {
 #define MANAGED 9
 static const char* const managed[] = { "ASPECT_RATIO", "BORDERS", "CONTROL_SCHEME", "RIGHT_STICK",
                                        "SECRET_FACTOR", "PRESET", "DEBUG_OPTIONS", "CONFIG_MENU",
-                                       "CRT_FILTER", "CONTROL_SCHEME2", "BUTTON_MAP", "BUTTON_MAP2" };
+                                       "CRT_FILTER", "CONTROL_SCHEME2", "BUTTON_MAP", "BUTTON_MAP2", "MODS" };
 #define WRITTEN ((int)(sizeof managed / sizeof managed[0]))
 
 /* the other lines read once (only this writes the file), the new text written on the card writer's thread: the
@@ -297,7 +297,7 @@ static struct {
 } strip = { NULL, 0, 0, 0, 0, -1, -1, 0 };
 
 /* T_CTL0 + a scheme's picture: VITA, PS2, GRIP, PSTV, and PS2's on a PS TV (CTL_PS2_TV) */
-enum { T_MARBLE, T_PILLS, T_FONT, T_ICONS, T_KC, T_CTL0, T_CTL1, T_CTL2, T_CTL3, T_CTL4, PICS };
+enum { T_MARBLE, T_PILLS, T_FONT, T_ICONS, T_KC, T_TITLE, T_CTL0, T_CTL1, T_CTL2, T_CTL3, T_CTL4, PICS };
 enum { CTL_PS2_TV = 4 };
 /* BUTTON CONFIG's handheld console's picture, kc_vita.rgba (kc_diagram) */
 #define KC_ART_W 533
@@ -325,6 +325,198 @@ static void texel(uint16_t v, int fmt, uint8_t* o) {
         o[0] = (uint8_t)((v >> 8 & 15) * 17), o[1] = (uint8_t)((v >> 4 & 15) * 17), o[2] = (uint8_t)((v & 15) * 17);
         o[3] = (uint8_t)((v >> 12 & 15) * 17);
     }
+}
+
+/* OPTION's VITA CONFIG. headline in the disc's own letters: DM0CTEX's texture 6 (its pages' titles' words, white
+   with a black edge, 256 square, 4444, twiddled, at 0x4d800 in the file: the game's copy in its memory is written
+   over once the texture is made), a letter cut from a word for each one VITA CONFIG. needs: its box (x0..x1, y0..y1 in the texture upright), its white
+   (s..e, the rest of the box its edge; a neighbour's white in it left out, its edge made again), its top under its line's (the period: the
+   lower dot of NETWORK ARCADE X :'s colon, 11 down) */
+static const struct {
+    char c;
+    uint8_t x0, x1, y0, y1, s, e, top;
+} title_glyphs[] = {
+    { 'V', 111, 131, 49, 70, 114, 128, 0 }, { 'I', 215, 223, 1, 22, 218, 220, 0 },
+    { 'T', 201, 219, 1, 22, 204, 216, 0 },  { 'A', 119, 139, 1, 22, 122, 136, 0 },
+    { 'C', 103, 122, 1, 22, 106, 119, 0 },  { 'O', 171, 191, 1, 22, 174, 188, 0 },
+    { 'N', 236, 255, 1, 22, 239, 252, 0 },  { 'F', 92, 109, 25, 46, 95, 106, 0 },
+    { 'G', 83, 102, 49, 70, 86, 99, 0 },    { '.', 243, 253, 108, 118, 247, 249, 11 },
+};
+#define TITLE_GLYPHS ((int)(sizeof title_glyphs / sizeof title_glyphs[0]))
+#define TITLE_ROW 22                /* a line's height in the texture's texels */
+#define TITLE_GAP 2.0f              /* between two letters' whites */
+static uint16_t title_at[TITLE_GLYPHS];    /* each letter's left in T_TITLE */
+
+/* the letters cut into T_TITLE (256 by 32) from the texture's 128 KB, once; none if it isn't the one (its O without
+   its white) */
+static void title_glyphs_make(const uint8_t* tex) {
+    uint8_t* px;
+    int g, at = 0, whites = 0;
+    if (pics[T_TITLE].px != NULL) {
+        return;
+    }
+    px = calloc(256 * 64, 4);   /* the edges in its rows 0 to 31, the whites (and their soft borders) 32 to 63 */
+    if (px == NULL) {
+        return;
+    }
+    for (g = 0; g < TITLE_GLYPHS; g++) {
+        enum { BW = 32, BH = 24 };
+        uint8_t box[BH][BW][4], own[BH][BW];
+        int w = title_glyphs[g].x1 - title_glyphs[g].x0 + 1, h = title_glyphs[g].y1 - title_glyphs[g].y0 + 1, x, y;
+        title_at[g] = (uint16_t)at;
+        if (w > BW || h > BH) {
+            continue;
+        }
+        /* the box from the texture, and its own white (a neighbour's white not) */
+        for (y = 0; y < h; y++) {
+            for (x = 0; x < w; x++) {
+                uint32_t i = 0, ty = 255 - (uint32_t)(title_glyphs[g].y0 + y), tx = (uint32_t)(title_glyphs[g].x0 + x);
+                uint8_t* o = box[y][x];
+                int b;
+                for (b = 0; b < 8; b++) {
+                    i |= (ty >> b & 1) << (2 * b) | (tx >> b & 1) << (2 * b + 1);
+                }
+                texel((uint16_t)(tex[i * 2] | tex[i * 2 + 1] << 8), 2, o);
+                own[y][x] = o[3] > 128 && o[0] + o[1] + o[2] > 600 && (int)tx >= title_glyphs[g].s &&
+                            (int)tx <= title_glyphs[g].e;
+                whites += own[y][x] && title_glyphs[g].c == 'O';
+            }
+        }
+        /* its edge made again from its own white, as the texture's: 3 texels round it, softer at 3 to 3.7 (the words'
+           edges are shared with their neighbours', cut off here) */
+        for (y = 0; y < h; y++) {
+            for (x = 0; x < w; x++) {
+                uint8_t* o = px + ((size_t)(y + title_glyphs[g].top) * 256 + at + x) * 4;
+                int dx, dy, d2 = 1 << 20;
+                if (own[y][x]) {
+                    memcpy(o + 256 * 32 * 4, box[y][x], 4);
+                    o[0] = o[1] = o[2] = 0, o[3] = 255;     /* black under it in the edges' layer */
+                    continue;
+                }
+                for (dy = -4; dy <= 4; dy++) {
+                    for (dx = -4; dx <= 4; dx++) {
+                        int yy = y + dy, xx = x + dx;
+                        if (yy >= 0 && yy < h && xx >= 0 && xx < w && own[yy][xx] && dx * dx + dy * dy < d2) {
+                            d2 = dx * dx + dy * dy;
+                        }
+                    }
+                }
+                if (d2 <= 2 && box[y][x][3] > 128 && box[y][x][0] + box[y][x][1] + box[y][x][2] <= 600 &&
+                    title_glyphs[g].x0 + x >= title_glyphs[g].s - 1 && title_glyphs[g].x0 + x <= title_glyphs[g].e + 1) {
+                    memcpy(o + 256 * 32 * 4, box[y][x], 4);     /* its own soft border between white and black */
+                    o[0] = o[1] = o[2] = 0, o[3] = 255;
+                } else if (d2 <= 9) {
+                    o[0] = o[1] = o[2] = 0, o[3] = 255;
+                } else if (d2 <= 13) {
+                    o[0] = o[1] = o[2] = 0, o[3] = 120;
+                }
+            }
+        }
+        at += w + 2;
+    }
+    if (whites < 40) {
+        host_log("menu: the headline's letters not found in DM0CTEX (%d): the port's font instead", whites);
+        free(px);
+        return;
+    }
+    pics[T_TITLE].w = 256, pics[T_TITLE].h = 64;
+    __sync_synchronize();
+    pics[T_TITLE].px = px;
+}
+
+/* the texture read for them on a thread of its own, started as OPTION's menu is set up (mg_font_load): from the
+   disc's cache in memory, or its 128 KB from the card in one read, the game never waiting on it */
+#define TITLE_TEX_AT 0x4d800
+#define TITLE_TEX_LEN (256 * 256 * 2)
+static volatile int title_started;
+static char menu_disc[1024];
+
+static int title_main(SceSize args, void* argp) {
+    uint32_t len = 0;
+    const uint8_t* d = dc_gd_cached("DM0CTEX.BIN", &len);
+    uint64_t t0 = sceKernelGetProcessTimeWide();
+    (void)args, (void)argp;
+    if (d != NULL && len >= TITLE_TEX_AT + TITLE_TEX_LEN) {
+        title_glyphs_make(d + TITLE_TEX_AT);
+    } else {
+        char path[1400];
+        uint8_t* buf = malloc(TITLE_TEX_LEN);
+        SceUID fd;
+        dc_disc_path(path, sizeof path, menu_disc, "DM0CTEX.BIN", dc_disc_buckets(menu_disc));
+        fd = buf != NULL ? sceIoOpen(path, SCE_O_RDONLY, 0) : -1;
+        if (fd >= 0) {
+            if (sceIoLseek(fd, TITLE_TEX_AT, SCE_SEEK_SET) == TITLE_TEX_AT && sceIoRead(fd, buf, TITLE_TEX_LEN) == TITLE_TEX_LEN) {
+                title_glyphs_make(buf);
+            }
+            sceIoClose(fd);
+        }
+        free(buf);
+    }
+    host_log("menu: the headline's letters from %s in %.1f ms (%s)", d != NULL ? "memory" : "the card",
+             (sceKernelGetProcessTimeWide() - t0) / 1000.0, pics[T_TITLE].px != NULL ? "made" : "none");
+    return sceKernelExitDeleteThread(0);
+}
+
+static void title_load_start(void) {
+    SceUID th;
+    if (title_started) {
+        return;
+    }
+    title_started = 1;
+    th = sceKernelCreateThread("menu_title", title_main, 191, 16 * 1024, 0, 0, NULL);
+    if (th < 0 || sceKernelStartThread(th, 0, NULL) < 0) {
+        host_log("menu: no thread for the headline's letters (%08X)", th);
+    }
+}
+
+static int quad_at(RD2D_VTX* v, int pic, float x0, float y0, float x1, float y1, float sx0, float sy0, float sx1,
+                   float sy1, unsigned top, unsigned bottom);
+static void draw2d(unsigned tex, const RD2D_VTX* v, int n);
+
+/* s in those letters, its white texel scale screen dots a texel, about x, y (its line's middle), the colour times
+   theirs (the game draws its titles' white yellow), turned by turn(); 0 when they aren't there */
+static int title_text(const char* s, float x, float y, float scale, unsigned c) {
+    RD2D_VTX v[6 * 32];
+    float total = 0, pen;
+    int n = 0, k, layer;
+    const char* p;
+    if (pics[T_TITLE].px == NULL) {
+        return 0;
+    }
+    if (pics[T_TITLE].tex == 0) {
+        pics[T_TITLE].tex = rd_vgl_2d_texture(pics[T_TITLE].px, pics[T_TITLE].w, pics[T_TITLE].h, 1);
+    }
+    for (p = s; *p != 0; p++) {
+        for (k = 0; k < TITLE_GLYPHS && title_glyphs[k].c != *p; k++) {
+        }
+        if (k < TITLE_GLYPHS) {
+            total += (float)(title_glyphs[k].e - title_glyphs[k].s + 1) + (p != s ? TITLE_GAP : 0.0f);
+        }
+    }
+    /* the disc's spacing: GAME's and OPTION's letters' whites 2 texels apart, their edges meeting in it; every edge
+       first, then the whites (a letter's edge never over its neighbour's white, as in the texture's words) */
+    for (layer = 0; layer < 64; layer += 32) {
+        pen = x - total * 0.5f * scale;
+        for (p = s; *p != 0 && n + 6 <= (int)(sizeof v / sizeof v[0]); p++) {
+            float gx;
+            for (k = 0; k < TITLE_GLYPHS && title_glyphs[k].c != *p; k++) {
+            }
+            if (k == TITLE_GLYPHS) {
+                continue;
+            }
+            if (p != s) {
+                pen += TITLE_GAP * scale;
+            }
+            gx = pen - (float)(title_glyphs[k].s - title_glyphs[k].x0) * scale;
+            n += quad_at(v + n, T_TITLE, gx, y - TITLE_ROW * 0.5f * scale,
+                         gx + (float)(title_glyphs[k].x1 - title_glyphs[k].x0 + 1) * scale, y + TITLE_ROW * 0.5f * scale,
+                         title_at[k], (float)layer, title_at[k] + title_glyphs[k].x1 - title_glyphs[k].x0 + 1,
+                         (float)(layer + TITLE_ROW), c, c);
+            pen += (float)(title_glyphs[k].e - title_glyphs[k].s + 1) * scale;
+        }
+    }
+    draw2d(pics[T_TITLE].tex, v, n);
+    return 1;
 }
 
 /* DM0CTEX.BIN's texture idx (a square twiddled one), by DM0CPOL.BIN's header for it; the file's rows run bottom up.
@@ -1656,6 +1848,7 @@ void vita_config_menu(const char* disc) {
 /* OPTION's menu set up (option_glue.c): its VITA CONFIG. word's font there before its first frame */
 void mg_font_load(void) {
     font_load(menu_disc);
+    title_load_start();     /* VITA CONFIG.'s headline's letters, read meanwhile */
 }
 
 /* VITA CONFIG. on OPTION's menu (option_glue.c): the same two screens over the running game, the game waiting (its
@@ -2098,6 +2291,9 @@ void mg_game_service(void) {
     }
 }
 
+const char* vita_setup_help(int line, int value);   /* below */
+const char* vita_setup_label(int line);
+
 void mg_game_item(const RD_GAME_ITEM* it, float x, float y, float h) {
     int lit = it->arg & 1;
     float a = it->a;
@@ -2169,6 +2365,52 @@ void mg_game_item(const RD_GAME_ITEM* it, float x, float y, float h) {
         text(help, (float)(int)(x - text_width(help, sc) * 0.5f), (float)(int)(y - GLYPH * sc * 0.5f), sc, LEFT,
              with_alpha(RGBA(255, 255, 255, 255), a), with_alpha(RGBA(215, 220, 235, 255), a),
              with_alpha(RGBA(0, 0, 0, 200), a), 1.0f, 0);
+        break;
+    }
+    case RD_GI_HEADLINE: {  /* a headline's word, as the disc's GAME OPTION: yellow on black, turned arg degrees */
+        turn((float)it->arg, x, y);
+        /* the disc's letters (title_glyphs), h screen dots a texel; else the port's font h tall */
+        if (!title_text(it->s, x, y, h, with_alpha(RGBA(255, 255, 0, 255), a))) {
+            heavy_text(it->s, x, y, h * 20.0f, CENTRE, with_alpha(RGBA(255, 255, 90, 255), a),
+                       with_alpha(RGBA(255, 220, 0, 255), a), with_alpha(RGBA(10, 5, 20, 255), a));
+        }
+        turn(0.0f, 0.0f, 0.0f);
+        break;
+    }
+    case RD_GI_OPTLABEL: {  /* a line's name on its pill, as the disc's DIFFICULTY, TIME, DAMAGE...: cyan under the
+                               cursor, else its tone (arg >> 2: blue, purple, magenta, crimson; 4 greyed) */
+        static const unsigned tones[5][2] = {
+            { RGBA(150, 150, 255, 255), RGBA(70, 70, 225, 255) }, { RGBA(215, 130, 255, 255), RGBA(150, 45, 215, 255) },
+            { RGBA(255, 120, 240, 255), RGBA(205, 25, 185, 255) }, { RGBA(255, 90, 140, 255), RGBA(190, 10, 70, 255) },
+            { RGBA(170, 165, 180, 255), RGBA(115, 110, 130, 255) } };
+        int tone = (it->arg >> 2 & 7) % 5;
+        const char* name = it->s[0] != 0 ? it->s : vita_setup_label((it->arg >> 5) - 1);  /* past the item's 15 letters */
+        unsigned top = lit ? RGBA(205, 250, 255, 255) : tones[tone][0], bottom = lit ? RGBA(0, 195, 245, 255) : tones[tone][1];
+        heavy_text(name, x, y, h, CENTRE, with_alpha(top, a), with_alpha(bottom, a),
+                   with_alpha(lit ? RGBA(255, 250, 200, 255) : RGBA(235, 225, 245, 255), a));
+        break;
+    }
+    case RD_GI_OPTVALUE: {  /* a value in its black box, as the disc's FREE / TURBO: the chosen one cyan (dimmer off the
+                               cursor's line, arg 1), the others dark grey, "/" light grey; greyed (4) */
+        unsigned top, bottom;
+        if (it->arg & 4) {
+            top = RGBA(120, 118, 128, 255), bottom = RGBA(85, 82, 95, 255);
+        } else if (it->s[0] == '/' && it->s[1] == 0) {
+            top = RGBA(215, 215, 220, 255), bottom = RGBA(170, 170, 178, 255);
+        } else if (it->arg & 2) {
+            top = dim(RGBA(150, 255, 255, 255), lit), bottom = dim(RGBA(0, 200, 205, 255), lit);
+        } else {
+            top = RGBA(100, 100, 106, 255), bottom = RGBA(62, 62, 68, 255);
+        }
+        heavy_text(it->s, x, y, h, CENTRE, with_alpha(top, a), with_alpha(bottom, a), with_alpha(RGBA(0, 0, 0, 255), a));
+        break;
+    }
+    case RD_GI_CAPTION: {   /* VITA CONFIG.'s line's help (arg: its line << 4 | its value), wrapped from x (its left) in
+                               410 of the game's dots (clear of the logo), from y (its top) down, h a line */
+        const char* help = vita_setup_help(it->arg >> 4, it->arg & 15);
+        float sc = h / GLYPH, width = 410.0f * h / it->h;
+        text_wrapped(help, (float)(int)x, (float)(int)y, width, sc, (float)(int)(h * 1.15f + 0.5f),
+                     with_alpha(RGBA(255, 255, 255, 255), a), with_alpha(RGBA(20, 0, 30, 230), a), 1.0f);
         break;
     }
     case RD_GI_BAND: {  /* across the view, about its middle (x), h tall: dark, a thin violet edge */
@@ -2294,4 +2536,118 @@ void vita_display_save(void) {
                  getenv("CRT_FILTER"));
         vita_env_rewrite();
     }
+}
+
+/* ---- OPTION's VITA CONFIG. page (game/vitacfg_glue.c): GAME SETUP's settings that no other page of the game has,
+   in GAME OPTION's look: SECRET FACTOR, PRESET, DEBUG OPTIONS and MODS (ux0:data/mvc_2/mods: not
+   read yet). Chosen on the page, set all at once as it closes, env.txt written then ---- */
+
+enum { S_SECRET, S_PRESET, S_DEBUG, S_MODS, SETUP_LINES };
+static const char* const setup_label[SETUP_LINES] = { "SECRET FACTOR", "PRESET", "DEBUG OPTIONS", "MODS" };
+static const int setup_option[SETUP_LINES] = { O_SECRET, O_PRESET, O_DEBUG, -1 };
+static const char* const mods_names[2] = { "OFF", "ON" };
+static const char* const mods_help[2] = {
+    "The game as it is on the disc: nothing read from ux0:/data/mvc_2/mods.",
+    "The game looks for mods in ux0:/data/mvc_2/mods (not read yet: coming in a later version)." };
+static int setup_mods, setup_scheme_was, setup_stick_was, setup_changed;
+
+int vita_setup_lines(void) {
+    return SETUP_LINES;
+}
+
+const char* vita_setup_label(int line) {
+    return line >= 0 && line < SETUP_LINES ? setup_label[line] : "";
+}
+
+int vita_setup_count(int line) {
+    return line == S_MODS ? 2 : line >= 0 && line < SETUP_LINES ? options[setup_option[line]].count : 0;
+}
+
+int vita_setup_get(int line) {
+    return line == S_MODS ? setup_mods : line >= 0 && line < SETUP_LINES ? m.value[setup_option[line]] : 0;
+}
+
+const char* vita_setup_name(int line, int value) {
+    if (value < 0 || value >= vita_setup_count(line)) {
+        return "";
+    }
+    return line == S_MODS ? mods_names[value] : options[setup_option[line]].values[value];
+}
+
+/* a line that can't be changed here: none now (RIGHT ANALOG STICK, a PS TV's always on, left to the settings menu) */
+int vita_setup_fixed(int line) {
+    (void)line;
+    return 0;
+}
+
+/* the help under the page: the cursor's line's value's (5 DEFAULT SETTINGS, 6 EXIT) */
+const char* vita_setup_help(int line, int value) {
+    if (line == SETUP_LINES) {
+        return "SECRET FACTOR, PRESET, DEBUG OPTIONS and MODS back to how they first were.";
+    }
+    if (line > SETUP_LINES) {
+        return "Back to OPTION MODE: these settings set and kept in env.txt.";
+    }
+    if (value < 0 || value >= vita_setup_count(line)) {
+        return "";
+    }
+    return line == S_MODS ? mods_help[value] : options[setup_option[line]].help[value];
+}
+
+void vita_setup_set(int line, int value) {
+    if (vita_setup_fixed(line) || value < 0 || value >= vita_setup_count(line) || value == vita_setup_get(line)) {
+        return;
+    }
+    if (line == S_MODS) {
+        setup_mods = value;
+    } else {
+        m.value[setup_option[line]] = value;
+    }
+    setup_changed = 1;
+}
+
+/* the page opened: the settings as env.txt has them (font for the words' widths loaded by OPTION's menu) */
+void vita_setup_open(void) {
+    const char* v = getenv("MODS");
+    from_env();
+    setup_mods = v != NULL && strcasecmp(v, "ON") == 0;
+    setup_scheme_was = m.scheme, setup_stick_was = m.value[O_STICK];
+    setup_changed = 0;
+    title_load_start();     /* the headline's letters (begun with OPTION's menu: ready by now) */
+    host_log("menu: VITA CONFIG. opened");
+}
+
+/* DEFAULT SETTINGS: as a first start has them */
+void vita_setup_default(void) {
+    vita_setup_set(S_SECRET, 0);
+    vita_setup_set(S_PRESET, vita_pstv() ? 2 : 1);
+    vita_setup_set(S_DEBUG, 0);
+    vita_setup_set(S_MODS, 0);
+}
+
+/* the page closed: what changed set at once, as the settings menu's START does, and env.txt written */
+void vita_setup_close(void) {
+    if (!setup_changed) {
+        host_log("menu: VITA CONFIG. closed, nothing changed");
+        return;
+    }
+    setup_changed = 0;
+    to_env();
+    setenv("MODS", setup_mods ? "ON" : "OFF", 1);
+    controls_after(setup_scheme_was, setup_stick_was);
+    vita_clocks_apply();
+    vita_debug_set(m.value[O_DEBUG]);
+    host_unlock = m.value[O_SECRET];
+    if (host_unlock) {
+        vita_trophy_off();
+    }
+    host_log("menu: VITA CONFIG. closed: SECRET_FACTOR=%s PRESET=%s DEBUG_OPTIONS=%s MODS=%s", getenv("SECRET_FACTOR"),
+             getenv("PRESET"), getenv("DEBUG_OPTIONS"), getenv("MODS"));
+    vita_env_rewrite();
+}
+
+/* a word's width in the game's dots, as RD_GI_OPTLABEL and RD_GI_OPTVALUE draw it height tall */
+float vita_word_width(const char* s, float height) {
+    float scale = height / GLYPH * 0.82f;
+    return text_width(s, scale) + 2.0f * scale;
 }

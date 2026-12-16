@@ -1105,23 +1105,39 @@ int nl_tex_slot_of(const void* key) {
    are in the .bin), and texslots_<frame>.bin, each slot's source bytes as they are now then its texels (a palette
    kind's a byte a texel, else 16 bits). Read on the render thread while the game goes on: a slot changed since the
    frame was drawn shows a serial other than the drawn one */
+void vita_write_later_own(const char* path, void* data, size_t len, int atomic);    /* vita_file.c */
+
 void nl_tex_dump_slots(const char* dir, unsigned frame, const int* slots, const uint32_t* drawn, int n) {
     char name[128];
-    FILE *txt, *bin;
+    size_t room = 256 + (size_t)n * 200, used = 0, bin_len = 0;
+    char* txt;
+    uint8_t* bin;
     long at = 0;
     int i;
-    snprintf(name, sizeof name, "%stexslots_%06u.txt", dir, frame);
-    txt = fopen(name, "w");
-    snprintf(name, sizeof name, "%stexslots_%06u.bin", dir, frame);
-    bin = fopen(name, "wb");
+    /* both made in memory and written on the card writer's thread (written here with fwrite, the render thread held
+       about 20 s on a slow card: the screen stopped) */
+    for (i = 0; i < n; i++) {
+        const NL_TEX* t = &nl_tex[slots[i]];
+        size_t texel = 0;
+        if (t->loaded && slot_from[slots[i]].src != NULL) {
+            bin_len += source_size(t->type >> 8 & 0xff, t->tex.width, t->tex.height);
+        }
+        if (t->loaded && t->tex.texels != NULL) {
+            bin_len += texel_bytes(t->type, t->tex.width, t->tex.height, &texel);
+        }
+    }
+    txt = malloc(room);
+    bin = malloc(bin_len > 0 ? bin_len : 1);
     if (txt == NULL || bin == NULL) {
-        if (txt) fclose(txt);
-        if (bin) fclose(bin);
+        free(txt);
+        free(bin);
+        host_log("tex: the capture's slots not written: no room for %u KB", (unsigned)(bin_len >> 10));
         return;
     }
-    fprintf(txt, "# slot w h type serial drawn_serial loaded how(1 load,2 reload) frame src hash_loaded(ok) "
-                 "hash_src_now src_off src_len texels_off texels_len texel_bytes\n");
-    for (i = 0; i < n; i++) {
+    used += (size_t)snprintf(txt + used, room - used,
+                             "# slot w h type serial drawn_serial loaded how(1 load,2 reload) frame src hash_loaded(ok) "
+                             "hash_src_now src_off src_len texels_off texels_len texel_bytes\n");
+    for (i = 0; i < n && used < room; i++) {
         const NL_TEX* t = &nl_tex[slots[i]];
         int kind = t->type >> 8 & 0xff;
         size_t srclen = t->loaded ? source_size(kind, t->tex.width, t->tex.height) : 0, texel = 0, tb = 0;
@@ -1131,25 +1147,33 @@ void nl_tex_dump_slots(const char* dir, unsigned frame, const int* slots, const 
         if (t->loaded) {
             tb = texel_bytes(t->type, t->tex.width, t->tex.height, &texel);
         }
-        if (src != NULL && srclen != 0) {
+        if (src != NULL && srclen != 0 && (size_t)at + srclen <= bin_len) {
             now = source_hash64(src, srclen);
             so = at;
-            fwrite(src, 1, srclen, bin);
+            memcpy(bin + at, src, srclen);
             at += (long)srclen;
         }
-        if (t->tex.texels != NULL && tb != 0) {
+        if (t->tex.texels != NULL && tb != 0 && (size_t)at + tb <= bin_len) {
             to = at;
-            fwrite(t->tex.texels, 1, tb, bin);
+            memcpy(bin + at, t->tex.texels, tb);
             at += (long)tb;
         }
-        fprintf(txt, "%03X %d %d %04X %u %u %d %u %u %p %016llX(%d) %016llX %ld %u %ld %u %u\n", slots[i],
-                t->tex.width, t->tex.height, (unsigned)t->type, (unsigned)t->tex.serial, (unsigned)drawn[i],
-                t->loaded, (unsigned)slot_from[slots[i]].how, (unsigned)slot_from[slots[i]].frame, src,
-                (unsigned long long)loaded_hash[slots[i]], hash_ok[slots[i]], (unsigned long long)now, so,
-                (unsigned)srclen, to, (unsigned)tb, (unsigned)texel);
+        used += (size_t)snprintf(txt + used, room - used,
+                                 "%03X %d %d %04X %u %u %d %u %u %p %016llX(%d) %016llX %ld %u %ld %u %u\n", slots[i],
+                                 t->tex.width, t->tex.height, (unsigned)t->type, (unsigned)t->tex.serial,
+                                 (unsigned)drawn[i], t->loaded, (unsigned)slot_from[slots[i]].how,
+                                 (unsigned)slot_from[slots[i]].frame, src, (unsigned long long)loaded_hash[slots[i]],
+                                 hash_ok[slots[i]], (unsigned long long)now, so, (unsigned)srclen, to, (unsigned)tb,
+                                 (unsigned)texel);
     }
-    fclose(txt);
-    fclose(bin);
-    host_log("tex: the capture's %d slots in texslots_%06u.txt/.bin", n, frame);
+    if (used > room) {
+        used = room;
+    }
+    snprintf(name, sizeof name, "%stexslots_%06u.bin", dir, frame);
+    vita_write_later_own(name, bin, (size_t)at, 0);
+    snprintf(name, sizeof name, "%stexslots_%06u.txt", dir, frame);
+    vita_write_later_own(name, txt, used, 0);
+    host_log("tex: the capture's %d slots to texslots_%06u.txt/.bin (%u KB, the card writer's)", n, frame,
+             (unsigned)(at >> 10));
 }
 #endif
