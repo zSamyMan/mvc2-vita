@@ -392,7 +392,7 @@ endforeach()
 list(APPEND DC_SOURCES ${DC_ONLY_SOURCES})
 # what the Dreamcast adds to the board and the libraries: the disc, Shinobi and the music's player
 add_library(mvc2_dc OBJECT ${PORT}/dc/dc_board.c ${PORT}/dc/dc_gd.c ${PORT}/dc/dc_shinobi.c ${PORT}/dc/dc_adx.c
-            ${PORT}/dc/dc_vmu.c)
+            ${PORT}/dc/dc_vmu.c ${PORT}/dc/dc_mods.c)
 target_include_directories(mvc2_dc PRIVATE ${PORT}/include ${GAME}/include ${PORT}/snd)
 target_compile_options(mvc2_dc PRIVATE -O2 -std=gnu17 -fwrapv -fno-strict-aliasing -fsigned-char -Wall ${HOST_ABI} ${HOST_FLOAT})
 mvc2_program(dc PROGRAM dc SOURCES ${DC_SOURCES} DEFINITIONS TARGET_DC BUILD_DATE=20000529

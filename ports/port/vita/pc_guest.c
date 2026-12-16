@@ -221,9 +221,10 @@ int pc_guest_room_named(const char* name) {
 }
 
 /* ux0:data/mvc_2/pc_pad.txt (the tests' pictures of the menus): lines of a frame and a pad (hex, the game's: 8000
-   START, 0200 the first button, 2000 up, 1000 down), each pressed from its frame for 6 frames; no rooms then */
-#define PAD_MOST 64
-static struct { unsigned frame, pad; } pad_script[PAD_MOST];
+   START, 0200 the first button, 2000 up, 1000 down), each pressed from its frame for 6 frames, a third number 2 for
+   the second player's; no rooms then */
+#define PAD_MOST 256
+static struct { unsigned frame, pad, side; } pad_script[PAD_MOST];
 static int pad_n = -1;
 static int pad_scripted(void) {
     if (pad_n < 0) {
@@ -231,7 +232,11 @@ static int pad_scripted(void) {
         char line[64];
         pad_n = 0;
         while (f != NULL && fgets(line, sizeof line, f) != NULL && pad_n < PAD_MOST) {
-            if (sscanf(line, "%u %x", &pad_script[pad_n].frame, &pad_script[pad_n].pad) == 2) {
+            int got = sscanf(line, "%u %x %u", &pad_script[pad_n].frame, &pad_script[pad_n].pad, &pad_script[pad_n].side);
+            if (got >= 2) {
+                if (got < 3 || pad_script[pad_n].side != 2) {
+                    pad_script[pad_n].side = 1;
+                }
                 pad_n++;
             }
         }
@@ -762,7 +767,7 @@ static void view(int session) {
 #endif
 }
 
-void pc_guest_pad(uint32_t* player1) {
+void pc_guest_pad(uint32_t* player1, uint32_t* player2) {
     static unsigned frame, told;
     static int fought;
     unsigned sw = 0;
@@ -780,9 +785,9 @@ void pc_guest_pad(uint32_t* player1) {
         f++;
         for (i = 0; i < pad_n; i++) {
             if (f >= pad_script[i].frame && f < pad_script[i].frame + 6) {
-                *player1 = pad_script[i].pad;
+                *(pad_script[i].side == 2 ? player2 : player1) = pad_script[i].pad;
                 if (f == pad_script[i].frame) {
-                    host_log("guest: pad %04X at frame %u", pad_script[i].pad, f);
+                    host_log("guest: pad %04X at frame %u%s", pad_script[i].pad, f, pad_script[i].side == 2 ? " (2P)" : "");
                 }
             }
         }

@@ -940,9 +940,9 @@ int main(int argc, char** argv) {
         read_input();
 #ifdef MVC2_PC_GUEST
         {
-            extern void pc_guest_rooms(void), pc_guest_pad(uint32_t * player1);     /* vita/pc_guest.c */
+            extern void pc_guest_rooms(void), pc_guest_pad(uint32_t * player1, uint32_t * player2);     /* vita/pc_guest.c */
             pc_guest_rooms();
-            pc_guest_pad(&input.player[0]);
+            pc_guest_pad(&input.player[0], &input.player[1]);
         }
 #endif
         if (switch_req || restart_req) {

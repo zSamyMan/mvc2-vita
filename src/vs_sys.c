@@ -2,6 +2,7 @@
    the scores, and the arcade's display of each side's score and wins. */
 #include "player.h"
 #include "trophy_hooks.h"	/* the port's: the PS Vita's trophies */
+#include "mods_hooks.h"	/* the port's: REMATCH, the wins added up */
 #include "pl_color.h"
 
 #define VS_ROUND_SIZE	0x94	/* the part of vs_sys_work set up again for each fight */
@@ -46,6 +47,9 @@ static Uint8 pl_end_wait_ck( PLAYER_WORK *pl_w ) ;
 static int land_flag_get( void ) ;
 static int wall_flag_get( void ) ;
 static void win_cnt_set( VS_SYS_WORK *vs_w ) ;
+#ifdef HOST_PORT
+static int rematch_ask( void ) ;
+#endif
 static void round_time_init( void ) ;
 static int round_time_ck( VS_SYS_WORK *vs_w ) ;
 static void time_frame_set( VS_SYS_WORK *vs_w ) ;
@@ -550,9 +554,74 @@ static void vs_move_bonus( VS_SYS_WORK *vs_w )
 /*==============================================================*/
 /*			The match is over									*/
 /*==============================================================*/
+#ifdef HOST_PORT
+#define ANSWER_NAME( a )	( ( a ) == 1 ? "KEEP TEAM" : ( a ) == 2 ? "CHANGE TEAM" : "none" )
+/* the mods' REMATCH (ports/MODS.md): a VERSUS match between two players over, each side keeps its team (A1) or
+   changes it (A2), in 10 seconds; the select then picks each team kept, and when both are, the stage (not one of the
+   last played). Its state is the host's (the game's data keep the disc's layout), kept with a network session's
+   saves: the answers come from the buttons of both, the same on both consoles. 1 while the question is up */
+static int rematch_ask( void )
+{
+	extern void host_log( const char *fmt, ... ) ;
+	HOST_REMATCH *rm ;
+	Uint16 sw ;
+	int side, i ;
+
+	if( !rematch_on() || Sys->home_mode != HOME_VERSUS || Sys->play_side != 3 ) return 0 ;
+	rm = host_rematch() ;
+	if( !rm->asking ){
+		rm->asking = 1 ;
+		rm->answer[0] = rm->answer[1] = 0 ;
+		rm->keep = 0 ;
+		rm->timer = 600 ;
+		for( i = 0 ; i < 6 ; i ++ ){
+			rm->type[i] = pl_work[i].load_type ;
+			rm->color[i] = pl_work[i].load_color ;
+			rm->personal[i] = pl_work[i].pl_personal ;
+		}
+		rm->handicap[0] = pl_work[0].handicap ;
+		rm->handicap[1] = pl_work[1].handicap ;
+		rm->speed = Sys->game_speed ;
+		for( i = REMATCH_RECENT - 1 ; i > 0 ; i -- ) rm->recent[i] = rm->recent[i - 1] ;
+		rm->recent[0] = stage_no ;
+		if( rm->recent_n < REMATCH_RECENT ) rm->recent_n ++ ;
+		fade_set( 0xff000000, 20, FADE_OUT ) ;	/* the stage to black under the question (the select clears it) */
+		host_log( "rematch: asked (stage %d)", stage_no ) ;
+	}
+	for( side = 0 ; side < 2 ; side ++ ){
+		if( rm->answer[side] ) continue ;
+		sw = sw_work[side].on ;
+		if( sw & KEY_A1 ) rm->answer[side] = 1 ;
+		else if( sw & KEY_A2 ) rm->answer[side] = 2 ;
+		else continue ;
+		na_req( 2 ) ;
+		host_log( "rematch: %dP %s", side + 1, ANSWER_NAME( rm->answer[side] ) ) ;
+	}
+	if( rm->timer ) rm->timer -- ;
+	STrPrint( 68, 36, 19, "REMATCH?" ) ;
+	for( side = 0 ; side < 2 ; side ++ ){
+		i = side * 80 ;
+		STrPrint( i + 34, 52, 11, "%dP", side + 1 ) ;
+		if( rm->answer[side] != 2 ) STrPrint( i + 12, 64, rm->answer[side] ? 19 : 21, "KEEP TEAM   (A1)" ) ;
+		if( rm->answer[side] != 1 ) STrPrint( i + 12, 72, rm->answer[side] ? 19 : 21, "CHANGE TEAM (A2)" ) ;
+	}
+	STrPrint( 77, 88, 11, "%2d", ( rm->timer + 59 ) / 60 ) ;
+	if( ( !rm->answer[0] || !rm->answer[1] ) && rm->timer ) return 1 ;
+	rm->asking = 0 ;
+	if( !rm->timer ) host_log( "rematch: time out (1P %s, 2P %s)", ANSWER_NAME( rm->answer[0] ), ANSWER_NAME( rm->answer[1] ) ) ;
+	if( rm->answer[0] == 1 ) rm->keep |= 1 ;
+	if( rm->answer[1] == 1 ) rm->keep |= 2 ;
+	if( rm->keep == 3 ) rm->keep |= 4 ;
+	return 0 ;
+}
+#endif
+
 static void vs_move_exit( VS_SYS_WORK *vs_w )
 {
-	if( -- vs_w->vs_timer > 0 ) return ;
+	if( vs_w->vs_timer > 0 && -- vs_w->vs_timer > 0 ) return ;
+#ifdef HOST_PORT
+	if( rematch_ask() ) return ;
+#endif
 	Sys->routine_1 = 3 ;
 }
 
@@ -641,12 +710,18 @@ static void win_cnt_set( VS_SYS_WORK *vs_w )
 	if( vs_w->vs_end_flag ){
 		if( Sys->vs_flag ){
 			if( vs_w->winner_id < 0 ){
+#ifdef HOST_PORT	/* with REMATCH each side's wins add up: a loss or a draw takes none away */
+				if( rematch_on() ) return ;
+#endif
 				vs_w->win_cnt[0] = vs_w->win_cnt[1] = 0 ;
 			} else {
 				side = 0 ;
 				if( vs_w->winner_id ) side = 1 ;
 				if( pl_work[vs_w->winner_id].cpu_flag ) return ;
 				if( ++ vs_w->win_cnt[side] > 99 ) vs_w->win_cnt[side] = 99 ;
+#ifdef HOST_PORT
+				if( rematch_on() ) return ;
+#endif
 				vs_w->win_cnt[side ^ 1] = 0 ;
 			}
 		} else if( vs_w->winner_id < 0 ){
@@ -892,7 +967,11 @@ void naomi_level_disp( void )
 		}
 #endif
 	} else {
+#ifdef HOST_PORT	/* REMATCH's wins added up: shown from 0 */
+		if( !vs_sys_w->win_cnt[0] && !rematch_on() ){
+#else
 		if( !vs_sys_w->win_cnt[0] ){
+#endif
 			if( !vs_sys_w->vs_end_flag && vs_sys_w->vs_st < VS_END_WAIT ){
 				sprintf( buf, "NEW HERO" ) ;
 				STrPrint( 42, Sys->disp_line, 19, buf ) ;
@@ -901,7 +980,11 @@ void naomi_level_disp( void )
 			sprintf( buf, "WINS %2d", vs_sys_w->win_cnt[0] ) ;
 			STrPrint( 45, Sys->disp_line, 19, buf ) ;
 		}
+#ifdef HOST_PORT	/* REMATCH's wins added up: shown from 0 */
+		if( !vs_sys_w->win_cnt[1] && !rematch_on() ){
+#else
 		if( !vs_sys_w->win_cnt[1] ){
+#endif
 			if( !vs_sys_w->vs_end_flag && vs_sys_w->vs_st < VS_END_WAIT ){
 				sprintf( buf, "NEW HERO" ) ;
 				STrPrint( 93, Sys->disp_line, 19, buf ) ;

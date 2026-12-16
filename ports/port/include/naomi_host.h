@@ -123,6 +123,12 @@ void nlaUpdateUserBackup(void);
 /* the Dreamcast (port/dc), from the disc's files in a folder */
 int dc_init(const HOST_PROGRAM* program, const char* disc_path);
 int dc_gd_open(const char* disc_path);
+/* the mods (dc_mods.c): the folder listed as the disc opens (MODS = ON as the game started); a file's mod in place
+   of the disc's, its size in *size, or NULL */
+void dc_mods_start(const char* disc_root);
+const char* dc_mods_path(const char* name, uint32_t* size);
+int dc_mods_count(void);
+void dc_rematch_set(int on);  /* VITA CONFIG.'s REMATCH (dc_mods.c) */
 const char* dc_disc_check(const char* disc_path);  /* a file missing or the wrong size, or NULL (or an image there) */
 const char* dc_disc_missing(const char* disc_path);   /* the same, the files alone (or an unfinished unpacking) */
 #define DC_UNPACK_JOURNAL "_unpack.txt"     /* in the disc's folder while its files are unpacked (dc_image.c) */

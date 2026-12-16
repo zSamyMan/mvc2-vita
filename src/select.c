@@ -3,6 +3,7 @@
 #include "player.h"
 #include "select.h"
 #include "net_hooks.h"	/* the port's: START leaves an AdHoc session's select */
+#include "mods_hooks.h"	/* the port's: REMATCH picks the teams kept */
 
 extern void disp_all( void );
 extern void soft_reset( int trans );
@@ -543,6 +544,16 @@ static void sel_02( void )
 
 /*--------------------------------------------------------------*/
 /*	one player's stage cursor and handicap; nonzero once chosen	*/
+#ifdef HOST_PORT
+/* the mods' REMATCH (vs_sys.c's rematch_ask): what the select picks by itself, bit by bit (1 side 1's team, 2 side
+   2's, 4 the stage), only in the VERSUS of two players */
+static int rematch_keep( int bit )
+{
+	if( !rematch_on() || Sys->home_mode != HOME_VERSUS ) return 0 ;
+	return host_rematch()->keep & bit ;
+}
+#endif
+
 static int sel_stage_move( PLAYER_WORK *pl_w )
 {
 	/* the stages by the cursor, with stage 8's other look opened or not; 0 is a random one */
@@ -553,6 +564,30 @@ static int sel_stage_move( PLAYER_WORK *pl_w )
 
 	old = sel_w.stage_cur ;
 	max = sel_w.stage_ex_cnt + ARCADE_CLEAR + 10 ;
+#ifdef HOST_PORT
+	/* both teams kept: a stage at random, not one of the last played (as many as leave one to pick) */
+	if( rematch_keep( 4 ) ){
+		HOST_REMATCH *rm = host_rematch() ;
+		int i, n, recent ;
+
+		recent = rm->recent_n < max - 2 ? rm->recent_n : max - 2 ;
+		do {
+			n = 1 + nlRand() % ( max - 1 ) ;
+			stage_no = ARCADE_CLEAR ? stage_tbl_ex[n] : stage_tbl[n] ;
+			for( i = 0 ; i < recent && rm->recent[i] != stage_no ; i ++ ) ;
+		} while( i < recent ) ;
+		rm->keep &= ~4 ;
+		{ extern void host_log( const char *fmt, ... ) ; host_log( "rematch: both teams kept, stage %d", stage_no ) ; }
+		sel_w.stage_cur = n ;
+		pl_work[0].handicap = rm->handicap[0] ;
+		pl_work[1].handicap = rm->handicap[1] ;
+		tex_req_flag = 1 ;
+		tex_req_no = 29 ;
+		na_req( 2 ) ;
+		{ extern void port_dbg_stage_apply( void ) ; port_dbg_stage_apply() ; }
+		return 1 ;
+	}
+#endif
 	if( sel_sw_on[pl_w->pl_index] & ( KEY_UP | KEY_DOWN ) ){
 		na_req( 1 ) ;
 		if( sel_sw_on[pl_w->pl_index] & KEY_UP ) sel_w.stage_cur = ( sel_w.stage_cur + max - 1 ) % max ;
@@ -936,6 +971,21 @@ static void sel_pl_pick_char( PLAYER_WORK *pl_w )
 {
 	sel_char_w = &pl_work[pl_w->timer1 * 2 + pl_w->pl_index] ;
 	sel_char_old = sel_char_w->load_type ;
+#ifdef HOST_PORT
+	/* the REMATCH's team kept: the member picked as it was, its colour after the decision */
+	if( rematch_keep( pl_w->side_bit ) ){
+		sel_char_w->load_type = sel_char_w->pl_type = host_rematch()->type[pl_w->timer1 * 2 + pl_w->pl_index] ;
+		sel_cursor_set( pl_w ) ;
+		if( sel_char_old != sel_char_w->load_type ){
+			tex_req_flag = 1 ;
+			tex_req_no |= pl_w->pl_index + 1 ;
+			face_tex_set( pl_w->timer1 * 2 + pl_w->pl_index ) ;
+			face2_tex_set( pl_w->timer1 * 2 + pl_w->pl_index ) ;
+		}
+		sel_sw_on[pl_w->pl_index] = KEY_LP ;
+		goto decide ;
+	}
+#endif
 	if( sel_w.sel_timer == 0 ){
 		sel_sw_on[pl_w->pl_index] = KEY_LP ;
 		sel_char_w->pl_type = sel_char_w->load_type ;
@@ -980,6 +1030,9 @@ decide :
 	pl_cnt_up( sel_char_w->load_type ) ;
 #endif
 	sel_char_w->load_color = sel_color_get( pl_w, sel_char_w, sel_sw_on[pl_w->pl_index] ) ;
+#ifdef HOST_PORT
+	if( rematch_keep( pl_w->side_bit ) ) sel_char_w->load_color = host_rematch()->color[pl_w->timer1 * 2 + pl_w->pl_index] ;
+#endif
 }
 
 /*==============================================================*/
@@ -998,6 +1051,12 @@ static void sel_pl_pick_type( PLAYER_WORK *pl_w )
 	case 1:
 		sel_type_w = &pl_work[pl_w->timer1 * 2 + pl_w->pl_index] ;
 		sel_type = sel_type_w->pl_personal ;
+#ifdef HOST_PORT
+		if( rematch_keep( pl_w->side_bit ) ){	/* the REMATCH's team kept: the assist type as it was */
+			sel_type = sel_type_w->pl_personal = host_rematch()->personal[pl_w->timer1 * 2 + pl_w->pl_index] ;
+			goto decide ;
+		}
+#endif
 		if( sel_w.sel_timer == 0 ){
 			sel_sw_on[pl_w->pl_index] = KEY_LP ;
 			goto decide ;
@@ -1021,6 +1080,9 @@ static void sel_pl_pick_type( PLAYER_WORK *pl_w )
 		pl_w->routine_1 = 3 ;
 		pl_w->routine_2 = 0 ;
 		if( pl_w->timer1 >= 2 ) sel_w.end_flag[pl_w->pl_index] |= 0x80 ;
+#ifdef HOST_PORT
+		if( pl_w->timer1 >= 2 && rematch_keep( pl_w->side_bit ) ) host_rematch()->keep &= ~pl_w->side_bit ;
+#endif
 #ifdef TARGET_DC
 		/* a whole team chosen: its files are read ahead, and the arcade's play is counted */
 		if( sel_w.pick_flag[pl_w->pl_index] == 0x77 ) fight_load_start( pl_w->pl_index + 13 ) ;
@@ -1100,6 +1162,13 @@ static void sel_pl_speed( PLAYER_WORK *pl_w )
 		if( sel_w.work_step[pl_w->pl_index] == 4 ) pl_w->routine_2 ++ ;
 		break ;
 	case 2:
+#ifdef HOST_PORT
+		if( rematch_on() && Sys->home_mode == HOME_VERSUS && host_rematch()->answer[pl_w->pl_index] == 1
+			&& host_rematch()->answer[pl_w->pl_index ^ 1] == 1 ){	/* both teams kept: the speed as it was */
+			Sys->game_speed = pl_w->sel_speed = host_rematch()->speed ;
+		}
+		else
+#endif
 		if( sel_w.sel_timer == 0 ){
 			sel_sw_on[pl_w->pl_index] = KEY_LP ;
 		}
@@ -1522,6 +1591,12 @@ static void sel_cpu_fade( void )
 /*==============================================================*/
 static void sel_exit( void )
 {
+#ifdef HOST_PORT
+	if( rematch_on() ){	/* the REMATCH's answers are used up */
+		host_rematch()->keep = 0 ;
+		host_rematch()->answer[0] = host_rematch()->answer[1] = 0 ;
+	}
+#endif
 	Sys->scene_no ++ ;
 	Sys->routine_0 = 0 ;
 	Sys->routine_1 = 0 ;

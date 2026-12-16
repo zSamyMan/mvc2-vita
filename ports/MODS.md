@@ -1,0 +1,178 @@
+# Mods on the PS Vita port (plan)
+
+Status: plan and phase 0 (feasibility), 2026-12-16. Nothing implemented yet beyond the MODS ON/OFF line on
+OPTION's VITA CONFIG. page (env `MODS`, default OFF).
+
+## Decisions (the user's, 2026-12-16)
+
+- **Where**: `ux0:/data/mvc_2/mods`. With MODS = ON its files take the place of the disc's.
+- **When**: at the game's start only. Changing MODS (OFF -> ON or ON -> OFF) on VITA CONFIG. shows a notice that it
+  takes effect when the game is started again; nothing changes while it runs.
+- **Online / AdHoc**: both consoles must have the same mods. On a mismatch the room refuses the match and says why.
+- **Trophies**: visual mods keep them. A mod that changes fight data turns off only the trophies whose trigger it
+  changes (see "Trophies" below).
+
+## What a Dreamcast MvC2 mod is
+
+The sample pack (`~/Downloads/MVC2_MODDED`, a whole modded disc, 763 files, "MARVEL VS CAPCOM 2 [MODS]" in its
+IP.BIN) differs from the USA disc in 388 files plus 3 new ones:
+
+| Files | What changed | For the port |
+|---|---|---|
+| `1ST_READ.BIN` | The program patched in 22 places plus 1911 bytes of new SH4 code at its end (see "The program's patches") | **Never loaded.** The port is the game's source compiled for the Vita; `dc_board.c` reads the disc's `1ST_READ.BIN` into RAM as the data image that code expects. Its features are rewritten in C where wanted |
+| `IP.BIN` | The disc's header (title, maker) | Not read by the port |
+| `S_PLxxA..F.BIN` (360) | Character program modules. 359 only have their calls into the main program moved (by +596 to +2048 bytes: linked against some other build of the program, not this pack's `1ST_READ.BIN` nor the USA one); `S_PL38*` (Abyss) has real changes | **Never loaded** (code; the port has them compiled in) |
+| `STGxxPOL.BIN` / `STGxxTEX.BIN` | 15 of the 17 stages replaced (08 and 0B kept). Most are one flat model (POL 768 to 4192 bytes) with a new texture set; 01, 06 and 07 are new 3D models | Yes |
+| `SELSTG.BIN` | The Versus stage select's pictures (485,152 bytes against 432,634) | Yes (fits: see below) |
+| `PL16_DAT.BIN` | One byte in part 3 (positions), a visual fix | Yes |
+| `S24RM04.BIN` | One byte of the font (a pixel) | Yes for the game; the port's own menus keep the disc's |
+| `PALTEX.BIN` (new) | In the game's file table, read only by the patched program | No effect: ignored |
+| `DP*` folders, `.PVR`, `.DPS`, `.INI` | The network lobby's files, unchanged | Nothing to do |
+
+## Phase 0: feasibility (done in the emulator, harness `caca/run-*`, build-a)
+
+The pack's data files were put in place of the disc's (the program and the S_PL modules left as the disc's):
+
+- **Stages load and draw with the original program.** The attract fight and the Versus fights showed the modded
+  stages in ORIGINAL and in WIDE; 60 fps held. Pictures of each stage in WIDE (cenarios.sh): see "Stage pictures".
+- **The stages' objects** (`stage_obj_set`, src/stage.c): each original stage adds animated objects that take
+  models by fixed index from the stage's POL (`obj_stg->obj[1]` ... `obj[45]`). The modded POLs have 1 model each
+  (vanilla: 15 to 91). The pack's program empties `stage_obj_no[]` for every stage but 08 (its table at
+  0x8C165C64 all pointed to stage 11's `{ -1 }`); the port compiles the table in, so its objects would read past
+  the file's models (garbage pointers). **The mod layer must do the same**: a stage's objects are left out when
+  its POL has fewer models than the objects use (a per-stage table of the highest index, made from src/set*.c:
+  0:14 1:15 2:45 3:30 4:36 5:18 6:22 7:1 8:78, 9-16 as their originals), logged. A mod that keeps the original
+  models keeps its objects.
+- **SELSTG.BIN** is read at 0x0CCF8000 and unpacked (LZ) to 0x0CC60000. The modded one unpacks to the same
+  0x92000 bytes and ends at 0x0CD6E720, just short of `DM00_TEX_ADRS` 0x0CD6F000: the modder filled the room
+  exactly. Its packed data lacks the last 2 bytes of the end mark; the Dreamcast's sector reads give zeros there,
+  and so does the port's `read_sectors` (it clears the rest of the last 2048-byte sector), so it unpacks right.
+  **Limit: 487,424 bytes.**
+- **Room for the stages**: TEX is read to `TEX_ADRS` 0x0CC00000 (largest original 1,671,168; the room before
+  `EFKY_TEX2_ADRS` 0x0CDA0000 is 1,703,936); POL to `STG_OBJ_ADRS` 0x0CEA0000 (room 196,608 before
+  `EFKY_OBJ_ADRS`). All the pack's files fit.
+- **The disc check** (`dc_disc_check`, dc_gd.c's `disc_files[]`) compares a few files' sizes, `STG00POL.BIN`
+  among them: a modded copy put into the disc folder makes the port say the disc is missing. The mods must stay in
+  `mods/` and the check must look at the disc only (it does, as long as the layer is not in `dc_disc_path`).
+  Stage 00 could therefore not be tested in phase 0; it is tested with the layer (phase 3).
+- **What a PLxx_DAT holds** (tex_load.c, the DC's layout): parts 0-4 cells, sprites, palettes, throw and effect
+  positions (looks); parts 5-13 animation scripts, frame and hit boxes, attacks' damage, the computer's play (the
+  fight itself). A mod can change either: the layer tells them apart by comparing the parts with the disc's.
+
+## The program's patches (1ST_READ.BIN), and what the port does about each
+
+Read with a small SH4 disassembler against the USA program and symbols_dc.txt:
+
+| Patch | What it does | In the port |
+|---|---|---|
+| "UNLOCKS": `System_Init` calls new code that sets `Sys->char_open0/1` and `char_open_all0/1` to every bit (0xF8FFFFFF / 0x07FFFFFF) and `arcade_clear`; `sel_mask_set` and `sel_pl_mask_set` drop the cards' masks | Every character, every second colour, every stage | **Already there**: SECRET FACTOR UNLOCKED (`host_unlock` in select.c: the same masks, `stage_ex_cnt` 7, `ARCADE_CLEAR`). Redundant |
+| "REMATCH": `vs_move_win` / `vs_move_bonus` jump to new code after a Versus fight: a "REMATCH?" screen (red and blue halves, `STrPrint`), each side picks KEEP TEAM (A1) or CHANGE TEAM (A2). With both keeping, the select is skipped (`sel_init`, `sel_pl_pick_char/type`, `sel_def_char_set`, `sel_door_set`, `sel_stage_move` and the cursor tables `ef05_grid_tbl` all check a flag in a spare byte of `pl_work`): same characters, assists and colours | Rematch without the character select | **Done (phase 1)**: `rematch_ask` in src/vs_sys.c (the question, 10 s, then CHANGE TEAM), the select's picks in src/select.c (`rematch_keep`); per side: a side that keeps gets its team (characters, colours, assists, handicap), the other picks; both keeping, the speed and a stage too. State in `HOST_REMATCH` (dc_mods.c), a rollback region (vita/net_state.c) |
+| Random stage for a rematch: new code in the library's date string area: `nlRand() & 63` into a table of stages, never one of the last 8 | The stage changes each rematch | **Done** in `sel_stage_move`: `nlRand()` over the stages the cursor offers, never one of the last 8 played (fewer when fewer are open) |
+| `win_cnt_set`: the stores that reset the loser's count (and both on a draw) are nopped; `naomi_level_disp`: the "0 WINS" case shown too | Each side's wins add up over the session and are always on screen | **Done**: `win_cnt_set` and `naomi_level_disp` (src/vs_sys.c) under `mods_on()` |
+| `sys_set_init`: the speed setting's default 1 instead of 0, and the sound setting taken from another field | Defaults of the options | Redundant: OPTION's settings are kept on the save |
+| "PRESS START BUTTON" -> "REMATCH MOD ENABLED"; the ranking's default names and scores (ONI, KAD... -> CFM, EPY...) | Texts | Replaced by the user's choice: the title keeps PRESS START BUTTON and shows **MODS ENABLED** on its lower left, only with MODS = ON and files taken from the folder (`mods_shown()`, src/sys_mode.c `attract_coin_move`); the names are not taken |
+| `stage_obj_no[]` emptied for the replaced stages | See phase 0 | **Required** of the mod layer (automatic, by the models' count) |
+| `gdFsOpenRangeG`, `gdFsDaPlaySctG`, Shinobi's version | Constants of the rebuilt disc image | Nothing (the port's disc is its own) |
+
+## Where it goes in the port
+
+Every read of a game file goes through `ports/port/dc/dc_gd.c`: `open_file()`, `dc_gd_read_file()`,
+`read_head()` (music heads), `cache_read()` / `late_read()` (the memory cache and the late reads), all building
+their path with `dc_disc_path()`; `listed_size()` gives sizes from `_index.bin`. `dc_disc_path()` also serves the
+unpacking, the folder migration and the disc check: it stays as it is. Mods are a layer in `dc_gd.c` for the
+game's reads only.
+
+## Design
+
+1. **The mods' list, once, at the start** (`dc_mods.c`, new). With `MODS=ON` read at start (env.txt), before
+   `dc_gd_open()` starts the cache: one listing of `ux0:/data/mvc_2/mods` (`sceIoDopen`/`Dread`, subfolders one
+   level down), on the start thread behind the boot screen, never on the game's thread. A table: the disc's name
+   (upper case) -> the mod's path and size (from the listing: no `stat` per open).
+   - Layouts: loose files (`mods/STG02POL.BIN`) or as on the disc (`mods/DPTEX/WALLPAPER.PVR`). First found wins;
+     a second copy is logged.
+   - Only names the disc has (`_index.bin`). Refused and logged: `1ST_READ.BIN`, `IP.BIN`, `S_PL*.BIN` (programs),
+     names the game never reads (`PALTEX.BIN`), and files larger than their room (`SELSTG.BIN` 487,424; `STG*TEX`
+     1,703,936; `STG*POL` 196,608; the other fixed-address loads from load.h added as found). Refused = the
+     disc's file is used.
+   - Each accepted file gets a kind: **look** (stages, SELSTG, fonts, textures, models, sounds, music, PL_DAT parts
+     0-4) or **fight** (PL_DAT parts 5-13 differing from the disc's, compared once at the start and kept in a small
+     cache file `mods/_mods.bin` keyed by name, size and mtime so the comparison is not redone each start).
+2. **One resolver for reads**: `read_path(name, &size)` in `dc_gd.c`: the mod's path and size when the list has
+   it, else `dc_disc_path()` and the index's size. `open_file`, `dc_gd_read_file`, `read_head`, `cache_read`,
+   `late_read` and `listed_size` use it. The cache's budget takes the mods' sizes.
+3. **The port's menus keep the disc's files**: `dc_gd_cached()` / `disc_file()` callers in config_menu.c (the disc
+   letters cut from fixed places of `DM0CTEX.BIN`, the menus' font, the marble) read the original (a flag on the
+   resolver), so a mod can never break the port's screens.
+4. **Stage objects**: in `stage_obj_set` (src/stage.c, `#ifdef HOST_PORT`, through a weak port hook, no new
+   statics) the stage's objects are left out when `obj_stg->cnt` is below what they use (the table above).
+5. **MODS ON/OFF**: read once at start. The VITA CONFIG. page shows, when the value is changed, a notice: "Mods
+   take effect the next time the game is started" (and the same on the boot GAME SETUP if it has the line).
+6. **Network**: the room handshake carries the mods' fingerprint (sorted names, sizes, a CRC32 of each, made at the
+   start with the list) and NET_VERSION goes up. Different fingerprints: the room refuses the match with a
+   message ("the other player's mods differ: N files") on both sides. MODS OFF on both = the same empty
+   fingerprint.
+7. **Trophies**: the trophies' triggers are in the port's code, which no mod changes. A **look** mod changes no
+   trigger: all trophies stay. A **fight** mod (a character's attacks, boxes, damage or the computer's play) changes
+   what the outcome trophies count; in a fight where a character with fight mods is on either side, these are not
+   awarded: FIRST_WIN, AIR_RAVE, POINT_ONLY, ASSIST_LAUNCH, DOUBLE_SHINKU, COMBO_50, COMPLETE, ACTIVE_RESERVE,
+   HYPER_FINISH, ROSTER. The ones a fight's data cannot change stay: SNAPBACK, CONTINUE, SHUMA, DUO_HYPER, ASSIST,
+   DAN_ENTRANCE, TEAM_HYPER, SECRET_FACTOR. Done in host_trophy.c by a flag the layer sets per fight
+   (`host_trophy_fight_modded`); logged once.
+8. **Logs**: `mods: N files (stages S, select, ...), M refused (1ST_READ.BIN: the port runs its own program; ...)`
+   and the fingerprint, in mvc2.log.
+
+## Rules that apply
+
+- 60 FPS, no stutter: no `stat`/open on the game's thread for mods; listing and comparisons at start; reads on the
+  cache's thread or as today's late reads; `vita_file.c` (whole reads), never buffered stdio.
+- Saves never lost: nothing outside `mods/` is touched; the only file written there is `_mods.bin`.
+- WIDE: modded stages are drawn as the game draws them; the WIDE edge fixes that are per original stage (their
+  models) are skipped for a stage whose POL is modded. Holes are filled rigidly or left as borders, never by
+  stretching or warping the scene.
+- Texture swap investigation (STG0A/STG05): the EFKY guard stays on; a modded stage that trips it is logged.
+- Game glue keeps weak references and no statics; the work is in `dc/`, `naomi/host_trophy.c`, `vita/`.
+
+## Phases
+
+0. Feasibility: **done** (this file).
+1. **Done (2026-12-16)**: `dc_mods.c` (list, refusals, log) and the resolver in `dc_gd.c` (`game_path`, `lsize`;
+   `dc_gd_cached` gives NULL for a modded name, so the menus read the disc's); stage objects by the models' count;
+   the VITA CONFIG. notice (GI_CAPTION under EXIT while MODS differs from the start's). The pack's program features
+   in C. REMATCH and the wins adding up are VITA CONFIG.'s own REMATCH setting (env REMATCH, `rematch_on()`, from the
+   page's close; off in a network session until phase 2 compares it); MODS ENABLED on the title needs MODS = ON and
+   files in the folder. Kinds (look / fight) and the fingerprint move to phase 2.
+2. Network fingerprint and the room's refusal; trophies per fight.
+3. WIDE check of every modded stage of the pack (pictures at both ends, stage 00 included), fixes where needed.
+4. Online REMATCH checked between two consoles (its state is already a rollback region; the fingerprint of phase 2
+   makes both sides' `mods_on()` the same).
+
+## Stage pictures (phase 0, WIDE)
+
+cenarios.sh with the pack's stages in the disc folder (stage 00 left as the disc's: see the disc check):
+
+- **Without the objects' guard**: stages 05 and 06 stopped as they loaded (their objects read models 1-22 of a
+  one-model POL); 03 stopped later in the fight.
+- **With the guard** (src/stage.c `stage_obj_set`, `#ifdef HOST_PORT`: no objects when the POL has fewer models
+  than the disc's `{ 15, 16, 49, 37, 37, 25, 23, 18, 91, 21, 16, 83, 37, 39, 25, 25, 26 }`; the disc's stages
+  never meet it; in the build since 2026-12-16): 01-07, 09, 10, 12-16 load and play at 60 fps; 08 and 11 are the
+  disc's.
+- Both ends filled in WIDE: 01, 03, 04, 07, 09, 10, 12, 13, 14, 15, 16.
+- **02 (Galactus over the Earth) leaves black at both ends in WIDE**: its picture is narrower than 16:9. Phase 3
+  (filled rigidly or bordered, never stretched).
+- 05 and 06: only the left end pictured (the test replay drifts once the objects are gone: some of them draw
+  `nlRand`); to be pictured with the layer in phase 3.
+- The replay drift matters only for recorded replays made on the disc's stages; two consoles with the same mods stay
+  in step.
+
+## Not in this plan
+
+- Loading a modded `1ST_READ.BIN` or `S_PL*.BIN` in any form.
+- Shipping any mod or disc file with the port.
+
+## Other mods (Paxtez's MVC2 MODIFICATION TOOL)
+
+The loader takes data files only. What the tool does by patching 1ST_READ.BIN (Expanded Palettes' 12 / 16 colours
+and their buttons, the text and window modifications, Hold Start to Pause, Ruby Heart's ghost fix, Disable Blue
+Screen, the ratio mod, the select layouts, the music shuffles) is code or the program's own data: refused with
+1ST_READ, it needs to be written again in C, as REMATCH was. Expanded Palettes' files are loaded, but without the
+selection code the game uses only its 6 colours.

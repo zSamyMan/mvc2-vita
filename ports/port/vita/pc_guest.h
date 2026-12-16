@@ -51,5 +51,5 @@ uint64_t pc_guest_net_lag_us(void);
 /* main_sdl.c's: each frame, before the session's step, and before the game's frame */
 
 void pc_guest_rooms(void);
-void pc_guest_pad(uint32_t* player1);
+void pc_guest_pad(uint32_t* player1, uint32_t* player2);
 #endif

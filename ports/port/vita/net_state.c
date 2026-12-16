@@ -205,6 +205,7 @@ int board_state_regions(void** at, size_t* size, const char** name, int max);   
 int shinobi_state_regions(void** at, size_t* size, const char** name, int max);  /* dc_shinobi.c */
 int nl_tex_state_regions(void** at, size_t* size, const char** name, int max);   /* nl_tex.c */
 int nl_xmtr_state_regions(void** at, size_t* size, const char** name, int max);  /* nl_xmtr.c: the matrices */
+int dc_mods_state_regions(void** at, size_t* size, const char** name, int max);   /* dc_mods.c: the REMATCH */
 extern uint32_t nl_random_next;
 
 static REGION regions[REGIONS];
@@ -224,6 +225,7 @@ static void regions_find(void) {
     n += nl_tex_state_regions(at + n, size + n, name + n, REGIONS - n);
     n += nl_xmtr_state_regions(at + n, size + n, name + n, REGIONS - n);
     n += vita_tiles_regions(at + n, size + n, name + n, REGIONS - n);
+    n += dc_mods_state_regions(at + n, size + n, name + n, REGIONS - n);
     if (n < REGIONS) {
         at[n] = &nl_random_next, size[n] = sizeof nl_random_next, name[n] = "nl_random_next";
         n++;

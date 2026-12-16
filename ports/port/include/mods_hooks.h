@@ -1,0 +1,55 @@
+/*
+ * mods_hooks.h  The mods' hooks in the game (ports/MODS.md): the host's side is port/dc/dc_mods.c.
+ *
+ * With MODS = ON when the game started (env.txt; a change takes effect at the next start), the files in
+ * ux0:/data/mvc_2/mods take the place of the disc's (dc_gd.c), and MODS ENABLED is on the title's lower left while
+ * the folder had any. REMATCH (VITA CONFIG., its own setting, from the page's close) is what the mods' own program
+ * added to VERSUS, written again here: after a match each side picks KEEP TEAM or CHANGE TEAM (both keeping, the
+ * select picks the same teams by itself, on a stage not among the last ones played), and the wins add up.
+ */
+
+#ifndef MODS_HOOKS_H
+#define MODS_HOOKS_H
+
+#include "net_hooks.h"
+
+/* 1 when MODS was ON as the game started; the files taken from the mods' folder then */
+int host_mods_on(void);
+int host_mods_files(void);
+/* 1 with REMATCH ON (VITA CONFIG.) */
+int host_rematch_on(void);
+
+/* the REMATCH's state: the host's memory, kept with a network session's saves (the game's own data and bss keep the
+   disc's layout); the game's fields, Sint8 / Uint8 as the game's */
+#define REMATCH_RECENT 8
+typedef struct HOST_REMATCH {
+    unsigned char asking;           /* the question on the screen */
+    unsigned char answer[2];        /* each side's: 0 none yet, 1 KEEP TEAM, 2 CHANGE TEAM */
+    unsigned char keep;             /* what the select picks by itself: 1 side 1's team, 2 side 2's, 4 the stage */
+    unsigned short timer;           /* the frames left to answer: then CHANGE TEAM */
+    signed char type[6], color[6], personal[6];  /* by the select's member (pl_work's index: member * 2 + side) */
+    unsigned char handicap[2];
+    signed char speed;
+    unsigned char recent[REMATCH_RECENT], recent_n;  /* the stages played last, the newest first */
+} HOST_REMATCH;
+HOST_REMATCH* host_rematch(void);
+
+/* weak: the programs without the disc's layer (NAOMI) have no mods */
+#pragma weak host_mods_on
+#pragma weak host_rematch
+#pragma weak host_mods_files
+#pragma weak host_rematch_on
+static inline int mods_on(void) {
+    return host_mods_on != 0 && host_mods_on();
+}
+/* MODS ENABLED: ON and files in the folder */
+static inline int mods_shown(void) {
+    return mods_on() && host_mods_files != 0 && host_mods_files() > 0;
+}
+/* REMATCH and the wins added up: not in a network session yet (the two consoles' settings not compared: ports/MODS.md
+   phase 2) */
+static inline int rematch_on(void) {
+    return host_rematch_on != 0 && host_rematch_on() && !host_net_session();
+}
+
+#endif

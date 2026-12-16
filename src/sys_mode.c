@@ -4,6 +4,7 @@
 #include "player.h"
 #include "naomi.h"
 #include "net_hooks.h"	/* the port's: an AdHoc session's start and end */
+#include "mods_hooks.h"	/* the port's: MODS ENABLED on the title */
 
 static Sint8 coin_blink ;	/* the coin messages blink: 1 shown */
 static Sint8 coin_timer ;	/* and the frames to the next blink */
@@ -640,7 +641,10 @@ static void attract_10( void )
 /* the home title: the start button leads to the mode menu, and half a minute to the logo again */
 static void attract_coin_move( void )
 {
-	if( !fade_cnt() && !host_net_fast() ) coin_disp() ;	/* not on the port's fast start: its text is over the black */
+	if( !fade_cnt() && !host_net_fast() ){	/* not on the port's fast start: its text is over the black */
+		coin_disp() ;
+		if( mods_shown() ) STrPrint( 3, 111, 11, "MODS ENABLED" ) ;	/* the lower left, still: ON and files read */
+	}
 	if( -- Sys->timer0 < 0 ){
 		Sys->task_step = 1 ;
 		Sys->scene_no = 0 ;

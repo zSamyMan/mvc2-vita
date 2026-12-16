@@ -176,11 +176,13 @@ static void from_env(void) {
 }
 
 /* env.txt rewritten: the settings' lines first (the menus' and the mapping's, pad_map.c: from the environment, as
-   set), then any other line it had (the test runs' own) as it was */
+   set), then the test runs' own lines (MVC2_...) as they were; any other line left out (the pieces of lines a write
+   over a longer file left behind, before env.txt was written whole and then put in place) */
 #define MANAGED 9
 static const char* const managed[] = { "ASPECT_RATIO", "BORDERS", "CONTROL_SCHEME", "RIGHT_STICK",
                                        "SECRET_FACTOR", "PRESET", "DEBUG_OPTIONS", "CONFIG_MENU",
-                                       "CRT_FILTER", "CONTROL_SCHEME2", "BUTTON_MAP", "BUTTON_MAP2", "MODS" };
+                                       "CRT_FILTER", "CONTROL_SCHEME2", "BUTTON_MAP", "BUTTON_MAP2", "MODS",
+                                       "REMATCH" };
 #define WRITTEN ((int)(sizeof managed / sizeof managed[0]))
 
 /* the other lines read once (only this writes the file), the new text written on the card writer's thread: the
@@ -214,7 +216,7 @@ void vita_env_rewrite(void) {
                 mine |= strlen(managed[i]) == key && strncmp(line, managed[i], key) == 0;
             }
             mine |= key == 6 && strncmp(line, "CLOCKS", 6) == 0;     /* PRESET's before it, dropped */
-            if (!mine && line[0] != 0) {
+            if (!mine && strncmp(line, "MVC2_", 5) == 0 && strchr(line, '=') != NULL) {
                 snprintf(kept[nkept++], sizeof kept[0], "%s", line);
             }
         }
@@ -234,7 +236,7 @@ void vita_env_rewrite(void) {
     if (used > sizeof text) {
         used = sizeof text;
     }
-    vita_write_later(VITA_DATA_DIR "env.txt", text, used, 0);
+    vita_write_later(VITA_DATA_DIR "env.txt", text, used, 1);
     host_log("menu: env.txt to be written:%s", told);
 }
 
@@ -2773,17 +2775,25 @@ void vita_display_save(void) {
 }
 
 /* ---- OPTION's VITA CONFIG. page (game/vitacfg_glue.c): GAME SETUP's settings that no other page of the game has,
-   in GAME OPTION's look: SECRET FACTOR, PRESET, DEBUG OPTIONS and MODS (ux0:data/mvc_2/mods: not
-   read yet). Chosen on the page, set all at once as it closes, env.txt written then ---- */
+   in GAME OPTION's look: SECRET FACTOR, PRESET, DEBUG OPTIONS, MODS (ux0:data/mvc_2/mods, read from the next start:
+   dc_mods.c) and REMATCH (VERSUS', at once). Chosen on the page, set all at once as it closes, env.txt written then */
 
-enum { S_SECRET, S_PRESET, S_DEBUG, S_MODS, SETUP_LINES };
-static const char* const setup_label[SETUP_LINES] = { "SECRET FACTOR", "PRESET", "DEBUG OPTIONS", "MODS" };
-static const int setup_option[SETUP_LINES] = { O_SECRET, O_PRESET, O_DEBUG, -1 };
+enum { S_SECRET, S_PRESET, S_DEBUG, S_MODS, S_REMATCH, SETUP_LINES };
+static const char* const setup_label[SETUP_LINES] = { "SECRET FACTOR", "PRESET", "DEBUG OPTIONS", "MODS", "REMATCH" };
+static const int setup_option[SETUP_LINES] = { O_SECRET, O_PRESET, O_DEBUG, -1, -1 };
 static const char* const mods_names[2] = { "OFF", "ON" };
 static const char* const mods_help[2] = {
     "The game as it is on the disc: nothing read from ux0:/data/mvc_2/mods.",
-    "The game looks for mods in ux0:/data/mvc_2/mods (not read yet: coming in a later version)." };
-static int setup_mods, setup_scheme_was, setup_stick_was, setup_changed;
+    "The files in ux0:/data/mvc_2/mods take the place of the disc's." };
+static const char* const rematch_help[2] = {
+    "VERSUS as on the disc: back to the select after each match, the loser's wins back to 0.",
+    "After a VERSUS match each side picks KEEP TEAM or CHANGE TEAM, and the wins add up. Not online yet." };
+static int setup_mods, setup_rematch, setup_scheme_was, setup_stick_was, setup_changed;
+
+/* MODS and REMATCH: an ON / OFF of the port's own */
+static int own_line(int line) {
+    return line == S_MODS || line == S_REMATCH;
+}
 
 int vita_setup_lines(void) {
     return SETUP_LINES;
@@ -2794,18 +2804,21 @@ const char* vita_setup_label(int line) {
 }
 
 int vita_setup_count(int line) {
-    return line == S_MODS ? 2 : line >= 0 && line < SETUP_LINES ? options[setup_option[line]].count : 0;
+    return own_line(line) ? 2 : line >= 0 && line < SETUP_LINES ? options[setup_option[line]].count : 0;
 }
 
 int vita_setup_get(int line) {
-    return line == S_MODS ? setup_mods : line >= 0 && line < SETUP_LINES ? m.value[setup_option[line]] : 0;
+    return line == S_MODS      ? setup_mods
+           : line == S_REMATCH ? setup_rematch
+           : line >= 0 && line < SETUP_LINES ? m.value[setup_option[line]]
+                                             : 0;
 }
 
 const char* vita_setup_name(int line, int value) {
     if (value < 0 || value >= vita_setup_count(line)) {
         return "";
     }
-    return line == S_MODS ? mods_names[value] : options[setup_option[line]].values[value];
+    return own_line(line) ? mods_names[value] : options[setup_option[line]].values[value];
 }
 
 /* a line that can't be changed here: none now (RIGHT ANALOG STICK, a PS TV's always on, left to the settings menu) */
@@ -2816,8 +2829,11 @@ int vita_setup_fixed(int line) {
 
 /* the help under the page: the cursor's line's value's (5 DEFAULT SETTINGS, 6 EXIT) */
 const char* vita_setup_help(int line, int value) {
+    if (line == 15) {   /* the notice under EXIT: MODS changed */
+        return "MODS take effect the next time the game is started.";
+    }
     if (line == SETUP_LINES) {
-        return "SECRET FACTOR, PRESET, DEBUG OPTIONS and MODS back to how they first were.";
+        return "SECRET FACTOR, PRESET, DEBUG OPTIONS, MODS and REMATCH back to how they first were.";
     }
     if (line > SETUP_LINES) {
         return "Back to OPTION MODE: these settings set and kept in env.txt.";
@@ -2825,7 +2841,9 @@ const char* vita_setup_help(int line, int value) {
     if (value < 0 || value >= vita_setup_count(line)) {
         return "";
     }
-    return line == S_MODS ? mods_help[value] : options[setup_option[line]].help[value];
+    return line == S_MODS      ? mods_help[value]
+           : line == S_REMATCH ? rematch_help[value]
+                               : options[setup_option[line]].help[value];
 }
 
 void vita_setup_set(int line, int value) {
@@ -2834,6 +2852,8 @@ void vita_setup_set(int line, int value) {
     }
     if (line == S_MODS) {
         setup_mods = value;
+    } else if (line == S_REMATCH) {
+        setup_rematch = value;
     } else {
         m.value[setup_option[line]] = value;
     }
@@ -2845,6 +2865,8 @@ void vita_setup_open(void) {
     const char* v = getenv("MODS");
     from_env();
     setup_mods = v != NULL && strcasecmp(v, "ON") == 0;
+    v = getenv("REMATCH");
+    setup_rematch = v != NULL && strcasecmp(v, "ON") == 0;
     setup_scheme_was = m.scheme, setup_stick_was = m.value[O_STICK];
     setup_changed = 0;
     title_load_start();     /* the headline's letters (begun with OPTION's menu: ready by now) */
@@ -2857,6 +2879,7 @@ void vita_setup_default(void) {
     vita_setup_set(S_PRESET, vita_pstv() ? 2 : 1);
     vita_setup_set(S_DEBUG, 0);
     vita_setup_set(S_MODS, 0);
+    vita_setup_set(S_REMATCH, 0);
 }
 
 /* the page closed: what changed set at once, as the settings menu's START does, and env.txt written */
@@ -2868,6 +2891,8 @@ void vita_setup_close(void) {
     setup_changed = 0;
     to_env();
     setenv("MODS", setup_mods ? "ON" : "OFF", 1);
+    setenv("REMATCH", setup_rematch ? "ON" : "OFF", 1);
+    dc_rematch_set(setup_rematch);
     controls_after(setup_scheme_was, setup_stick_was);
     vita_clocks_apply();
     vita_debug_set(m.value[O_DEBUG]);
@@ -2875,8 +2900,8 @@ void vita_setup_close(void) {
     if (host_unlock) {
         vita_trophy_off();
     }
-    host_log("menu: VITA CONFIG. closed: SECRET_FACTOR=%s PRESET=%s DEBUG_OPTIONS=%s MODS=%s", getenv("SECRET_FACTOR"),
-             getenv("PRESET"), getenv("DEBUG_OPTIONS"), getenv("MODS"));
+    host_log("menu: VITA CONFIG. closed: SECRET_FACTOR=%s PRESET=%s DEBUG_OPTIONS=%s MODS=%s REMATCH=%s",
+             getenv("SECRET_FACTOR"), getenv("PRESET"), getenv("DEBUG_OPTIONS"), getenv("MODS"), getenv("REMATCH"));
     vita_env_rewrite();
 }
 

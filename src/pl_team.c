@@ -100,7 +100,7 @@ void pl_work_move( void )
 #endif
 #ifdef HOST_PORT
 	{	/* the port's test hooks (MVC2_TEST, testing builds only): 1 the computer's players at 1 vital, 2 the human's gauge full,
-		   4 a note of the computer's vital each second, 8 the human's vital kept full */
+		   4 a note of the computer's vital each second, 8 the human's vital kept full, 32 a Versus' side 2 knocked out */
 		extern int host_test_flags( void ) ;
 		int f = host_test_flags(), side ;
 		PLAYER_WORK *w ;
@@ -108,6 +108,15 @@ void pl_work_move( void )
 		if( f && !vs_sys_work.game_stop ){
 			for( side = 0 ; side < 2 ; side ++ ){
 				if( !( w = vs_sys_work.team_w[side][0] ) ) continue ;
+				if( ( f & 32 ) && side == 1 && vs_sys_work.vs_st == VS_FIGHT ){	/* a Versus' side 2 knocked out, as hits do */
+					int k ;
+
+					for( k = 0 ; k < 3 ; k ++ ){
+						PLAYER_WORK *m = vs_sys_work.team_w[1][k] ;
+
+						if( m && m->vital_new > 0 && !m->ko_flag ) hold_damage( m, -200 ) ;
+					}
+				}
 				if( !( Sys->play_side & ( 1 << side ) ) ){
 					if( ( f & 4 ) && !( vs_sys_work.vs_timer % 60 ) ){
 						extern void host_log( const char *f, ... ) ;

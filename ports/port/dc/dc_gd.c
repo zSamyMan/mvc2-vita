@@ -79,10 +79,22 @@ const char* dc_disc_missing(const char* dir) {
 static void cache_start(void);
 #endif
 
+/* where the game's file is read from: its mod (dc_mods.c) when there is one, else the disc's. Only for the game's
+   reads: the disc check, the listing and the port's own menus' pictures keep the disc's */
+static void game_path(char* out, size_t n, const char* name) {
+    const char* m = dc_mods_path(name, NULL);
+    if (m != NULL) {
+        snprintf(out, n, "%s", m);
+    } else {
+        dc_disc_path(out, n, root, name, buckets);
+    }
+}
+
 int dc_gd_open(const char* disc_path) {
     snprintf(root, sizeof root, "%s", disc_path);
     buckets = dc_disc_buckets(root);
     host_log("gd: the disc's files %s", buckets ? "in subfolders (by a hash of the name)" : "in one folder");
+    dc_mods_start(root);    /* the mods' list (MODS = ON), before anything is read */
 #ifdef __vita__
     cache_start();
 #endif
@@ -533,6 +545,12 @@ static volatile int nlisted;
 static FILE lazy_mark;
 #define LAZY (&lazy_mark)
 
+/* a listed file's size as the game will read it: its mod's when there is one (dc_mods.c) */
+static uint32_t lsize(int i) {
+    uint32_t m;
+    return dc_mods_path(listed[i].name, &m) != NULL ? m : listed[i].size;
+}
+
 static int listed_size(const char* name, Sint32* size) {
     int i, n = nlisted;
     static int on = -1;
@@ -541,7 +559,7 @@ static int listed_size(const char* name, Sint32* size) {
     }
     for (i = 0; on && i < n; i++) {
         if (strcmp(listed[i].name, name) == 0) {
-            *size = (Sint32)listed[i].size;
+            *size = (Sint32)lsize(i);
             return 1;
         }
     }
@@ -637,7 +655,7 @@ static int read_head(const char* name, uint32_t size) {
     if (nheads >= HEADS_MOST || size == 0 || (d = malloc(want)) == NULL) {
         return 0;
     }
-    dc_disc_path(path, sizeof path, root, name, buckets);
+    game_path(path, sizeof path, name);
     bg_wait();
     if ((f = vita_fopen_read(path)) == NULL) {     /* sceIoOpen alone: fopen asked the card for a stat first */
         free(d);
@@ -807,7 +825,7 @@ static int cache_read(int i, uint32_t* done) {
     char path[1200];
     FILE* f;
     int ok = 0;
-    dc_disc_path(path, sizeof path, root, cached[i].name, buckets);
+    game_path(path, sizeof path, cached[i].name);
     bg_wait();
     if ((f = vita_fopen_read(path)) == NULL) {
         return 0;
@@ -886,7 +904,7 @@ static void late_read(const char* a, const char* b, unsigned seen) {
     {
         for (j = 0; j < nlisted && boost_seq == seen; j++) {
             uint64_t t0;
-            uint32_t sz = listed[j].size, off, done = 0;
+            uint32_t sz = lsize(j), off, done = 0;
             char path[1200];
             FILE* f;
             int i, have = 0;
@@ -911,7 +929,7 @@ static void late_read(const char* a, const char* b, unsigned seen) {
                 continue;
             }
             t0 = sceKernelGetProcessTimeWide();
-            dc_disc_path(path, sizeof path, root, listed[j].name, buckets);
+            game_path(path, sizeof path, listed[j].name);
             bg_wait();
             if ((f = vita_fopen_read(path)) == NULL) {
                 continue;
@@ -1021,11 +1039,11 @@ static int cache_main(SceSize args, void* argp) {
         /* not the music (read ahead by dc_adx.c: its head only, below); every fighter's data (PLxx_DAT: the select
            and the versus waited half a second to a second for each on a slow card), the demos' in the memory block,
            the others in the heap */
-        if (strncmp(name, "ADX", 3) == 0 || listed[i].size == 0 || listed[i].size > (8u << 20)) {
+        if (strncmp(name, "ADX", 3) == 0 || lsize(i) == 0 || lsize(i) > (8u << 20)) {
             continue;
         }
         snprintf(cached[n].name, sizeof cached[0].name, "%s", name);
-        cached[n].size = listed[i].size;
+        cached[n].size = lsize(i);
         n++;
     }
     qsort(cached, (size_t)n, sizeof cached[0], cache_cmp);
@@ -1105,7 +1123,7 @@ static int cache_main(SceSize args, void* argp) {
         }
         for (i = 0; i < n || k < nsong;) {
             if (k < nsong && (i >= n || read_rank(listed[song[k]].name) <= read_rank(cached[i].name))) {
-                heads_got += read_head(listed[song[k]].name, listed[song[k]].size);
+                heads_got += read_head(listed[song[k]].name, lsize(song[k]));
                 k++;
                 continue;
             }
@@ -1164,6 +1182,9 @@ static int cache_main(SceSize args, void* argp) {
    the late ones, whose memory is reused); NULL otherwise */
 const uint8_t* dc_gd_cached(const char* name, uint32_t* len) {
     int i, n = ncached;
+    if (dc_mods_path(name, NULL) != NULL) {
+        return NULL;    /* a mod's: the menus read the disc's own (their pictures are cut from its fixed places) */
+    }
     for (i = 0; i < n; i++) {
         if (cached[i].ready && !cached[i].late && cached[i].mem != NULL && strcmp(cached[i].name, name) == 0) {
             *len = cached[i].size;
@@ -1269,7 +1290,7 @@ static FILE* open_file(const char* name) {
 #ifdef __vita__
     uint64_t t_open = read_begin();
 #endif
-    dc_disc_path(path, sizeof path, root, name, buckets);
+    game_path(path, sizeof path, name);
 #ifdef __vita__
     {
         /* the cache reading this very file now: its bytes waited for (5 s at most), not a second open of it */
@@ -1325,7 +1346,7 @@ static FILE* open_file(const char* name) {
 #if defined(__3DS__) || defined(__vita__)
 const char* dc_gd_path(const char* name) {
     static char path[1200];
-    dc_disc_path(path, sizeof path, root, name, buckets);
+    game_path(path, sizeof path, name);
     return path;
 }
 #endif

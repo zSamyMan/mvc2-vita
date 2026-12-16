@@ -1,7 +1,7 @@
 /*
  * vitacfg_glue.c  OPTION's VITA CONFIG. on the PS Vita (src/dc/home_menu.c's option_vita under HOST_PORT): the
- * settings menu's GAME SETUP settings that no other page of the game has (SECRET FACTOR, PRESET, DEBUG OPTIONS) and
- * MODS, on a page laid out as the disc's GAME OPTION (src/dc/dm0c_option.c): its marble, its
+ * settings menu's GAME SETUP settings that no other page of the game has (SECRET FACTOR, PRESET, DEBUG OPTIONS), MODS
+ * and REMATCH, on a page laid out as the disc's GAME OPTION (src/dc/dm0c_option.c): its marble, its
  * headline (VITA CONFIG. the port's words on its oval), its lines' pills (DM0C's 86 and 87, widened for a longer name)
  * and black boxes (95, 96, 97, as long as the values), the chosen value's blue mark (120), its cursor (205, 125),
  * DEFAULT SETTINGS (94) and EXIT (126) as the disc's. The names and values are the port's words (rd_vgl_game_item) in
@@ -24,6 +24,7 @@
 #define GI_HEADLINE	13
 #define GI_OPTLABEL	14
 #define GI_OPTVALUE	15
+#define GI_CAPTION	16
 void rd_vgl_game_item( int kind, int arg, const char *s, float gx, float gy, float height, float alpha ) ;
 int vita_setup_lines( void ) ;
 const char *vita_setup_label( int line ) ;
@@ -37,6 +38,7 @@ void vita_setup_default( void ) ;
 void vita_setup_close( void ) ;
 float vita_word_width( const char *s, float height ) ;
 float vita_value_width( const char *s, float height ) ;
+#include "mods_hooks.h"	/* MODS as the game started */
 #pragma weak rd_vgl_game_item
 #pragma weak vita_setup_lines
 #pragma weak vita_setup_label
@@ -60,9 +62,11 @@ extern void dm0c_wall_paper( int no ) ;					/* src/dc/dm0c_menu.c */
 extern PLAYER_WORK *headline_set( int no ) ;			/* src/dc/dm0c_option.c */
 extern PLAYER_WORK *headline_sub_set( int no ) ;
 
-#define LINES		4			/* the settings' lines; then DEFAULT SETTINGS (4) and EXIT (5) */
-#define L_DEFAULT	4
-#define L_EXIT		5
+#define LINES		5			/* the settings' lines, as GAME OPTION's five; then DEFAULT SETTINGS (5) and EXIT (6) */
+#define L_DEFAULT	5
+#define L_EXIT		6
+#define S_MODS		3			/* the MODS line */
+#define NOTICE		15			/* GI_CAPTION's line for the notice under EXIT (vita_setup_help's) */
 #define Z_PAGE		-13.0f		/* the page's depth (the disc's): the 2D camera's 320 / 13 dots a unit */
 #define DOTS		( 320.0f / 13.0f )
 #define LABEL_H		0.92f		/* a name's largest height (heights(): GAME OPTION's words' size) */
@@ -77,13 +81,14 @@ enum { V_CTRL, V_PILL, V_BOX, V_MARK, V_CURSOR, V_ITEM } ;
 /* the page's steps (Sys->routine_2) */
 enum { P_START, P_FADE_IN, P_SELECT, P_LEAVE } ;
 
-/* GAME OPTION's lines' places (dm0c_option.c's headline_tbl): along a curve, 1.5 apart (its first four), then its
-   DEFAULT SETTINGS and EXIT a line higher than its own (one line fewer) */
+/* GAME OPTION's lines' places (dm0c_option.c's headline_tbl): along a curve, 1.5 apart, then its DEFAULT SETTINGS
+   and EXIT */
 static Float line_x( int line )
 {
 	switch( line ){
 	case 0 :	return -6.0f ;
-	case 1 :	return -6.5f ;
+	case 1 :
+	case 4 :	return -6.5f ;
 	case L_DEFAULT :	return -4.21f ;
 	case L_EXIT :	return -0.5f ;
 	default :	return -7.0f ;
@@ -297,13 +302,15 @@ static void v_ctrl( void )
 
 		line_at( line, &l ) ;
 		/* the name by its line (the item's words 15 letters at most) */
-		item( GI_OPTLABEL, ( grey ? 4 << 2 : lit | ( line < 2 ? line : 2 ) << 2 ) | ( line + 1 ) << 5, "", l.pill_x, y,
+		item( GI_OPTLABEL, ( grey ? 4 << 2 : lit | ( line < 2 ? line : line < 4 ? 2 : 3 ) << 2 ) | ( line + 1 ) << 5, "", l.pill_x, y,
 			  l.label_h, a ) ;
 		for( i = 0 ; i < l.n ; i ++ ){
 			if( i ) item( GI_OPTVALUE, grey ? 4 : 0, "/", l.sx[i], y, l.h, a ) ;
 			item( GI_OPTVALUE, grey ? 4 : lit | ( i == v ) << 1, vita_setup_name( line, i ), l.wx[i], y, l.h, a ) ;
 		}
 	}
+	/* MODS changed: it takes effect at the next start, said under EXIT, left of the logo */
+	if( vita_setup_get( S_MODS ) != mods_on() ) item( GI_CAPTION, NOTICE << 4, "", PILL_LEFT, line_y( L_EXIT ) - 1.0f, 0.62f, a ) ;
 }
 
 /****************************************************************/
