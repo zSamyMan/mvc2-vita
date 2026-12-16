@@ -27,6 +27,8 @@ void mg_pill(int lime, float x0, float y0, float x1, float y1, unsigned c);
 void mg_text(const char* s, float x, float y, float scale, int align, unsigned top, unsigned bottom, unsigned edge,
              float e, int bold);
 float mg_text_width(const char* s, float scale);
+float mg_word(const char* s, float x, float cy, float cap, int align, unsigned top, unsigned bottom);
+float mg_word_width(const char* s, float cap);   /* -1: a letter the disc's hasn't, or not cut yet */
 int mg_text_wrapped(const char* s, float x, float y, float width, float scale, float step, unsigned c, unsigned edge,
                     float e);
 /* words and glyphs: "[START]" a button's, "[X]" and "[O]" the face buttons' */

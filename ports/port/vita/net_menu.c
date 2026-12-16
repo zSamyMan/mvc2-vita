@@ -82,7 +82,7 @@ typedef struct {
 } ROW;
 
 /* the ONLINE boxes, kept while the game runs */
-static int want_rollback, want_frames = 1, want_delay = -1, want_window = 2;
+static int want_rollback, want_frames = 1, want_window = 2;
 
 static int rows_of(const SHOWN* s, ROW* r) {
     static const ROW create = { "CREATE A ROOM", 0, MG_RGBA(170, 255, 205, 255), MG_RGBA(40, 200, 120, 255), M_CREATE };
@@ -123,14 +123,11 @@ static int rows_of(const SHOWN* s, ROW* r) {
                        s->frames_shown ? "ON" : "OFF" };
             r[n++] = net;
             if (s->rollback) {
+                /* the delay with ROLLBACK always AUTO (the round trip's): no box for it */
                 static const char* const windows[] = { "2F", "3F", "4F", "5F", "6F", "7F", "8F" };
-                static const char* const delays[] = { "AUTO", "0", "1", "2", "3" };
                 ROW wn = { "ROLLBACK", 0, MG_RGBA(255, 190, 150, 255), MG_RGBA(240, 90, 60, 255), M_WINDOW,
                            windows[s->window - 2] };
                 r[n++] = wn;
-                ROW dl = { "DELAY", 0, MG_RGBA(170, 255, 205, 255), MG_RGBA(40, 200, 120, 255), M_DELAY,
-                           delays[s->delay_box + 1] };
-                r[n++] = dl;
             }
             r[n++] = fr;
         }
@@ -263,6 +260,20 @@ static void status_text(const SHOWN* s, char* big, int n) {
     }
 }
 
+/* a row's word in the disc's letters (as the game's own pills': its capitals 0.8 of the port's font's size), else
+   the port's font; and its width */
+#define WORD_CAP (MG_GLYPH * 0.8f)
+static void row_word(const char* s, float x, float cy, float sc, int align, unsigned top, unsigned bottom) {
+    if (mg_word(s, x, cy, WORD_CAP * sc, align, top, bottom) == 0.0f) {
+        mg_text(s, x, cy - MG_GLYPH * sc * 0.5f - 1, sc, align, top, bottom, EDGE, 2.0f, 1);
+    }
+}
+
+static float row_word_width(const char* s, float sc) {
+    float w = mg_word_width(s, WORD_CAP * sc);
+    return w >= 0.0f ? w : mg_text_width(s, sc);
+}
+
 static void draw(void) {
     static const char* const keys[] = { "[X]", "Choose", "[O]", "Back" };
     const SHOWN* s = &shown[shown_at];
@@ -307,8 +318,8 @@ static void draw(void) {
         if (y1 - y0 < 40) {
             sc = (y1 - y0) / 42.0f;
         }
-        if (mg_text_width(r[i].label, sc) > x1 - x0 - 60) {
-            sc = (x1 - x0 - 60) / mg_text_width(r[i].label, 1.0f);
+        if (row_word_width(r[i].label, sc) > x1 - x0 - 60) {
+            sc = (x1 - x0 - 60) / row_word_width(r[i].label, 1.0f);
         }
         if (r[i].off) {
             const unsigned dim = MG_RGBA(150, 155, 170, 255);
@@ -316,27 +327,23 @@ static void draw(void) {
             if (chosen) {
                 mg_pill(1, x0, y0, x1, y1, (mg_blink() & 0x00ffffffu) | ((mg_blink() >> 24) * 3 / 5) << 24);
             }
-            mg_text(r[i].label, (x0 + x1) * 0.5f, cy - MG_GLYPH * sc * 0.5f - 1, sc, MG_CENTRE, dim, dim,
-                    MG_RGBA(20, 20, 45, 160), 2.0f, 1);
+            row_word(r[i].label, (x0 + x1) * 0.5f, cy, sc, MG_CENTRE, dim, dim);
             continue;
         }
         mg_choice_pill(chosen, x0, y0, x1, y1);
         if (r[i].value != NULL) {
             /* a box, as the settings menu's rows: its name at the left, its value at the right (kept in place),
                the yellow arrows 26 pixels either side of the value when chosen */
-            float vs = sc, right = x1 - 30, vx = right - 26, left = vx - mg_text_width(r[i].value, vs) - 26;
-            mg_text(r[i].label, x0 + 34, cy - MG_GLYPH * sc * 0.5f - 1, sc, MG_LEFT, r[i].top, r[i].bottom, EDGE, 2.0f,
-                    1);
-            mg_text(r[i].value, vx, cy - MG_GLYPH * vs * 0.5f - 1, vs, MG_RIGHT, WHITE, MG_RGBA(200, 205, 225, 255),
-                    MG_RGBA(20, 22, 50, 255), 2.0f, 1);
+            float vs = sc, right = x1 - 30, vx = right - 26, left = vx - row_word_width(r[i].value, vs) - 26;
+            row_word(r[i].label, x0 + 34, cy, sc, MG_LEFT, r[i].top, r[i].bottom);
+            row_word(r[i].value, vx, cy, vs, MG_RIGHT, WHITE, MG_RGBA(200, 205, 225, 255));
             if (chosen) {
                 mg_arrows(left, right, cy);
             }
             continue;
         }
         /* the cursor is the pill's blink: the text keeps its colours */
-        mg_text(r[i].label, (x0 + x1) * 0.5f, cy - MG_GLYPH * sc * 0.5f - 1, sc, MG_CENTRE, r[i].top, r[i].bottom, EDGE,
-                2.0f, 1);
+        row_word(r[i].label, (x0 + x1) * 0.5f, cy, sc, MG_CENTRE, r[i].top, r[i].bottom);
     }
     /* what the chosen row does, and the last thing that went wrong */
     mg_fill(22, 440, 938, 530, MG_RGBA(8, 18, 85, 225), MG_RGBA(8, 14, 70, 235));
@@ -401,7 +408,7 @@ static void toggle(int id, int step) {
     } else if (id == M_WINDOW) {
         cur.window = want_window = (cur.window - 2 + step + 7) % 7 + 2;     /* 2 to 8 */
     } else if (id == M_DELAY) {
-        cur.delay_box = want_delay = (cur.delay_box + 1 + step + 5) % 5 - 1;     /* AUTO, 0, 1, 2, 3 */
+        cur.delay_box = -1;     /* AUTO only (no box now) */
     } else {
         cur.frames_shown = want_frames = !cur.frames_shown;
     }
@@ -530,7 +537,7 @@ int vita_net_rooms(void (*sound_fn)(unsigned char)) {
     cur.view.state = NR_OFF;
     cur.page = PG_LINK;
     cur.fade = 255;
-    cur.rollback = want_rollback, cur.frames_shown = want_frames, cur.delay_box = want_delay;
+    cur.rollback = want_rollback, cur.frames_shown = want_frames, cur.delay_box = -1;   /* AUTO */
     cur.window = want_window;
     publish();
     publish();

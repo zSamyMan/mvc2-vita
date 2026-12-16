@@ -36,6 +36,7 @@ void vita_setup_open( void ) ;
 void vita_setup_default( void ) ;
 void vita_setup_close( void ) ;
 float vita_word_width( const char *s, float height ) ;
+float vita_value_width( const char *s, float height ) ;
 #pragma weak rd_vgl_game_item
 #pragma weak vita_setup_lines
 #pragma weak vita_setup_label
@@ -48,6 +49,7 @@ float vita_word_width( const char *s, float height ) ;
 #pragma weak vita_setup_default
 #pragma weak vita_setup_close
 #pragma weak vita_word_width
+#pragma weak vita_value_width
 
 extern int decide_ck( void ) ;							/* src/dc/home_menu.c */
 extern int cancel_ck( void ) ;
@@ -113,12 +115,18 @@ static Float label_w( int line, Float h )
 	return vita_word_width( vita_setup_label( line ), h * DOTS ) / DOTS ;
 }
 
+/* a value's width (the disc's thin letters, as GAME OPTION's FREE) */
+static Float value_w( const char *s, Float h )
+{
+	return ( vita_value_width ? vita_value_width( s, h * DOTS ) : vita_word_width( s, h * DOTS ) ) / DOTS ;
+}
+
 static Float values_w( int line, Float h )
 {
-	Float c = 0.0f, slash = vita_word_width( "/", h * DOTS ) / DOTS ;
+	Float c = 0.0f, slash = value_w( "/", h ) ;
 	int i, n = vita_setup_count( line ) ;
 
-	for( i = 0 ; i < n && i < 4 ; i ++ ) c += vita_word_width( vita_setup_name( line, i ), h * DOTS ) / DOTS + ( i ? slash + 2.0f * GAP : 0.0f ) ;
+	for( i = 0 ; i < n && i < 4 ; i ++ ) c += value_w( vita_setup_name( line, i ), h ) + ( i ? slash + 2.0f * GAP : 0.0f ) ;
 	return c ;
 }
 
@@ -155,10 +163,10 @@ static void line_at( int line, LINE_AT *l )
 	if( l->n > 4 ) l->n = 4 ;
 	l->x0 = x + 4.1f ;
 	l->x1 = l->x0 + 0.9f + values_w( line, l->h ) - 0.4f ;
-	slash = vita_word_width( "/", l->h * DOTS ) / DOTS ;
+	slash = value_w( "/", l->h ) ;
 	at = l->x0 - 0.2f + 0.45f ;
 	for( i = 0 ; i < l->n ; i ++ ){
-		l->ww[i] = vita_word_width( vita_setup_name( line, i ), l->h * DOTS ) / DOTS ;
+		l->ww[i] = value_w( vita_setup_name( line, i ), l->h ) ;
 		if( i ){
 			l->sx[i] = at + GAP + slash * 0.5f ;
 			at += slash + 2.0f * GAP ;

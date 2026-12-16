@@ -327,196 +327,375 @@ static void texel(uint16_t v, int fmt, uint8_t* o) {
     }
 }
 
-/* OPTION's VITA CONFIG. headline in the disc's own letters: DM0CTEX's texture 6 (its pages' titles' words, white
-   with a black edge, 256 square, 4444, twiddled, at 0x4d800 in the file: the game's copy in its memory is written
-   over once the texture is made), a letter cut from a word for each one VITA CONFIG. needs: its box (x0..x1, y0..y1 in the texture upright), its white
-   (s..e, the rest of the box its edge; a neighbour's white in it left out, its edge made again), its top under its line's (the period: the
-   lower dot of NETWORK ARCADE X :'s colon, 11 down) */
-static const struct {
-    char c;
-    uint8_t x0, x1, y0, y1, s, e, top;
-} title_glyphs[] = {
-    { 'V', 111, 131, 49, 70, 114, 128, 0 }, { 'I', 215, 223, 1, 22, 218, 220, 0 },
-    { 'T', 201, 219, 1, 22, 204, 216, 0 },  { 'A', 119, 139, 1, 22, 122, 136, 0 },
-    { 'C', 103, 122, 1, 22, 106, 119, 0 },  { 'O', 171, 191, 1, 22, 174, 188, 0 },
-    { 'N', 236, 255, 1, 22, 239, 252, 0 },  { 'F', 92, 109, 25, 46, 95, 106, 0 },
-    { 'G', 83, 102, 49, 70, 86, 99, 0 },    { '.', 243, 253, 108, 118, 247, 249, 11 },
-};
-#define TITLE_GLYPHS ((int)(sizeof title_glyphs / sizeof title_glyphs[0]))
-#define TITLE_ROW 22                /* a line's height in the texture's texels */
-#define TITLE_GAP 2.0f              /* between two letters' whites */
-static uint16_t title_at[TITLE_GLYPHS];    /* each letter's left in T_TITLE */
+/* ---- the disc's letters (DM0CTEX's word textures: the game's own menus' words) for the port's words in the game's
+   menus and its own: BOLD, texture 6's (its pages' titles' words, white with a black edge; H from 12's HOMEPAGE),
+   each letter cut from a word, its edge made again (the words' edges are shared by neighbours) 3 texels round (the
+   titles' and pills' black) or 2 (GAME OPTION's names' light edge); THIN, texture 9's (GAME OPTION's values: FREE,
+   TURBO, STEREO..., white, no edge), its K made of L's stem and X's right half (the disc has none). The textures
+   are 256 square, 4444, twiddled, read from DM0CTEX.BIN (the game's copies in its memory are written over once
+   made); the letters are cut into T_TITLE on a thread of their own, the port's font drawn until they are there ---- */
 
-/* the letters cut into T_TITLE (256 by 32) from the texture's 128 KB, once; none if it isn't the one (its O without
-   its white) */
-static void title_glyphs_make(const uint8_t* tex) {
-    uint8_t* px;
-    int g, at = 0, whites = 0;
-    if (pics[T_TITLE].px != NULL) {
-        return;
-    }
-    px = calloc(256 * 64, 4);   /* the edges in its rows 0 to 31, the whites (and their soft borders) 32 to 63 */
-    if (px == NULL) {
-        return;
-    }
-    for (g = 0; g < TITLE_GLYPHS; g++) {
-        enum { BW = 32, BH = 24 };
-        uint8_t box[BH][BW][4], own[BH][BW];
-        int w = title_glyphs[g].x1 - title_glyphs[g].x0 + 1, h = title_glyphs[g].y1 - title_glyphs[g].y0 + 1, x, y;
-        title_at[g] = (uint16_t)at;
-        if (w > BW || h > BH) {
-            continue;
+enum { LEFT, CENTRE, RIGHT };
+enum { DF_BOLD, DF_THIN };
+typedef struct {
+    char c;                     /* 0: a part of the letter before, dx along */
+    uint8_t tex;                /* DM0CTEX's 6, 9 or 12 */
+    uint8_t s, e;               /* its white's columns (the texture upright) */
+    float top, bottom;          /* its line's flat capitals' (E's, T's) top and bottom edges, to the texel's fraction
+                                   (each line's are a fraction apart): drawn the font's cap rows tall, a round letter's
+                                   overshoot kept */
+    uint8_t y0, y1, dx;         /* its own rows (from its line's, a dot's, a dash's), its part's place along */
+} DGLYPH;
+
+static const DGLYPH bold_glyphs[] = {
+    { 'A', 6, 122, 136, 3.87f, 20.20f, 2, 21, 0 }, { 'B', 6, 5, 16, 123.33f, 139.73f, 122, 140, 0 },
+    { 'C', 6, 106, 119, 3.87f, 20.20f, 2, 21, 0 }, { 'D', 6, 152, 164, 3.87f, 20.20f, 2, 21, 0 },
+    { 'E', 6, 22, 32, 3.87f, 20.20f, 2, 21, 0 }, { 'F', 6, 95, 106, 27.87f, 44.20f, 26, 45, 0 },
+    { 'G', 6, 86, 99, 51.87f, 68.20f, 50, 69, 0 }, { 'H', 12, 129, 141, 167.33f, 183.73f, 166, 184, 0 },
+    { 'I', 6, 218, 220, 3.87f, 20.20f, 2, 21, 0 }, { 'J', 6, 136, 145, 147.87f, 164.20f, 146, 165, 0 },
+    { 'K', 6, 201, 214, 51.87f, 68.20f, 50, 69, 0 }, { 'L', 6, 50, 62, 147.87f, 164.20f, 146, 165, 0 },
+    { 'M', 6, 4, 19, 3.87f, 20.20f, 2, 21, 0 }, { 'N', 6, 239, 252, 3.87f, 20.20f, 2, 21, 0 },
+    { 'O', 6, 174, 188, 3.87f, 20.20f, 2, 21, 0 }, { 'P', 6, 191, 202, 3.87f, 20.20f, 2, 21, 0 },
+    { 'R', 6, 68, 80, 3.87f, 20.20f, 2, 21, 0 }, { 'S', 6, 4, 15, 27.87f, 44.20f, 26, 45, 0 },
+    { 'T', 6, 204, 216, 3.87f, 20.20f, 2, 21, 0 }, { 'U', 6, 147, 160, 147.87f, 164.20f, 146, 165, 0 },
+    { 'V', 6, 114, 128, 51.87f, 68.20f, 50, 69, 0 }, { 'W', 6, 48, 66, 99.87f, 116.20f, 98, 117, 0 },
+    { 'X', 6, 221, 235, 99.87f, 116.20f, 98, 117, 0 }, { 'Y', 6, 82, 96, 3.87f, 20.20f, 2, 21, 0 },
+    { 'Z', 6, 121, 132, 123.33f, 139.73f, 122, 140, 0 }, { '0', 6, 7, 17, 195.87f, 212.20f, 194, 213, 0 },
+    { '1', 6, 34, 39, 195.87f, 212.20f, 194, 213, 0 }, { '2', 6, 55, 66, 195.87f, 212.20f, 194, 213, 0 },
+    { '3', 6, 79, 89, 195.87f, 212.20f, 194, 213, 0 }, { '4', 6, 102, 113, 195.87f, 212.20f, 194, 213, 0 },
+    { '5', 6, 127, 137, 195.87f, 212.20f, 194, 213, 0 }, { '6', 6, 150, 161, 195.87f, 212.20f, 194, 213, 0 },
+    { '7', 6, 174, 184, 195.87f, 212.20f, 194, 213, 0 }, { '8', 6, 198, 208, 195.87f, 212.20f, 194, 213, 0 },
+    { '9', 6, 222, 232, 195.87f, 212.20f, 194, 213, 0 }, { '+', 6, 196, 211, 147.87f, 164.20f, 146, 165, 0 },
+    { '-', 6, 220, 235, 147.87f, 164.20f, 155, 156, 0 }, { ':', 6, 247, 249, 99.87f, 116.20f, 102, 113, 0 },
+    { '.', 7, 212, 214, 76.33f, 92.73f, 88, 94, 0 }, { '%', 6, 220, 235, 171.87f, 188.20f, 172, 188, 0 },
+};
+static const DGLYPH thin_glyphs[] = {
+    { 'O', 9, 131, 143, 3.27f, 20.20f, 1, 21, 0 }, { 'F', 9, 145, 154, 3.27f, 20.20f, 1, 21, 0 },
+    { 'N', 9, 191, 201, 3.27f, 20.20f, 1, 21, 0 }, { 'E', 9, 212, 221, 3.27f, 20.20f, 1, 21, 0 },
+    { 'X', 9, 223, 234, 3.27f, 20.20f, 1, 21, 0 }, { 'I', 9, 237, 239, 3.27f, 20.20f, 1, 21, 0 },
+    { 'T', 9, 241, 252, 3.27f, 20.20f, 1, 21, 0 }, { '0', 9, 17, 26, 3.27f, 20.20f, 1, 21, 0 },
+    { '3', 9, 7, 15, 3.27f, 20.20f, 1, 21, 0 }, { '6', 9, 39, 47, 3.27f, 20.20f, 1, 21, 0 },
+    { '9', 9, 71, 79, 3.27f, 20.20f, 1, 21, 0 }, { 'R', 9, 30, 39, 27.27f, 44.20f, 25, 45, 0 },
+    { 'U', 9, 103, 113, 27.27f, 44.20f, 25, 45, 0 }, { 'B', 9, 127, 136, 27.27f, 44.20f, 25, 45, 0 },
+    { '2', 9, 227, 236, 27.27f, 44.20f, 25, 45, 0 }, { 'M', 9, 5, 17, 51.27f, 68.20f, 49, 69, 0 },
+    { 'A', 9, 46, 57, 51.27f, 68.20f, 49, 69, 0 }, { 'L', 9, 97, 106, 51.27f, 68.20f, 49, 69, 0 },
+    { 'S', 9, 134, 143, 51.27f, 68.20f, 49, 69, 0 }, { '/', 9, 233, 240, 51.27f, 68.20f, 50, 69, 0 },
+    { 'C', 9, 108, 119, 75.60f, 92.93f, 74, 94, 0 }, { 'H', 9, 172, 183, 75.60f, 92.93f, 74, 94, 0 },
+    { 'D', 9, 228, 238, 99.60f, 116.93f, 97, 117, 0 }, { 'P', 9, 100, 110, 99.60f, 116.93f, 97, 117, 0 },
+    { 'G', 9, 176, 188, 99.60f, 116.93f, 97, 117, 0 }, { '.', 9, 36, 38, 99.60f, 116.93f, 113, 117, 0 },
+    { 'Y', 9, 97, 108, 147.33f, 164.20f, 145, 165, 0 }, { '1', 9, 135, 139, 147.33f, 164.20f, 145, 165, 0 },
+    { 'K', 9, 97, 99, 51.27f, 68.20f, 49, 69, 0 }, { 0, 9, 228, 234, 3.27f, 20.20f, 1, 21, 2 },
+};
+#define BOLD_N ((int)(sizeof bold_glyphs / sizeof bold_glyphs[0]))
+#define THIN_N ((int)(sizeof thin_glyphs / sizeof thin_glyphs[0]))
+
+static const struct {
+    const DGLYPH* g;
+    int n;
+    int cap, pad;               /* its capitals' rows; the room round a letter in T_TITLE */
+    float gap, space;           /* between two letters' whites, and a space's (in texels) */
+    int y, layer_dy;            /* its letters' first row in T_TITLE; its layers' (BOLD: white, edge 3, edge 2) */
+} dfonts[2] = { { bold_glyphs, BOLD_N, 16, 4, 1.5f, 5.0f, 0, 72 }, { thin_glyphs, THIN_N, 17, 2, 1.5f, 8.0f, 216, 0 } };
+#define DF_W 512
+#define DF_H 256
+static uint16_t df_x[2][32 + BOLD_N], df_y[2][32 + BOLD_N], df_w[2][32 + BOLD_N];  /* each letter's cell */
+
+/* a letter's white's width in texels (its parts' together) */
+static int dglyph_width(const DGLYPH* g, int k, int n) {
+    int w = g[k].e - g[k].s + 1, j;
+    for (j = k + 1; j < n && g[j].c == 0; j++) {
+        if (g[j].dx + g[j].e - g[j].s + 1 > w) {
+            w = g[j].dx + g[j].e - g[j].s + 1;
         }
-        /* the box from the texture, and its own white (a neighbour's white not) */
-        for (y = 0; y < h; y++) {
-            for (x = 0; x < w; x++) {
-                uint32_t i = 0, ty = 255 - (uint32_t)(title_glyphs[g].y0 + y), tx = (uint32_t)(title_glyphs[g].x0 + x);
-                uint8_t* o = box[y][x];
-                int b;
-                for (b = 0; b < 8; b++) {
-                    i |= (ty >> b & 1) << (2 * b) | (tx >> b & 1) << (2 * b + 1);
-                }
-                texel((uint16_t)(tex[i * 2] | tex[i * 2 + 1] << 8), 2, o);
-                own[y][x] = o[3] > 128 && o[0] + o[1] + o[2] > 600 && (int)tx >= title_glyphs[g].s &&
-                            (int)tx <= title_glyphs[g].e;
-                whites += own[y][x] && title_glyphs[g].c == 'O';
+    }
+    return w;
+}
+
+static int dglyph_find(int font, char c) {
+    int k;
+    for (k = 0; k < dfonts[font].n; k++) {
+        if (dfonts[font].g[k].c == c && c != 0) {
+            return k;
+        }
+    }
+    return -1;
+}
+
+/* a texel of a twiddled 256 square 4444 texture, upright x, y */
+static void dtexel(const uint8_t* tex, int x, int y, uint8_t* o) {
+    uint32_t i = 0, ty = 255 - (uint32_t)y;
+    int b;
+    for (b = 0; b < 8; b++) {
+        i |= (ty >> b & 1) << (2 * b) | ((uint32_t)x >> b & 1) << (2 * b + 1);
+    }
+    texel((uint16_t)(tex[i * 2] | tex[i * 2 + 1] << 8), 2, o);
+}
+
+/* a texel's cover (BOLD: its white, the edge's black none; THIN: its alpha); a column beside the letter's white only
+   beside its own white and not a neighbour's (W's stub of NETWORK's T, N's of OPTION's O, L's of DISPLAY's P) */
+static float dcover(const uint8_t* t, int x, int y, int s, int e, int bold) {
+    uint8_t o[4];
+    if (x < s || x > e) {
+        float in, out;
+        dtexel(t, x < s ? s : e, y, o);
+        in = bold ? (o[3] > 128 ? (o[0] + o[1] + o[2]) / 765.0f : 0) : o[3] / 255.0f;
+        dtexel(t, x < s ? x - 1 : x + 1, y, o);
+        out = bold ? (o[3] > 128 ? (o[0] + o[1] + o[2]) / 765.0f : 0) : o[3] / 255.0f;
+        if (in < 0.5f || out >= 0.3f) {
+            return 0.0f;    /* not its own, or shared with a neighbour's white a column on (OPTION's O and N) */
+        }
+    }
+    dtexel(t, x, y, o);
+    return bold ? (o[3] > 128 ? (o[0] + o[1] + o[2]) / 765.0f : 0) : o[3] / 255.0f;
+}
+
+/* the fonts cut into px (DF_W by DF_H): 0 if the textures aren't the ones (BOLD's O, THIN's E without white) */
+static int dfonts_cut(uint8_t* px, const uint8_t* const tex[13]) {
+    int f, ok = 1;
+    for (f = 0; f < 2; f++) {
+        const DGLYPH* g = dfonts[f].g;
+        int n = dfonts[f].n, pad = dfonts[f].pad, cap = dfonts[f].cap, ch = cap + 2 * pad, k, x = 0, y = dfonts[f].y;
+        for (k = 0; k < n; k++) {
+            enum { CW = 40, CH = 28 };
+            float cov[CH][CW];
+            int w, j, cx, cy, whites = 0;
+            if (g[k].c == 0) {
+                continue;
             }
-        }
-        /* its edge made again from its own white, as the texture's: 3 texels round it, softer at 3 to 3.7 (the words'
-           edges are shared with their neighbours', cut off here) */
-        for (y = 0; y < h; y++) {
-            for (x = 0; x < w; x++) {
-                uint8_t* o = px + ((size_t)(y + title_glyphs[g].top) * 256 + at + x) * 4;
-                int dx, dy, d2 = 1 << 20;
-                if (own[y][x]) {
-                    memcpy(o + 256 * 32 * 4, box[y][x], 4);
-                    o[0] = o[1] = o[2] = 0, o[3] = 255;     /* black under it in the edges' layer */
-                    continue;
-                }
-                for (dy = -4; dy <= 4; dy++) {
-                    for (dx = -4; dx <= 4; dx++) {
-                        int yy = y + dy, xx = x + dx;
-                        if (yy >= 0 && yy < h && xx >= 0 && xx < w && own[yy][xx] && dx * dx + dy * dy < d2) {
-                            d2 = dx * dx + dy * dy;
+            w = dglyph_width(g, k, n) + 2 + 2 * pad;
+            if (x + w > DF_W) {
+                x = 0, y += ch;
+            }
+            df_x[f][k] = (uint16_t)x, df_y[f][k] = (uint16_t)y, df_w[f][k] = (uint16_t)w;
+            memset(cov, 0, sizeof cov);
+            /* its white (and its soft border) from each part, its rows to the font's capitals' (linear) */
+            for (j = k; j < n && (j == k || g[j].c == 0); j++) {
+                const DGLYPH* q = &g[j];
+                const uint8_t* t = tex[q->tex];
+                int y0 = q->y0, y1 = q->y1, sx;
+                float per = (q->bottom - q->top) / (float)cap;
+                int lo = j == k ? q->s - 1 : q->s, hi = (j + 1 < n && g[j + 1].c == 0) || j > k ? q->e : q->e + 1;
+                for (cy = -1; cy <= cap; cy++) {
+                    float sy = q->top + ((float)cy + 0.5f) * per - 0.5f;   /* the texel centre's row */
+                    int ya = (int)floorf(sy), yb = ya + 1;
+                    float fy = sy - (float)ya;
+                    if (sy < (float)y0 || sy > (float)y1) {
+                        continue;
+                    }
+                    for (sx = lo; sx <= hi; sx++) {
+                        float va = 0, vb = 0, v;
+                        int dxp = pad + 1 + q->dx + sx - q->s;
+                        if (ya >= y0 && ya <= y1) {
+                            va = dcover(t, sx, ya, q->s, q->e, f == DF_BOLD);
+                        }
+                        if (yb >= y0 && yb <= y1) {
+                            vb = dcover(t, sx, yb, q->s, q->e, f == DF_BOLD);
+                        }
+                        v = va + (vb - va) * fy;
+                        if (dxp >= 0 && dxp < CW && pad + cy >= 0 && pad + cy < CH && v > cov[pad + cy][dxp]) {
+                            cov[pad + cy][dxp] = v;
                         }
                     }
                 }
-                if (d2 <= 2 && box[y][x][3] > 128 && box[y][x][0] + box[y][x][1] + box[y][x][2] <= 600 &&
-                    title_glyphs[g].x0 + x >= title_glyphs[g].s - 1 && title_glyphs[g].x0 + x <= title_glyphs[g].e + 1) {
-                    memcpy(o + 256 * 32 * 4, box[y][x], 4);     /* its own soft border between white and black */
-                    o[0] = o[1] = o[2] = 0, o[3] = 255;
-                } else if (d2 <= 9) {
-                    o[0] = o[1] = o[2] = 0, o[3] = 255;
-                } else if (d2 <= 13) {
-                    o[0] = o[1] = o[2] = 0, o[3] = 120;
+            }
+            /* the white in its layer (white, alpha its cover); BOLD's two edges under it, made from it */
+            for (cy = 0; cy < ch && cy < CH; cy++) {
+                for (cx = 0; cx < w && cx < CW; cx++) {
+                    uint8_t* o = px + ((size_t)(y + cy) * DF_W + x + cx) * 4;
+                    int r;
+                    o[0] = o[1] = o[2] = 255, o[3] = (uint8_t)(cov[cy][cx] * 255.0f + 0.5f);
+                    whites += cov[cy][cx] > 0.8f;
+                    if (f != DF_BOLD) {
+                        continue;
+                    }
+                    for (r = 3; r >= 2; r--) {
+                        uint8_t* e = o + (size_t)dfonts[f].layer_dy * (r == 3 ? 1 : 2) * DF_W * 4;
+                        int dx, dy, d2 = 1 << 20;
+                        for (dy = -4; dy <= 4; dy++) {
+                            for (dx = -4; dx <= 4; dx++) {
+                                int yy = cy + dy, xx = cx + dx;
+                                if (yy >= 0 && yy < CH && xx >= 0 && xx < CW && cov[yy][xx] >= 0.5f &&
+                                    dx * dx + dy * dy < d2) {
+                                    d2 = dx * dx + dy * dy;
+                                }
+                            }
+                        }
+                        /* the disc's edge: 2 texels round the white (a knight's move in), its corners' diagonal
+                           faint; the label's (r 2) a texel's half thinner */
+                        e[0] = e[1] = e[2] = 255;
+                        e[3] = cov[cy][cx] > 0.05f || d2 <= (r == 3 ? 5 : 2) ? 255 : d2 <= (r == 3 ? 8 : 4) ? (r == 3 ? 50 : 110) : 0;
+                    }
                 }
             }
+            if ((f == DF_BOLD && g[k].c == 'O' && whites < 40) || (f == DF_THIN && g[k].c == 'E' && whites < 25)) {
+                ok = 0;
+            }
+            x += w;
         }
-        at += w + 2;
     }
-    if (whites < 40) {
-        host_log("menu: the headline's letters not found in DM0CTEX (%d): the port's font instead", whites);
-        free(px);
-        return;
-    }
-    pics[T_TITLE].w = 256, pics[T_TITLE].h = 64;
-    __sync_synchronize();
-    pics[T_TITLE].px = px;
+    return ok;
 }
 
-/* the texture read for them on a thread of its own, started as OPTION's menu is set up (mg_font_load): from the
-   disc's cache in memory, or its 128 KB from the card in one read, the game never waiting on it */
-#define TITLE_TEX_AT 0x4d800
-#define TITLE_TEX_LEN (256 * 256 * 2)
+/* the textures read for them on a thread of their own, begun with the menus' font (or OPTION's menu): from the
+   disc's cache in memory, or their 128 KB each from the card, the game never waiting on it */
+#define DF_TEX_LEN (256 * 256 * 2)
 static volatile int title_started;
 static char menu_disc[1024];
 
 static int title_main(SceSize args, void* argp) {
+    static const uint32_t at[13] = { [6] = 0x4d800, [7] = 0x6d800, [9] = 0xad800, [12] = 0xef800 };
     uint32_t len = 0;
     const uint8_t* d = dc_gd_cached("DM0CTEX.BIN", &len);
+    const uint8_t* tex[13] = { 0 };
+    uint8_t *buf = NULL, *px = calloc(DF_W * DF_H, 4);
     uint64_t t0 = sceKernelGetProcessTimeWide();
+    int i, got = 0;
     (void)args, (void)argp;
-    if (d != NULL && len >= TITLE_TEX_AT + TITLE_TEX_LEN) {
-        title_glyphs_make(d + TITLE_TEX_AT);
-    } else {
+    if (d != NULL && len >= 0xef800 + DF_TEX_LEN) {
+        for (i = 0; i < 13; i++) {
+            tex[i] = at[i] ? d + at[i] : NULL;
+        }
+        got = 1;
+    } else if ((buf = malloc(4 * DF_TEX_LEN)) != NULL) {
         char path[1400];
-        uint8_t* buf = malloc(TITLE_TEX_LEN);
         SceUID fd;
         dc_disc_path(path, sizeof path, menu_disc, "DM0CTEX.BIN", dc_disc_buckets(menu_disc));
-        fd = buf != NULL ? sceIoOpen(path, SCE_O_RDONLY, 0) : -1;
+        fd = sceIoOpen(path, SCE_O_RDONLY, 0);
         if (fd >= 0) {
-            if (sceIoLseek(fd, TITLE_TEX_AT, SCE_SEEK_SET) == TITLE_TEX_AT && sceIoRead(fd, buf, TITLE_TEX_LEN) == TITLE_TEX_LEN) {
-                title_glyphs_make(buf);
+            int k = 0;
+            got = 1;
+            for (i = 0; i < 13; i++) {
+                if (at[i] == 0) {
+                    continue;
+                }
+                tex[i] = buf + k * DF_TEX_LEN;
+                if (sceIoLseek(fd, at[i], SCE_SEEK_SET) != at[i] || sceIoRead(fd, buf + k * DF_TEX_LEN, DF_TEX_LEN) != DF_TEX_LEN) {
+                    got = 0;
+                }
+                k++;
             }
             sceIoClose(fd);
         }
-        free(buf);
     }
-    host_log("menu: the headline's letters from %s in %.1f ms (%s)", d != NULL ? "memory" : "the card",
-             (sceKernelGetProcessTimeWide() - t0) / 1000.0, pics[T_TITLE].px != NULL ? "made" : "none");
+    if (got && px != NULL && dfonts_cut(px, tex)) {
+        pics[T_TITLE].w = DF_W, pics[T_TITLE].h = DF_H;
+        __sync_synchronize();
+        pics[T_TITLE].px = px;
+        px = NULL;
+    }
+    free(px);
+    free(buf);
+    host_log("menu: the disc's letters from %s in %.1f ms (%s)", d != NULL ? "memory" : "the card",
+             (sceKernelGetProcessTimeWide() - t0) / 1000.0, pics[T_TITLE].px != NULL ? "made" : "none: the port's font");
     return sceKernelExitDeleteThread(0);
 }
 
 static void title_load_start(void) {
     SceUID th;
-    if (title_started) {
+    if (__sync_lock_test_and_set(&title_started, 1)) {
         return;
     }
-    title_started = 1;
-    th = sceKernelCreateThread("menu_title", title_main, 191, 16 * 1024, 0, 0, NULL);
+    th = sceKernelCreateThread("menu_letters", title_main, 191, 32 * 1024, 0, 0, NULL);
     if (th < 0 || sceKernelStartThread(th, 0, NULL) < 0) {
-        host_log("menu: no thread for the headline's letters (%08X)", th);
+        host_log("menu: no thread for the disc's letters (%08X)", th);
     }
 }
 
 static int quad_at(RD2D_VTX* v, int pic, float x0, float y0, float x1, float y1, float sx0, float sy0, float sx1,
                    float sy1, unsigned top, unsigned bottom);
 static void draw2d(unsigned tex, const RD2D_VTX* v, int n);
+static float rot_s;     /* turn()'s (below): a turn's sine, 0 unturned */
+/* a space's texels when not the font's (the game's pills' words: BUTTON's N and CONFIG.'s C 16.5 apart) */
+static float df_space;
+#define PILL_SPACE 13.5f
+#define MENU_SPACE 7.0f     /* the port's menus' pills (the rooms' menu): JOIN A ROOM's short A not adrift */
 
-/* s in those letters, its white texel scale screen dots a texel, about x, y (its line's middle), the colour times
-   theirs (the game draws its titles' white yellow), turned by turn(); 0 when they aren't there */
-static int title_text(const char* s, float x, float y, float scale, unsigned c) {
-    RD2D_VTX v[6 * 32];
-    float total = 0, pen;
-    int n = 0, k, layer;
+/* s's width in font's letters, its capitals cap dots tall; -1 when it has a letter the font hasn't (by the tables
+   alone: the same before the letters are cut) */
+static float disc_width(int font, const char* s, float cap) {
+    float w = 0, sc = cap / (float)dfonts[font].cap;
     const char* p;
-    if (pics[T_TITLE].px == NULL) {
-        return 0;
+    for (p = s; *p != 0; p++) {
+        int k = *p == ' ' ? -2 : dglyph_find(font, *p);
+        if (k == -1) {
+            return -1.0f;
+        }
+        w += (k == -2 ? (df_space > 0.0f ? df_space : dfonts[font].space) : (float)dglyph_width(dfonts[font].g, k, dfonts[font].n)) +
+             (p != s ? dfonts[font].gap : 0.0f);
+    }
+    return w * sc;
+}
+
+/* s in font's letters, its capitals cap dots tall and about cy, at x by align; its white top to bottom, BOLD's edge
+   (edge_r 3 or 2 texels; 0 none) in edge; turned by turn(). Its width; 0 when it can't (not cut yet, a letter the
+   font hasn't: the caller draws it in the port's font) */
+static float disc_text(int font, const char* s, float x, float cy, float cap, int align, unsigned top, unsigned bottom,
+                       unsigned edge, int edge_r) {
+    RD2D_VTX v[6 * 40];
+    float w = disc_width(font, s, cap), sc = cap / (float)dfonts[font].cap, pen;
+    int pad = dfonts[font].pad, ch = dfonts[font].cap + 2 * pad, pass;
+    const char* p;
+    if (w <= 0.0f || pics[T_TITLE].px == NULL) {
+        return 0.0f;
     }
     if (pics[T_TITLE].tex == 0) {
         pics[T_TITLE].tex = rd_vgl_2d_texture(pics[T_TITLE].px, pics[T_TITLE].w, pics[T_TITLE].h, 1);
     }
-    for (p = s; *p != 0; p++) {
-        for (k = 0; k < TITLE_GLYPHS && title_glyphs[k].c != *p; k++) {
-        }
-        if (k < TITLE_GLYPHS) {
-            total += (float)(title_glyphs[k].e - title_glyphs[k].s + 1) + (p != s ? TITLE_GAP : 0.0f);
+    if (rot_s == 0.0f) {
+        /* unturned, on whole dots: each letter's white as wide as it rounds to, the gaps all the same (rounded
+           apiece, two letters' gaps came out a dot apart: VITA's T and A) */
+        float gp = floorf(dfonts[font].gap * sc + 0.5f),
+              sp = floorf((df_space > 0.0f ? df_space : dfonts[font].space) * sc + 0.5f);
+        w = 0.0f;
+        for (p = s; *p != 0; p++) {
+            int k = *p == ' ' ? -2 : dglyph_find(font, *p);
+            w += (p != s ? gp : 0.0f) + (k < 0 ? sp : floorf((float)dglyph_width(dfonts[font].g, k, dfonts[font].n) * sc + 0.5f));
         }
     }
-    /* the disc's spacing: GAME's and OPTION's letters' whites 2 texels apart, their edges meeting in it; every edge
-       first, then the whites (a letter's edge never over its neighbour's white, as in the texture's words) */
-    for (layer = 0; layer < 64; layer += 32) {
-        pen = x - total * 0.5f * scale;
-        for (p = s; *p != 0 && n + 6 <= (int)(sizeof v / sizeof v[0]); p++) {
-            float gx;
-            for (k = 0; k < TITLE_GLYPHS && title_glyphs[k].c != *p; k++) {
+    if (align == CENTRE) {
+        x -= w * 0.5f;
+    } else if (align == RIGHT) {
+        x -= w;
+    }
+    if (rot_s == 0.0f) {
+        x = floorf(x + 0.5f);
+    }
+    /* every edge first, then the whites: a letter's edge never over its neighbour's white, as in the disc's words */
+    for (pass = font == DF_BOLD && edge_r ? 0 : 1; pass < 2; pass++) {
+        int n = 0, dy = pass ? 0 : dfonts[font].layer_dy * (edge_r == 3 ? 1 : 2);
+        unsigned c0 = pass ? top : edge, c1 = pass ? bottom : edge;
+        pen = x;
+        for (p = s; *p != 0; p++) {
+            int k = *p == ' ' ? -2 : dglyph_find(font, *p);
+            float gx, gy;
+            if (p != s) {
+                pen += rot_s == 0.0f ? floorf(dfonts[font].gap * sc + 0.5f) : dfonts[font].gap * sc;
             }
-            if (k == TITLE_GLYPHS) {
+            if (k < 0) {
+                float sp = df_space > 0.0f ? df_space : dfonts[font].space;
+                pen += rot_s == 0.0f ? floorf(sp * sc + 0.5f) : sp * sc;
                 continue;
             }
-            if (p != s) {
-                pen += TITLE_GAP * scale;
+            gx = pen - (float)(pad + 1) * sc;
+            gy = cy - (float)(dfonts[font].cap * 0.5f + pad) * sc;
+            if (rot_s == 0.0f) {
+                gy = floorf(gy + 0.5f);     /* on whole dots: every letter as sharp (pen is whole already) */
             }
-            gx = pen - (float)(title_glyphs[k].s - title_glyphs[k].x0) * scale;
-            n += quad_at(v + n, T_TITLE, gx, y - TITLE_ROW * 0.5f * scale,
-                         gx + (float)(title_glyphs[k].x1 - title_glyphs[k].x0 + 1) * scale, y + TITLE_ROW * 0.5f * scale,
-                         title_at[k], (float)layer, title_at[k] + title_glyphs[k].x1 - title_glyphs[k].x0 + 1,
-                         (float)(layer + TITLE_ROW), c, c);
-            pen += (float)(title_glyphs[k].e - title_glyphs[k].s + 1) * scale;
+            n += quad_at(v + n, T_TITLE, gx, gy, gx + (float)df_w[font][k] * sc, gy + (float)ch * sc,
+                         df_x[font][k], (float)(df_y[font][k] + dy), df_x[font][k] + df_w[font][k],
+                         (float)(df_y[font][k] + dy + ch), c0, c1);
+            pen += rot_s == 0.0f ? floorf((float)dglyph_width(dfonts[font].g, k, dfonts[font].n) * sc + 0.5f)
+                                 : (float)dglyph_width(dfonts[font].g, k, dfonts[font].n) * sc;
+            if (n + 6 > (int)(sizeof v / sizeof v[0])) {
+                draw2d(pics[T_TITLE].tex, v, n);
+                n = 0;
+            }
+        }
+        if (n > 0) {
+            draw2d(pics[T_TITLE].tex, v, n);
         }
     }
-    draw2d(pics[T_TITLE].tex, v, n);
-    return 1;
+    return w;
 }
 
 /* DM0CTEX.BIN's texture idx (a square twiddled one), by DM0CPOL.BIN's header for it; the file's rows run bottom up.
@@ -689,6 +868,7 @@ static void font_load(const char* disc) {
                  (sceKernelGetProcessTimeWide() - t0) / 1000.0);
         __sync_synchronize();
         font_done = 1;
+        title_load_start();     /* the disc's letters for the menus' words, cut meanwhile */
     }
     __sync_lock_release(&font_lock);
 }
@@ -938,7 +1118,6 @@ static void text_pass(const char* s, float x, float y, float scale, float dx, fl
     draw2d(pics[T_FONT].tex, v, n);
 }
 
-enum { LEFT, CENTRE, RIGHT };
 
 /* s with an outline of edge pixels round it (none for 0), filled top to bottom; bold doubles its strokes. Its top
    at y, its x by align */
@@ -1103,7 +1282,19 @@ static void title_oval(const char* l1, const char* l2) {
     ellipse(cx, cy, 130, 77, RGBA(150, 158, 200, 255), RGBA(70, 80, 135, 255));
     ellipse(cx, cy, 125, 72, RGBA(190, 196, 225, 255), RGBA(175, 182, 215, 255));
     ellipse(cx, cy, 118, 66, RGBA(255, 255, 255, 255), RGBA(208, 212, 228, 255));
-    /* each line in the oval's middle, smaller when wider than it there */
+    /* each line in the oval's middle, smaller when wider than it there: the disc's letters (as OPTION's GAME OPTION,
+       yellow on black, a texel 1.6 dots), else the port's font */
+    {
+        const float room = 200.0f, cap = 16.0f * 1.6f;
+        float w1 = disc_width(DF_BOLD, l1, cap), w2 = disc_width(DF_BOLD, l2, cap);
+        if (w1 > 0.0f && w2 > 0.0f && pics[T_TITLE].px != NULL) {
+            const unsigned yellow = RGBA(255, 255, 0, 255), black = RGBA(0, 0, 0, 255);
+            disc_text(DF_BOLD, l1, cx, cy - 17.0f, w1 > room ? cap * room / w1 : cap, CENTRE, yellow, yellow, black, 3);
+            disc_text(DF_BOLD, l2, cx, cy + 17.0f, w2 > room ? cap * room / w2 : cap, CENTRE, yellow, yellow, black, 3);
+            turn(0, 0, 0);
+            return;
+        }
+    }
     {
         const float room = 200.0f;
         float s1 = text_width(l1, 1.55f) > room ? room / text_width(l1, 1.0f) : 1.55f;
@@ -2032,6 +2223,16 @@ static void heavy_text(const char* s, float x, float cy, float height, int align
     }
 }
 
+/* heavy_text's words in the disc's letters (BOLD; THIN: the values'), their capitals CAPK of its height; heavy_text
+   when the disc's aren't there or lack a letter */
+#define CAPK 0.7f
+static void word_text(int font, const char* s, float x, float cy, float height, int align, unsigned top,
+                      unsigned bottom, unsigned edge, int edge_r) {
+    if (disc_text(font, s, x, cy, height * CAPK, align, top, bottom, edge, edge_r) == 0.0f) {
+        heavy_text(s, x, cy, height, align, top, bottom, edge);
+    }
+}
+
 /* a stroke from x0, y0 to x1, y1, w wide, its ends out by half its width (a shape's corners closed) */
 static void stroke(float x0, float y0, float x1, float y1, float w, unsigned c) {
     float dx = x1 - x0, dy = y1 - y0, l = sqrtf(dx * dx + dy * dy), nx, ny;
@@ -2304,21 +2505,32 @@ void mg_game_item(const RD_GAME_ITEM* it, float x, float y, float h) {
         pics[T_FONT].tex = rd_vgl_2d_texture(pics[T_FONT].px, pics[T_FONT].w, pics[T_FONT].h, 1);
     }
     switch (it->kind) {
-    case RD_GI_LABEL:
-        heavy_text(it->s, x, y, h, CENTRE, with_alpha(RGBA(255, 240, 110, 255), a), with_alpha(RGBA(255, 135, 0, 255), a),
-                   with_alpha(RGBA(50, 15, 5, 255), a));
+    case RD_GI_LABEL:   /* OPTION's VITA CONFIG.: as its other lines' words, the disc's white tinted, a unit their
+                           line (GAME OPTION's and BUTTON CONFIG.'s size there: a texel 1.03 of the game's dots) */
+    {
+        float drawn;
+        df_space = PILL_SPACE;
+        drawn = disc_text(DF_BOLD, it->s, x, y, h * 0.763f, CENTRE, with_alpha(RGBA(255, 150, 0, 255), a),
+                          with_alpha(RGBA(255, 150, 0, 255), a), with_alpha(RGBA(0, 0, 0, 255), a), 3);
+        df_space = 0.0f;
+        if (drawn == 0.0f) {
+            heavy_text(it->s, x, y, h, CENTRE, with_alpha(RGBA(255, 240, 110, 255), a),
+                       with_alpha(RGBA(255, 135, 0, 255), a), with_alpha(RGBA(50, 15, 5, 255), a));
+        }
         break;
+    }
     case RD_GI_ROW:     /* as the disc's VIBRATE and COMMAND */
-        heavy_text(it->s, x, y, h, LEFT, with_alpha(dim(RGBA(255, 90, 235, 255), lit), a),
-                   with_alpha(dim(RGBA(225, 0, 165, 255), lit), a), with_alpha(RGBA(45, 0, 40, 255), a));
+        word_text(DF_BOLD, it->s, x, y, h, LEFT, with_alpha(dim(RGBA(255, 90, 235, 255), lit), a),
+                  with_alpha(dim(RGBA(225, 0, 165, 255), lit), a), with_alpha(RGBA(45, 0, 40, 255), a), 2);
         break;
     case RD_GI_VALUE:   /* as the jobs' words on their pills */
-        heavy_text(it->s, x, y, h, CENTRE, with_alpha(dim(RGBA(255, 255, 255, 255), lit), a),
-                   with_alpha(dim(RGBA(225, 225, 235, 255), lit), a), with_alpha(RGBA(0, 0, 70, 255), a));
+        word_text(DF_BOLD, it->s, x, y, h, CENTRE, with_alpha(dim(RGBA(255, 255, 255, 255), lit), a),
+                  with_alpha(dim(RGBA(225, 225, 235, 255), lit), a), with_alpha(RGBA(0, 0, 70, 255), a), 2);
         break;
     case RD_GI_KEY:     /* as the disc's X, Y, A, B, L and R: lit white to cyan, else blue to purple */
-        heavy_text(it->s, x, y, h, CENTRE, with_alpha(lit ? RGBA(235, 250, 255, 255) : RGBA(70, 110, 210, 255), a),
-                   with_alpha(lit ? RGBA(0, 180, 240, 255) : RGBA(150, 60, 190, 255), a), with_alpha(RGBA(20, 10, 40, 255), a));
+        word_text(DF_BOLD, it->s, x, y, h, CENTRE, with_alpha(lit ? RGBA(235, 250, 255, 255) : RGBA(70, 110, 210, 255), a),
+                  with_alpha(lit ? RGBA(0, 180, 240, 255) : RGBA(150, 60, 190, 255), a), with_alpha(RGBA(20, 10, 40, 255), a),
+                  2);
         break;
     case RD_GI_GLYPH:
         glyph(it->arg & 3, x, y, h, (it->arg & 16) != 0, a);
@@ -2346,14 +2558,14 @@ void mg_game_item(const RD_GAME_ITEM* it, float x, float y, float h) {
     case RD_GI_TITLE:   /* as the disc's DISPLAY ADJUST; greyed (arg 2) when it can't be set */
     case RD_GI_NUMBER:  /* as the disc's yellow digits */
         if (it->arg & 2) {
-            heavy_text(it->s, x, y, h, CENTRE, with_alpha(RGBA(165, 160, 175, 255), a),
-                       with_alpha(RGBA(110, 105, 125, 255), a), with_alpha(RGBA(30, 25, 40, 255), a));
+            word_text(DF_BOLD, it->s, x, y, h, CENTRE, with_alpha(RGBA(165, 160, 175, 255), a),
+                      with_alpha(RGBA(110, 105, 125, 255), a), with_alpha(RGBA(30, 25, 40, 255), a), 2);
         } else if (it->kind == RD_GI_TITLE) {
-            heavy_text(it->s, x, y, h, CENTRE, with_alpha(dim(RGBA(255, 160, 245, 255), lit), a),
-                       with_alpha(dim(RGBA(235, 50, 205, 255), lit), a), with_alpha(RGBA(55, 0, 50, 255), a));
+            word_text(DF_BOLD, it->s, x, y, h, CENTRE, with_alpha(dim(RGBA(255, 160, 245, 255), lit), a),
+                      with_alpha(dim(RGBA(235, 50, 205, 255), lit), a), with_alpha(RGBA(55, 0, 50, 255), a), 2);
         } else {
-            heavy_text(it->s, x, y, h, CENTRE, with_alpha(dim(RGBA(255, 255, 140, 255), lit), a),
-                       with_alpha(dim(RGBA(255, 205, 0, 255), lit), a), with_alpha(RGBA(50, 25, 0, 255), a));
+            word_text(DF_BOLD, it->s, x, y, h, CENTRE, with_alpha(dim(RGBA(255, 255, 140, 255), lit), a),
+                      with_alpha(dim(RGBA(255, 205, 0, 255), lit), a), with_alpha(RGBA(50, 25, 0, 255), a), 2);
         }
         break;
     case RD_GI_HELP: {  /* a DISPLAY FILTERS value's help, as small as fits the view */
@@ -2369,8 +2581,9 @@ void mg_game_item(const RD_GAME_ITEM* it, float x, float y, float h) {
     }
     case RD_GI_HEADLINE: {  /* a headline's word, as the disc's GAME OPTION: yellow on black, turned arg degrees */
         turn((float)it->arg, x, y);
-        /* the disc's letters (title_glyphs), h screen dots a texel; else the port's font h tall */
-        if (!title_text(it->s, x, y, h, with_alpha(RGBA(255, 255, 0, 255), a))) {
+        /* the disc's letters, h screen dots a texel; else the port's font */
+        if (disc_text(DF_BOLD, it->s, x, y, 16.0f * h, CENTRE, with_alpha(RGBA(255, 255, 0, 255), a),
+                      with_alpha(RGBA(255, 255, 0, 255), a), with_alpha(RGBA(0, 0, 0, 255), a), 3) == 0.0f) {
             heavy_text(it->s, x, y, h * 20.0f, CENTRE, with_alpha(RGBA(255, 255, 90, 255), a),
                        with_alpha(RGBA(255, 220, 0, 255), a), with_alpha(RGBA(10, 5, 20, 255), a));
         }
@@ -2386,8 +2599,8 @@ void mg_game_item(const RD_GAME_ITEM* it, float x, float y, float h) {
         int tone = (it->arg >> 2 & 7) % 5;
         const char* name = it->s[0] != 0 ? it->s : vita_setup_label((it->arg >> 5) - 1);  /* past the item's 15 letters */
         unsigned top = lit ? RGBA(205, 250, 255, 255) : tones[tone][0], bottom = lit ? RGBA(0, 195, 245, 255) : tones[tone][1];
-        heavy_text(name, x, y, h, CENTRE, with_alpha(top, a), with_alpha(bottom, a),
-                   with_alpha(lit ? RGBA(255, 250, 200, 255) : RGBA(235, 225, 245, 255), a));
+        word_text(DF_BOLD, name, x, y, h, CENTRE, with_alpha(top, a), with_alpha(bottom, a),
+                  with_alpha(lit ? RGBA(255, 250, 200, 255) : RGBA(235, 225, 245, 255), a), 2);
         break;
     }
     case RD_GI_OPTVALUE: {  /* a value in its black box, as the disc's FREE / TURBO: the chosen one cyan (dimmer off the
@@ -2402,7 +2615,8 @@ void mg_game_item(const RD_GAME_ITEM* it, float x, float y, float h) {
         } else {
             top = RGBA(100, 100, 106, 255), bottom = RGBA(62, 62, 68, 255);
         }
-        heavy_text(it->s, x, y, h, CENTRE, with_alpha(top, a), with_alpha(bottom, a), with_alpha(RGBA(0, 0, 0, 255), a));
+        word_text(DF_THIN, it->s, x, y, h, CENTRE, with_alpha(top, a), with_alpha(bottom, a),
+                  with_alpha(RGBA(0, 0, 0, 255), a), 0);
         break;
     }
     case RD_GI_CAPTION: {   /* VITA CONFIG.'s line's help (arg: its line << 4 | its value), wrapped from x (its left) in
@@ -2443,6 +2657,26 @@ void mg_hud_text_side(const char* s, float x, float cy, float scale, float width
     x = (float)(int)(x + 0.5f);
     cy = (float)(int)(cy - GLYPH * scale * 0.5f + 0.5f);
     text(s, x, cy, scale, LEFT, RGBA(255, 255, 255, 255), RGBA(215, 220, 235, 255), RGBA(0, 0, 0, 200), 1.0f, 0);
+}
+
+/* a menu's word in the disc's letters (BOLD, its pills' black edge), its capitals cap dots tall about cy; 0 when it
+   can't (the caller's mg_text then) */
+float mg_word(const char* s, float x, float cy, float cap, int align, unsigned top, unsigned bottom) {
+    float w;
+    df_space = MENU_SPACE;
+    w = disc_text(DF_BOLD, s, x, cy, cap, align, top, bottom, RGBA(0, 0, 0, 255), 3);
+    df_space = 0.0f;
+    return w;
+}
+
+float mg_word_width(const char* s, float cap) {
+    float w = -1.0f;
+    df_space = MENU_SPACE;
+    if (pics[T_TITLE].px != NULL) {
+        w = disc_width(DF_BOLD, s, cap);
+    }
+    df_space = 0.0f;
+    return w;
 }
 
 float mg_text_width(const char* s, float scale) {
@@ -2648,6 +2882,12 @@ void vita_setup_close(void) {
 
 /* a word's width in the game's dots, as RD_GI_OPTLABEL and RD_GI_OPTVALUE draw it height tall */
 float vita_word_width(const char* s, float height) {
-    float scale = height / GLYPH * 0.82f;
-    return text_width(s, scale) + 2.0f * scale;
+    float scale = height / GLYPH * 0.82f, w = disc_width(DF_BOLD, s, height * CAPK);
+    return w >= 0.0f ? w : text_width(s, scale) + 2.0f * scale;
+}
+
+/* a value's (the disc's THIN letters) */
+float vita_value_width(const char* s, float height) {
+    float scale = height / GLYPH * 0.82f, w = disc_width(DF_THIN, s, height * CAPK);
+    return w >= 0.0f ? w : text_width(s, scale) + 2.0f * scale;
 }
