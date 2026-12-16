@@ -109,7 +109,7 @@ list(APPEND ARC_SOURCES ${PORT}/game/shl23_00_host.c ${PORT}/game/at02_scene_hos
 # the trophies' and the touch screen's hooks in the game's program (routines only: its data stays laid out as the
 # disc's)
 list(APPEND ARC_SOURCES ${PORT}/game/trophy_glue.c ${PORT}/game/touch_glue.c ${PORT}/game/option_glue.c
-     ${PORT}/game/keycfg_glue.c)
+     ${PORT}/game/keycfg_glue.c ${PORT}/game/display_glue.c)
 set_source_files_properties(${PORT}/game/shl23_00_host.c ${PORT}/game/at02_scene_host.c ${PORT}/game/pl_char_host.c
                             ${PORT}/game/set05_05_host.c PROPERTIES INCLUDE_DIRECTORIES ${GAME}/src)
 # on ARM, three routines that test a float as a Uint32 too: a negative wraps on the SH4 and stops at 0 on ARM
@@ -610,7 +610,7 @@ function(mvc2_executable TARGET)
         endif()
         # the renderer's pictures (ports/tools/vita_assets.py makes each .565 from its PNG): ASPECT_RATIO=ORIGINAL's
         # borders, the first start's unpacking screen and the no-data warning
-        foreach(pic borders borders2 first_boot warning)
+        foreach(pic borders borders2 first_boot warning preview_wide preview_43)
             list(APPEND VITA_ASSETS FILE ${PORT}/vita/assets/${pic}.565 assets/${pic}.565)
         endforeach()
         # the settings menu's: its control schemes' pictures and its icons (RGBA 8888)

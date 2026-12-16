@@ -59,7 +59,12 @@ void rd_vgl_trace_game(unsigned frame, unsigned game_us, unsigned sound_us);
 
 /* the port's words, glyphs and pictures on the game's screen, a frame's (rd_vgl_game_item): at gx, gy of the game's
    640 by 480 (a word's middle, a word of RD_GI_ROW's left end), height tall, alpha */
-enum { RD_GI_LABEL, RD_GI_ROW, RD_GI_VALUE, RD_GI_KEY, RD_GI_GLYPH, RD_GI_PIC, RD_GI_ARROW, RD_GI_DIAGRAM };
+/* OPTION's DISPLAY (game/display_glue.c): RD_GI_TITLE a setting's name centred (the disc's DISPLAY ADJUST's pink),
+   RD_GI_NUMBER its value centred (the disc's yellow digits), RD_GI_HELP a DISPLAY FILTERS value's help (arg) in a line
+   at its middle, RD_GI_BAND a dark band of arg game dots across, height tall, about its middle, RD_GI_PREVIEW the
+   DISPLAY FILTERS preview's picture over the view (arg: WIDE's), the fade's alpha */
+enum { RD_GI_LABEL, RD_GI_ROW, RD_GI_VALUE, RD_GI_KEY, RD_GI_GLYPH, RD_GI_PIC, RD_GI_ARROW, RD_GI_DIAGRAM, RD_GI_TITLE,
+       RD_GI_NUMBER, RD_GI_HELP, RD_GI_BAND, RD_GI_PREVIEW };
 /* the screen's right end of the game's picture (ASPECT_RATIO's), in the screen's dots */
 float rd_vgl_view_right(void);
 #define RD_GAME_ITEMS 96
@@ -72,5 +77,10 @@ typedef struct {
 } RD_GAME_ITEM;
 void rd_vgl_game_item(int kind, int arg, const char* s, float gx, float gy, float height, float alpha);
 extern const char* const rd_vgl_crt_env[RD_CRT_KINDS];
+/* OPTION's DISPLAY: ASPECT_RATIO and CRT_FILTER read again from the environment at the next frame; the DISPLAY FILTERS
+   preview's picture asked for (WIDE's, or the 4:3 one), and whether it is read whole */
+void rd_vgl_display_apply(void);
+void rd_vgl_preview_want(int wide);
+int rd_vgl_preview_ready(int wide);
 
 #endif

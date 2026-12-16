@@ -2147,6 +2147,39 @@ void mg_game_item(const RD_GAME_ITEM* it, float x, float y, float h) {
     case RD_GI_DIAGRAM: /* a handheld's console and a side's mapping, from x to the picture's right end */
         kc_diagram(it->arg, x, rd_vgl_view_right() - 30.0f, y, y + h, a);   /* clear of the screen's edge or the 4:3's borders */
         break;
+    case RD_GI_TITLE:   /* as the disc's DISPLAY ADJUST; greyed (arg 2) when it can't be set */
+    case RD_GI_NUMBER:  /* as the disc's yellow digits */
+        if (it->arg & 2) {
+            heavy_text(it->s, x, y, h, CENTRE, with_alpha(RGBA(165, 160, 175, 255), a),
+                       with_alpha(RGBA(110, 105, 125, 255), a), with_alpha(RGBA(30, 25, 40, 255), a));
+        } else if (it->kind == RD_GI_TITLE) {
+            heavy_text(it->s, x, y, h, CENTRE, with_alpha(dim(RGBA(255, 160, 245, 255), lit), a),
+                       with_alpha(dim(RGBA(235, 50, 205, 255), lit), a), with_alpha(RGBA(55, 0, 50, 255), a));
+        } else {
+            heavy_text(it->s, x, y, h, CENTRE, with_alpha(dim(RGBA(255, 255, 140, 255), lit), a),
+                       with_alpha(dim(RGBA(255, 205, 0, 255), lit), a), with_alpha(RGBA(50, 25, 0, 255), a));
+        }
+        break;
+    case RD_GI_HELP: {  /* a DISPLAY FILTERS value's help, as small as fits the view */
+        const char* help = it->arg >= 0 && it->arg < RD_CRT_KINDS ? options[O_CRT].help[it->arg] : "";
+        float right = rd_vgl_view_right(), left = 2.0f * x - right, sc = h / GLYPH, w = text_width(help, 1.0f);
+        if (w * sc > right - left - 40.0f && w > 0) {
+            sc = (right - left - 40.0f) / w;
+        }
+        text(help, (float)(int)(x - text_width(help, sc) * 0.5f), (float)(int)(y - GLYPH * sc * 0.5f), sc, LEFT,
+             with_alpha(RGBA(255, 255, 255, 255), a), with_alpha(RGBA(215, 220, 235, 255), a),
+             with_alpha(RGBA(0, 0, 0, 200), a), 1.0f, 0);
+        break;
+    }
+    case RD_GI_BAND: {  /* across the view, about its middle (x), h tall: dark, a thin violet edge */
+        float right = rd_vgl_view_right(), left = 2.0f * x - right;
+        fill(left, y - h * 0.5f, right, y + h * 0.5f, with_alpha(RGBA(20, 5, 45, 200), a), with_alpha(RGBA(40, 10, 80, 215), a));
+        fill(left, y - h * 0.5f, right, y - h * 0.5f + 2.0f, with_alpha(RGBA(240, 110, 230, 255), a),
+             with_alpha(RGBA(240, 110, 230, 255), a));
+        fill(left, y + h * 0.5f - 2.0f, right, y + h * 0.5f, with_alpha(RGBA(240, 110, 230, 255), a),
+             with_alpha(RGBA(240, 110, 230, 255), a));
+        break;
+    }
     }
 }
 
@@ -2201,4 +2234,64 @@ int mg_tapped(float* x, float* y) {
 
 unsigned mg_buttons(void) {
     return buttons();
+}
+
+/* ---- OPTION's DISPLAY (game/display_glue.c): ASPECT RATIO and DISPLAY FILTERS while the game runs, the environment's
+   (the renderer reads them again at its next frame), env.txt written as the page closes ---- */
+
+static int display_changed;
+
+/* 0: ASPECT RATIO (WIDE, ORIGINAL, STRETCHED), 1: DISPLAY FILTERS (rd_vgl_crt_env's order), 2: BORDERS (ARTWORK 1,
+   ARTWORK 2, NONE: border_env's 1, 2, 0) */
+static const char* display_env(int which) {
+    return which == 2 ? "BORDERS" : which ? "CRT_FILTER" : "ASPECT_RATIO";
+}
+
+static const char* display_value(int which, int i) {
+    return which == 2 ? border_env[(i + 1) % 3] : which ? rd_vgl_crt_env[i] : aspect_names[i];
+}
+
+int vita_display_count(int which) {
+    return which == 1 ? RD_CRT_KINDS : 3;
+}
+
+int vita_display_get(int which) {
+    const char* v = getenv(display_env(which));
+    int i;
+    for (i = 0; v != NULL && i < vita_display_count(which); i++) {
+        if (strcasecmp(v, display_value(which, i)) == 0) {
+            return i;
+        }
+    }
+    /* BORDERS' "ARTWORK" of before, or none: ARTWORK 1 */
+    return 0;
+}
+
+const char* vita_display_name(int which, int value) {
+    static const char* const borders[3] = { "ARTWORK 1", "ARTWORK 2", "NONE" };
+    return which == 2 ? borders[value] : options[which ? O_CRT : O_ASPECT].values[value];
+}
+
+void vita_display_set(int which, int value) {
+    if (value < 0 || value >= vita_display_count(which) || value == vita_display_get(which)) {
+        return;
+    }
+    setenv(display_env(which), display_value(which, value), 1);
+    if (which == 2) {
+        m.borders = (value + 1) % 3;
+    } else {
+        m.value[which ? O_CRT : O_ASPECT] = value;
+    }
+    display_changed = 1;
+    rd_vgl_display_apply();
+}
+
+/* the page closed: env.txt written (by the card's writer, the game never waiting) when a setting changed */
+void vita_display_save(void) {
+    if (display_changed) {
+        display_changed = 0;
+        host_log("menu: DISPLAY: ASPECT_RATIO=%s BORDERS=%s CRT_FILTER=%s", getenv("ASPECT_RATIO"), getenv("BORDERS"),
+                 getenv("CRT_FILTER"));
+        vita_env_rewrite();
+    }
 }

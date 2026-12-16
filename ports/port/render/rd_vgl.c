@@ -4642,27 +4642,156 @@ static void pic_draw_as(GLuint tex, float tw, float th, float x0, float y0, floa
     glDrawArrays(GL_TRIANGLES, 0, 6);
 }
 
+/* the pictures read while the game runs: ORIGINAL's borders (at the start, and when ASPECT_RATIO or BORDERS change
+   in a menu) and OPTION's DISPLAY FILTERS previews. A thread of their own reads each a strip at a time (the heap has no
+   room for a whole picture once the game runs, and the render thread never waits on the card: a border's whole read
+   held the screen a second), the render thread puts each strip in its texture (lp_poll). Each kept once read */
+enum { LP_PREVIEW_WIDE, LP_PREVIEW_43, LP_BORDERS, LP_BORDERS2, LP_PICS };
+#define LP_ROWS 136     /* 255 KB a strip: four requests of the card for a picture */
+static const char* const lp_names[LP_PICS] = { "preview_wide", "preview_43", "borders", "borders2" };
+static struct {
+    GLuint tex[LP_PICS];
+    int put[LP_PICS];               /* the rows in each texture (the render thread's) */
+    volatile unsigned wanted;       /* the pictures asked for, a bit each */
+    volatile int full, pic, y, n;   /* the strip read and not put yet: its picture, first row and rows */
+    SceUID thread, sema;
+} lp = { { 0 }, { 0 }, 0, 0, 0, 0, 0, -1, -1 };
+static uint16_t lp_strip[PIC_W * LP_ROWS];
+
+static int lp_main(SceSize args, void* argp) {
+    int read[LP_PICS] = { 0 }, pic, i;
+    (void)args, (void)argp;
+    for (;;) {
+        sceKernelWaitSema(lp.sema, 1, NULL);
+        for (;;) {
+            char path[64];
+            uint64_t t0 = now_us();
+            SceUID fd;
+            for (pic = -1, i = 0; i < LP_PICS && pic < 0; i++) {
+                if ((lp.wanted >> i & 1) && read[i] < PIC_H) {
+                    pic = i;
+                }
+            }
+            if (pic < 0) {
+                break;
+            }
+            snprintf(path, sizeof path, "app0:assets/%s.565", lp_names[pic]);
+            fd = sceIoOpen(path, SCE_O_RDONLY, 0);
+            if (fd < 0) {
+                host_log("vgl: picture %s not read (%08X)", path, (unsigned)fd);
+                read[pic] = PIC_H;
+                continue;
+            }
+            while (read[pic] < PIC_H) {
+                int n = PIC_H - read[pic] < LP_ROWS ? PIC_H - read[pic] : LP_ROWS;
+                while (lp.full) {
+                    sceKernelDelayThread(2000);     /* the render thread puts the last strip at its next frame */
+                }
+                if (sceIoRead(fd, lp_strip, (SceSize)(PIC_W * 2 * n)) != PIC_W * 2 * n) {
+                    host_log("vgl: picture %s not read whole", path);
+                    read[pic] = PIC_H;
+                    break;
+                }
+                lp.pic = pic, lp.y = read[pic], lp.n = n;
+                __sync_synchronize();
+                lp.full = 1;
+                read[pic] += n;
+            }
+            sceIoClose(fd);
+            host_log("vgl: picture %s read in %.0f ms", lp_names[pic], (now_us() - t0) / 1000.0);
+        }
+    }
+    return 0;
+}
+
+/* a picture asked for (any thread): read once, kept */
+static void lp_want(int pic) {
+    if (lp.wanted >> pic & 1) {
+        return;
+    }
+    if (lp.thread < 0) {
+        lp.sema = sceKernelCreateSema("vgl_pics", 0, 0, 1, NULL);
+        /* low, on core 2 with the other readers */
+        lp.thread = sceKernelCreateThread("vgl_pics", lp_main, 191, 16 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
+        if (lp.thread < 0 || sceKernelStartThread(lp.thread, 0, NULL) < 0) {
+            host_log("vgl: no thread for the pictures (%08X)", (unsigned)lp.thread);
+            return;
+        }
+    }
+    __sync_fetch_and_or(&lp.wanted, 1u << pic);
+    sceKernelSignalSema(lp.sema, 1);
+}
+
+/* the render thread's, each frame: the strip read put in its picture's texture */
+static void lp_poll(void) {
+    int p;
+    if (!lp.full) {
+        return;
+    }
+    p = lp.pic;
+    if (lp.tex[p] == 0) {
+        glGenTextures(1, &lp.tex[p]);
+        glBindTexture(GL_TEXTURE_2D, lp.tex[p]);
+        cur.tex = lp.tex[p];
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, PIC_W, PIC_H, 0, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    }
+    glBindTexture(GL_TEXTURE_2D, lp.tex[p]);
+    cur.tex = lp.tex[p];
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, lp.y, PIC_W, lp.n, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, lp_strip);
+    lp.put[p] = lp.y + lp.n;
+    __sync_synchronize();
+    lp.full = 0;
+}
+
+/* a picture's texture once it is whole, else 0 */
+static GLuint lp_ready(int p) {
+    return lp.put[p] >= PIC_H ? lp.tex[p] : 0;
+}
+
 /* ASPECT_RATIO=ORIGINAL: the pillars beside the game's 4:3 drawn from Borders.png (its middle, where the game is,
    transparent in the PNG, is not drawn) */
 static GLuint borders_tex;
 static int borders_art = 1;     /* BORDERS (env.txt): ARTWORK1 (the default) borders.565, ARTWORK2 borders2.565, NONE black */
-static int borders_loaded;      /* which of them borders_tex holds */
 
-/* the borders' picture BORDERS asks for, loaded (or freed) on the render thread */
+/* the borders' picture BORDERS asks for, read by the pictures' thread: none drawn until it is whole */
 static void borders_pick(void) {
     int want = aspect_mode == ASPECT_ORIGINAL ? borders_art : 0;
-    if (want == borders_loaded && (want == 0 || borders_tex != 0)) {
-        return;
-    }
-    if (borders_tex != 0) {
-        glDeleteTextures(1, &borders_tex);
-        borders_tex = 0;
-    }
+    borders_tex = 0;
     if (want != 0) {
-        borders_tex = pic_load(want == 2 ? "borders2" : "borders");
+        lp_want(want == 2 ? LP_BORDERS2 : LP_BORDERS);
+        borders_tex = lp_ready(want == 2 ? LP_BORDERS2 : LP_BORDERS);
     }
-    borders_loaded = want;
 }
+
+/* OPTION's DISPLAY (game/display_glue.c): ASPECT_RATIO and CRT_FILTER changed in the environment, read again at the next
+   frame; its DISPLAY FILTERS preview's picture (WIDE's, or the 4:3 one for ORIGINAL and STRETCHED) asked for */
+static volatile int display_apply;
+
+void rd_vgl_display_apply(void) {
+    display_apply = 1;
+}
+
+void rd_vgl_preview_want(int wide) {
+    lp_want(wide ? LP_PREVIEW_WIDE : LP_PREVIEW_43);
+}
+
+int rd_vgl_preview_ready(int wide) {
+    return lp.put[wide ? LP_PREVIEW_WIDE : LP_PREVIEW_43] >= PIC_H;
+}
+
+/* the render thread's, before each frame: a strip put, the display's settings read again, the borders asked for */
+static void aspect_setup(void);
+static void pics_service(void) {
+    lp_poll();
+    if (display_apply) {
+        display_apply = 0;
+        aspect_setup();
+    }
+    borders_pick();
+}
+
 static void draw_borders(void) {
     float r0 = view_x0 + view_w;
     if (aspect_mode != ASPECT_ORIGINAL || borders_tex == 0) {
@@ -4880,14 +5009,37 @@ float rd_vgl_view_right(void) {
     return view_x0 + view_w;
 }
 
+/* DISPLAY FILTERS' preview over the game's view, under the port's words and the CRT filter: WIDE's picture whole, or the
+   4:3 one's middle (720 of its 960, the borders its sides) on ORIGINAL's view or stretched on STRETCHED's; black until
+   it is read; darkened by the screen's fade (alpha) */
+static void draw_preview(int wide, float alpha) {
+    GLuint tex = lp_ready(wide ? LP_PREVIEW_WIDE : LP_PREVIEW_43);
+    float x1 = view_x0 + view_w, u0 = wide ? 0.0f : 120.0f / PIC_W, u1 = wide ? 1.0f : 840.0f / PIC_W;
+    unsigned dark = (unsigned)((1.0f - (tex != 0 ? alpha : 0.0f)) * 255.0f + 0.5f) << 24;
+    RD2D_VTX q[6] = { { view_x0, 0, 0, 0, dark }, { x1, 0, 1, 0, dark }, { view_x0, SCREEN_H, 0, 1, dark },
+                      { view_x0, SCREEN_H, 0, 1, dark }, { x1, 0, 1, 0, dark }, { x1, SCREEN_H, 1, 1, dark } };
+    set_cull(0);
+    pic_draw(tex, PIC_W, PIC_H, view_x0, 0, x1, SCREEN_H, u0, 0, u1, 1);
+    if (dark >> 24 != 0) {
+        rd_vgl_2d_draw(0, q, 6);
+    }
+}
+
 /* the port's words and pictures on the frame drawn (rd_vgl_game_item), the game's pixels to the screen's */
 static void draw_game_label(void) {
     float k = SCREEN_H / (float)RD_HEIGHT;
     int i;
     mg_game_service();
     for (i = 0; i < drawn.nitems; i++) {
+        if (drawn.items[i].kind == RD_GI_PREVIEW) {
+            draw_preview(drawn.items[i].arg, drawn.items[i].a);
+        }
+    }
+    for (i = 0; i < drawn.nitems; i++) {
         const RD_GAME_ITEM* it = &drawn.items[i];
-        mg_game_item(it, view_x0 + (it->x - game_x0) * view_w / game_w, it->y * k, it->h * k);
+        if (it->kind != RD_GI_PREVIEW) {
+            mg_game_item(it, view_x0 + (it->x - game_x0) * view_w / game_w, it->y * k, it->h * k);
+        }
     }
     mg_game_flush();
 }
@@ -5518,6 +5670,7 @@ static int render_main(SceSize args, void* argp) {
             boot_tex = boot_bar_tex = 0;
         }
         t0 = now_us();
+        pics_service();
         v = vf[render_no & 1];
         render_no++;
         drawing_frame = v->frame_no;

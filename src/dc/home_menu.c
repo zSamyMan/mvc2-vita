@@ -49,6 +49,7 @@ void option_key_move( OPTION_WORK *ow, Uint16 side ) ;
 #if defined( HOST_PORT ) && defined( __vita__ )
 extern void host_key_set( void ) ;
 extern void host_key_move( OPTION_WORK *ow ) ;
+extern void host_disp_move( OPTION_WORK *ow ) ;
 #endif
 int lr_select( Uint16 sw, int no, int max, int mode ) ;
 int ud_select_loop( Uint16 sw, int no, int max ) ;
@@ -801,6 +802,10 @@ void option_adjust( OPTION_WORK *ow )
 {
 	Uint16 sw ;
 
+#if defined( HOST_PORT ) && defined( __vita__ )
+	host_disp_move( ow ) ;	/* the port's page: ASPECT RATIO, DISPLAY FILTERS (ports/port/game/display_glue.c) */
+	return ;
+#endif
 	sw = menu_sw_get( 3 ) ;
 	switch( Sys->routine_2 ){
 	case 0 :
