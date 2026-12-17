@@ -260,7 +260,7 @@ static void stage_obj_set( void )
 	Sint32 k, no ;
 #ifdef HOST_PORT
 	/* the objects take models from the stage's POL by fixed places: a replaced stage (a mod) with fewer models
-	   than the disc's has none of them, as the mods' own program does (ports/MODS.md). Its models are drawn with
+	   than the disc's has none of them, as the mods' own program does (ports/MODS.md); neither has one with more. Its models are drawn with
 	   no face culling (the port's nl_obj.c, weak: a stage tool's conversion has sides mirrored with their culling
 	   as it was) */
 	extern void host_stage_nocull( const void *obj_file ) ;
@@ -268,7 +268,15 @@ static void stage_obj_set( void )
 	static const Uint8 obj_cnt_disc[STAGE_MAX] = { 15, 16, 49, 37, 37, 25, 23, 18, 91, 21, 16, 83, 37, 39, 25, 25, 26 } ;
 
 	if( host_stage_nocull ) host_stage_nocull( obj_stg->cnt < obj_cnt_disc[stage_no] ? ( const void * )obj_stg : NULL ) ;
-	if( obj_stg->cnt < obj_cnt_disc[stage_no] ){
+	/* the objects only with the disc's count of models: a stage made for another place (MK2's The Tower, 83
+	   models for the Training Room's objects, put beside STG0D's 39) had its objects read models of another
+	   layout, and the game crashed */
+	if( obj_stg->cnt != obj_cnt_disc[stage_no] ){
+		if( obj_stg->cnt > obj_cnt_disc[stage_no] ){
+			extern void host_log( const char *fmt, ... ) ;
+			host_log( "stages: STG%02X's stage has %d models, the place's %d: made for another place, its objects left out",
+				stage_no, obj_stg->cnt, obj_cnt_disc[stage_no] ) ;
+		}
 		stage_work.set_cnt ++ ;
 		return ;
 	}

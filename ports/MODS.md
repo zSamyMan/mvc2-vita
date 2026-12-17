@@ -180,6 +180,10 @@ game's reads only.
    disc's own names keep the old room. MvC1 Onslaughts World (TEX to 0x0cda4000 exactly, 83 models: the Training
    Room's count, its objects run) goes only at 0B: v5.0 installed there (fought in the emulator, 60 fps, no EFKY
    guard note); v5.1 (made for the mod program's emptied objects) left out.
+   **Objects only with the disc's model count (2026-12-17)**: MK2 The Tower (83 models, made for the Training Room)
+   put beside STG0D (39) crashed the console and the PC guest (obj_uv_next reading past the models: the old guard only
+   left the objects out with fewer models). src/stage.c now runs a place's objects only when the POL has exactly the
+   disc's count, and logs "made for another place" when it has more. Tested at slot 01: 60 fps, no crash.
 3. WIDE check of every modded stage of the pack (pictures at both ends, stage 00 included), fixes where needed.
 4. Online REMATCH checked between two real consoles (guest against guest done in phase 2) (its state is already a rollback region; the fingerprint of phase 2
    makes both sides' `mods_on()` the same).
