@@ -58,6 +58,8 @@ enum {
 
 /* the host's (plain numbers only: the game's program shares no data with it) */
 void host_trophy_unlock(int id);
+/* the six fighters' numbers (pl_type), each frame of a fight: whether a mod changes one's fight data */
+void host_trophy_fighters(const int* types, int n);
 void host_trophy_point(int side, int failed);       /* the first point: 0 a fight starts, 1 he left or fell */
 void host_trophy_point_won(int side);               /* the side won the fight by KOs */
 void host_trophy_assist_used(int side);             /* an assist called, or the partners in a team hyper combo */

@@ -12,8 +12,8 @@
  * the guest's READY once it has it whole, the host's GO (again until GO_ACK); then both start the session
  * (net_session.c), whose GekkoNet messages (P_GEKKO, net_gekko.c) come through here.
  *
- * A room is refused unless both have the same PRESET, ASPECT_RATIO and build (the guest sees why in the list, the
- * host checks again). The thread answers as packets come, so a round trip never waits for the game's frame; the
+ * A room is refused unless both have the same PRESET, ASPECT_RATIO, build, mods (dc_mods.c's fingerprint: the files'
+ * names, sizes and contents, the stages added) and REMATCH (the guest sees why in the list, the host checks again). The thread answers as packets come, so a round trip never waits for the game's frame; the
  * receive never blocks (a blocking PDP receive with a timeout hung the thread), 1 ms of sleep when nothing came.
  */
 
@@ -34,6 +34,7 @@
 #include "net_link.h"
 #include "net_proto.h"
 #include "net_room.h"
+#include "mods_hooks.h"
 #include "net_session.h"
 #include "vita_file.h"
 #ifdef MVC2_PC_GUEST
@@ -52,6 +53,9 @@ typedef NET_HEAD HEAD;
 typedef struct {
     HEAD h;
     char preset[16], aspect[16], build[24], name[32];
+    uint32_t mods;          /* the mods' fingerprint (dc_mods.c; 0: none, MODS OFF or the folder empty) */
+    uint16_t mods_files;
+    uint8_t rematch, pad;   /* VITA CONFIG.'s REMATCH */
 } HELLO;   /* P_BEACON and P_JOIN */
 
 typedef struct {
@@ -99,6 +103,12 @@ static void hello(HELLO* p, int type) {
     snprintf(p->aspect, sizeof p->aspect, "%s", v != NULL ? v : "WIDE");
     snprintf(p->build, sizeof p->build, "%s", BUILD);
     snprintf(p->name, sizeof p->name, "%s", view.self);
+    {
+        int files = 0;
+        p->mods = dc_mods_fingerprint(&files);
+        p->mods_files = (uint16_t)files;
+        p->rematch = (uint8_t)(host_rematch_on() != 0);
+    }
 }
 
 /* why the other console's HELLO can't play with this one ("" when it can): criterion 1, and the same build */
@@ -116,6 +126,12 @@ static void mismatch(const HELLO* other, char* why, int n) {
         snprintf(why, n, "PRESET: %.15s there, %s here", other->preset, me.preset);
     } else if (strncmp(me.aspect, other->aspect, sizeof me.aspect) != 0) {
         snprintf(why, n, "ASPECT RATIO: %.15s there, %s here", other->aspect, me.aspect);
+    } else if (me.mods_files != other->mods_files) {
+        snprintf(why, n, "MODS: %u files there, %u here", other->mods_files, me.mods_files);
+    } else if (me.mods != other->mods) {
+        snprintf(why, n, "MODS: the files differ");
+    } else if (me.rematch != other->rematch) {
+        snprintf(why, n, "REMATCH: %s there, %s here", other->rematch ? "ON" : "OFF", me.rematch ? "ON" : "OFF");
     }
 }
 

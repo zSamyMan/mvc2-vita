@@ -2,6 +2,9 @@
   , and a debug print of the free texture memory. */
 #include "player.h"
 #include "select.h"
+#ifdef HOST_PORT
+#include "mods_hooks.h"
+#endif
 
 extern Sint8 sel_color_get( PLAYER_WORK *pl_w, PLAYER_WORK *tw, Sint16 sw ) ;
 
@@ -95,6 +98,20 @@ void stage_decide( void )
 #endif
 #ifdef HOST_PORT
 	{ extern void port_dbg_stage_apply( void ) ; port_dbg_stage_apply() ; }	/* the debug menu's stage, if set */
+	/* the arcade (and the score attack): a place with stages added (mods/stages) gives the disc's or one of them at
+	   random, by the host's chance (the game's own nlRand keeps the disc's sequence); never the boss's stage */
+	if( host_stages && ( Sys->home_mode == HOME_ARCADE || Sys->home_mode == HOME_SCORE ) ){
+		HOST_STAGES *st = host_stages() ;
+		int n = stage_no != 8 ? stage_extras( stage_no ) : 0 ;
+
+		st->load_place = ( Uint8 )stage_no ;
+		st->load_stage = n && host_stage_random ? ( Uint8 )host_stage_random( n + 1 ) : 0 ;
+		if( st->load_stage ){
+			extern void host_log( const char *fmt, ... ) ;
+			host_log( "stages: the arcade's STG%02X, its stage %d, %s", stage_no, st->load_stage,
+				host_stage_name( stage_no, st->load_stage ) ) ;
+		}
+	}
 #endif
 }
 

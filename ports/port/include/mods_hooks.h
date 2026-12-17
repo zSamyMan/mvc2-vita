@@ -9,7 +9,8 @@
  *
  * The stages added (mods/stages/<a folder each>: a stage's STG..POL.BIN and STG..TEX.BIN, its thumb.png) each take
  * one of the disc's 17 stages' places, beside it: on VERSUS' stage select L and R (A1 and A2) go through the place's stages
- * (its picture and name shown), and the one chosen is read in the disc's file's stead.
+ * (its picture and name shown), and the one chosen is read in the disc's file's stead; the arcade picks the disc's
+ * or one of them at random (sel_decide.c).
  */
 
 #ifndef MODS_HOOKS_H
@@ -53,6 +54,8 @@ HOST_STAGES* host_stages(void);
    its chosen stage's */
 void host_stage_pics_unpacked(void* base);
 void host_stage_pic(int place, void* base);
+/* 0 to n - 1 by the host's chance (the arcade's pick among a place's stages: the game's nlRand left as the disc's) */
+int host_stage_random(int n);
 
 #pragma weak host_mods_on
 #pragma weak host_rematch
@@ -61,6 +64,7 @@ void host_stage_pic(int place, void* base);
 #pragma weak host_stages
 #pragma weak host_stage_pics_unpacked
 #pragma weak host_stage_pic
+#pragma weak host_stage_random
 #pragma weak host_mods_files
 #pragma weak host_rematch_on
 static inline int mods_on(void) {
@@ -74,10 +78,10 @@ static inline int mods_shown(void) {
 static inline int stage_extras(int place) {
     return host_stage_extras != 0 && place >= 0 && place < STAGE_PLACES ? host_stage_extras(place) : 0;
 }
-/* REMATCH and the wins added up: not in a network session yet (the two consoles' settings not compared: ports/MODS.md
-   phase 2) */
+/* REMATCH and the wins added up: in a network session too, the rooms having found both consoles' REMATCH and mods
+   the same (vita/net_room.c) */
 static inline int rematch_on(void) {
-    return host_rematch_on != 0 && host_rematch_on() && !host_net_session();
+    return host_rematch_on != 0 && host_rematch_on();
 }
 
 #endif

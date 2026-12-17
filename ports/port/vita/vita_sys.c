@@ -547,6 +547,7 @@ static const char* const debug_vars[] = { "MVC2_STAGE", "MVC2_BOSS", "MVC2_TEST"
 #ifdef MVC2_PC_GUEST
                                            "MVC2_CONTROL",      /* the emulator's pictures, for the tests */
                                            "MVC2_SHOT", "MVC2_SHOT_SOFT", "MVC2_GPU_TL",    /* rd_soft's pictures of listed frames; models on the CPU */
+                                           "MVC2_GUEST_REMATCH",    /* its answer to REMATCH (pc_guest.c, pc-guest/convidado.env) */
 #endif
 };
 

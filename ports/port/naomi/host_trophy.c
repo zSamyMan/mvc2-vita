@@ -11,10 +11,37 @@ void vita_trophy_unlock(int id) __attribute__((weak));
 void vita_trophy_roster(unsigned lo, unsigned hi) __attribute__((weak));
 int vita_net_active(void) __attribute__((weak));        /* an AdHoc session (vita/net_session.c) */
 
+int dc_mods_fight_char(int pl_type) __attribute__((weak));  /* port/dc/dc_mods.c: a fighter's fight data modded */
+
 static unsigned asked;          /* the trophies already asked for this run */
+
+/* the trophies a fight's data can change (ports/MODS.md, "Trophies"): not given while a fighter whose fight data a
+   mod changes is in the fight (the arcade's ending and roster: the last fight's team, the same all the way) */
+#define FIGHT_TROPHIES (1u << TR_FIRST_WIN | 1u << TR_AIR_RAVE | 1u << TR_POINT_ONLY | 1u << TR_ASSIST_LAUNCH | \
+                        1u << TR_DOUBLE_SHINKU | 1u << TR_COMBO_50 | 1u << TR_COMPLETE | 1u << TR_ACTIVE_RESERVE | \
+                        1u << TR_HYPER_FINISH | 1u << TR_ROSTER)
+static int fight_modded;
+
+void host_trophy_fighters(const int* types, int n) {
+    int i, m = 0;
+    if (!dc_mods_fight_char) {
+        return;
+    }
+    for (i = 0; i < n && !m; i++) {
+        m = dc_mods_fight_char(types[i]);
+    }
+    if (m != fight_modded) {
+        fight_modded = m;
+        host_log("trophies: %s", m ? "a fighter's fight data is a mod's: the fights' outcome trophies off in this fight"
+                                   : "no fighter's fight data modded: every trophy on");
+    }
+}
 
 void host_trophy_unlock(int id) {
     if (id <= TR_PLATINUM || id >= TROPHIES || (asked & 1u << id) != 0) {
+        return;
+    }
+    if (fight_modded && (FIGHT_TROPHIES & 1u << id) != 0) {
         return;
     }
     if (vita_net_active && vita_net_active()) {
@@ -187,7 +214,7 @@ void host_trophy_hit(int side, int total, int at, int at_team_no, int dm, int dm
 }
 
 void host_trophy_roster(unsigned lo, unsigned hi) {
-    if (vita_trophy_roster) {
+    if (vita_trophy_roster && !fight_modded) {
         vita_trophy_roster(lo, hi);
     }
 }

@@ -150,7 +150,10 @@ void trophy_frame( void )
 	VS_SYS_WORK *vs = &vs_sys_work ;
 	PLAYER_WORK *w ;
 	int side, i ;
+	int types[6] ;
 
+	for( i = 0 ; i < 6 ; i ++ ) types[i] = pl_work[i].pl_type ;
+	host_trophy_fighters( types, 6 ) ;	/* a mod's fight data: some trophies off (ports/MODS.md) */
 	for( side = 0 ; side < 2 ; side ++ ){
 		if( vs->vs_st == VS_FIGHT ){
 			for( i = 0 ; i < 3 ; i ++ ){

@@ -79,6 +79,11 @@ const char* dc_disc_missing(const char* dir) {
 static void cache_start(void);
 #endif
 
+/* the disc's own file's path (dc_mods.c compares a fighter's mod with it) */
+void dc_gd_disc_file(char* out, size_t n, const char* name) {
+    dc_disc_path(out, n, root, name, buckets);
+}
+
 /* where the game's file is read from: its mod (dc_mods.c) when there is one, else the disc's. Only for the game's
    reads: the disc check, the listing and the port's own menus' pictures keep the disc's */
 static void game_path(char* out, size_t n, const char* name) {
@@ -1198,6 +1203,7 @@ static int cache_main(SceSize args, void* argp) {
         }
         host_log("gd: %d files (%u KB, the music aside) left on the card, read ahead as the game comes to them", left, kb);
     }
+    dc_mods_digest();   /* the mods' fingerprint and kinds, now that the game's files are in: giving way as these */
     late_main();
     return 0;
 }

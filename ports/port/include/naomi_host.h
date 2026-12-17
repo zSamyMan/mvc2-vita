@@ -134,6 +134,13 @@ void dc_rematch_set(int on);  /* VITA CONFIG.'s REMATCH (dc_mods.c) */
 int dc_mods_stage_listed(int i, const char** name, uint32_t* size);
 const char* dc_mods_stage_file(const char* name, char* buf);
 void dc_mods_stage_pics(void);
+/* phase 2 (ports/MODS.md): the mods' fingerprint (a CRC32 of the files' disc names, sizes and contents, the stages added's
+   places and contents: no name the user gives; 0 with none) and the number of files, made once (the gd cache thread after its reads, or the first caller,
+   which waits for it); 1 when a fighter's mod changes its fight data (PLxx_DAT's parts 5 to 13, against the disc's) */
+void dc_mods_digest(void);
+uint32_t dc_mods_fingerprint(int* files);
+int dc_mods_fight_char(int pl_type);
+void dc_gd_disc_file(char* out, size_t n, const char* name);
 const char* dc_disc_check(const char* disc_path);  /* a file missing or the wrong size, or NULL (or an image there) */
 const char* dc_disc_missing(const char* disc_path);   /* the same, the files alone (or an unfinished unpacking) */
 #define DC_UNPACK_JOURNAL "_unpack.txt"     /* in the disc's folder while its files are unpacked (dc_image.c) */

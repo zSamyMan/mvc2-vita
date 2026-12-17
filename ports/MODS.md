@@ -1,7 +1,6 @@
 # Mods on the PS Vita port (plan)
 
-Status: phases 0 and 1 done, stages added beside the disc's (1b), 2026-12-16. Next: phase 2 (the network's
-fingerprint and refusal, trophies per fight).
+Status: phases 0, 1, 1b and 2 done (2026-12-17). Next: phase 3 (WIDE check of the modded stages).
 
 ## Decisions (the user's, 2026-12-16)
 
@@ -143,8 +142,8 @@ game's reads only.
    files in the folder. Kinds (look / fight) and the fingerprint move to phase 2.
 1b. **Done (2026-12-16)**: the stages added beside the disc's (`mods/stages/<folder>`, a stage tool's zip as it
    comes: STGXXPOL.BIN, STGXXTEX.BIN, thumb.png; the place from the files' number or the folder's first two letters,
-   "01 CvS2 Concrete Rooftop Dusk"; the name from the rest). Listed once at the start, folders in name order (the
-   same numbering on every console); their files under names of their own (V01P01.BIN, V01T01.BIN) so that
+   "01 CvS2 Concrete Rooftop Dusk"; the name from the rest). Listed once at the start; their files under names of
+   their own (V01P01.BIN, V01T01.BIN) so that
    dc_gd.c's reads keep them apart from the disc's, never read at the start, read ahead when the versus opens the
    chosen one (late_read: 72 KB + 1.3 MB during the loading tunnel). VERSUS' stage select: L / R go through the
    cursor's place's stages, its picture (thumb.png, read and made the select's 128x128 RGB565 on dc_gd.c's cache
@@ -152,9 +151,27 @@ game's reads only.
    and REMATCH's pick among them too. The choices are a rollback region ("stages"); the arcade, the training and the
    title's demo read the disc's stages. Loose STG files in mods/ still replace the disc's; a loose SELSTG.BIN is not
    needed any more (the pictures come with the stages). image.jpg (the tool's own preview) is not used.
-2. Network fingerprint and the room's refusal; trophies per fight.
+2. **Done (2026-12-17)**: `dc_mods_digest` (dc_mods.c, on dc_gd.c's cache thread once its reads are done, giving way
+   to the game's: 34 files, 22 MB, in 0.3 s in the emulator; the rooms' thread makes it itself if asked first): a
+   CRC32 of the names, sizes and contents, the stages added's names and places. The rooms' HELLO carries it, the
+   number of files and REMATCH (NET_VERSION 12); a difference is refused with "MODS: N files there, M here", "MODS:
+   the files differ" or "REMATCH: ON there, OFF here". REMATCH is on in network sessions too (tested guest against
+   guest: both kept, the same stage added on both, no desync). A PLxx_DAT whose parts 5 to 13 differ from the
+   disc's (read: the header and those parts, ~40 KB) makes its fighter's fights give none of the outcome trophies
+   (host_trophy.c, `host_trophy_fighters` from trophy_glue.c's trophy_frame); its looks (parts 0 to 4) keep them.
+   The arcade (and the score attack) gives a place's disc stage or one added, at random by the host's own chance
+   (sel_decide.c's stage_decide; never the boss's 08). The PC guest's env is pc-guest/convidado.env
+   (`./convidado.sh env KEY=VALUE`; MODS=ON copies GUEST_MODS_FROM; MVC2_GUEST_REMATCH KEEP / CHANGE / WAIT / RANDOM).
+   **Since (the user's, 2026-12-17)**: no name the user gives counts. A stage added's slot is an empty text file
+   named by it in its folder (`03.txt` or `STG03.txt`; only its name is read), else its files' number (STG03POL.BIN);
+   the folder's name is free (only the name shown; a leading "03 " left out of it). A place's stages are numbered by
+   their contents (their POL's CRC32, read on the cache thread as it lists: a few KB to 150 KB each), and the
+   fingerprint has the loose files' disc names, sizes and contents and the stages' places and contents, never the
+   folders' names (checked: two folders renamed, the same order and fingerprint). The files' names inside are
+   V<place>P<stage listed>.BIN. Lighting, fog, background colour, objects and music are the slot's (src/stage.c's
+   stage_set by `stage_no`): a stage added gets those of the place it is put in.
 3. WIDE check of every modded stage of the pack (pictures at both ends, stage 00 included), fixes where needed.
-4. Online REMATCH checked between two consoles (its state is already a rollback region; the fingerprint of phase 2
+4. Online REMATCH checked between two real consoles (guest against guest done in phase 2) (its state is already a rollback region; the fingerprint of phase 2
    makes both sides' `mods_on()` the same).
 
 ## Stage pictures (phase 0, WIDE)

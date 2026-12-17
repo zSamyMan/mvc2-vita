@@ -24,6 +24,7 @@
 #include "net_room.h"
 #include "net_session.h"
 #include "pc_guest.h"
+#include "mods_hooks.h"
 
 int vita_net_delay(void);       /* net_session.c */
 extern int net_online_first;    /* net_online.c */
@@ -548,6 +549,36 @@ static unsigned select_pad(void) {
     return sw;
 }
 
+/* ---- REMATCH's question (src/vs_sys.c): MVC2_GUEST_REMATCH in the guest's env.txt (pc-guest/convidado.env):
+   KEEP (A1), CHANGE (A2), WAIT (no answer: the 10 s run out, CHANGE TEAM) or RANDOM (the default: one of the three),
+   after half a second to three seconds ---- */
+
+static unsigned rematch_pad(void) {
+    static int was, wait;
+    static unsigned answer;
+    int asking = host_rematch && host_rematch()->asking;
+    if (!asking) {
+        was = 0;
+        return 0;
+    }
+    if (!was) {
+        const char* v = getenv("MVC2_GUEST_REMATCH");
+        int k = v == NULL ? 3 : strcasecmp(v, "KEEP") == 0 ? 0 : strcasecmp(v, "CHANGE") == 0 ? 1 : strcasecmp(v, "WAIT") == 0 ? 2 : 3;
+        if (k == 3) {
+            k = pick(3);
+        }
+        answer = k == 0 ? A1 : k == 1 ? A2 : 0;
+        wait = 30 + pick(150);
+        was = 1;
+        host_log("guest: REMATCH asked: %s", k == 0 ? "KEEP TEAM" : k == 1 ? "CHANGE TEAM" : "no answer");
+    }
+    if (wait > 0) {
+        wait--;
+        return 0;
+    }
+    return answer;
+}
+
 /* ---- the pad ---- */
 
 static struct {
@@ -806,6 +837,11 @@ void pc_guest_pad(uint32_t* player1, uint32_t* player2) {
     if (net_test[4] > 0 && frame == (unsigned)net_test[4]) {
         net_session_end("the test is over");
     }
+    if (host_rematch && host_rematch()->asking) {
+        *player1 = rematch_pad();
+        return;
+    }
+    rematch_pad();
     if (selecting) {
         fought = 0;
         /* the stage (step 2) is the host's to choose */

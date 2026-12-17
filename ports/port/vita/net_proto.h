@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define NET_MAGIC 0x4e32564du      /* "MV2N" */
-#define NET_VERSION 11      /* 11: the session's frames are GekkoNet's (P_GEKKO) */
+#define NET_VERSION 12      /* 12: the rooms compare the mods and REMATCH; 11: the session's frames are GekkoNet's */
 
 enum {
     P_BEACON = 1, P_JOIN, P_ACCEPT, P_REFUSE, P_PING, P_PONG, P_LEAVE,

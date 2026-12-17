@@ -602,8 +602,8 @@ static int rematch_ask( void )
 	for( side = 0 ; side < 2 ; side ++ ){
 		i = side * 80 ;
 		STrPrint( i + 34, 52, 11, "%dP", side + 1 ) ;
-		if( rm->answer[side] != 2 ) STrPrint( i + 12, 64, rm->answer[side] ? 19 : 21, "KEEP TEAM   (A1)" ) ;
-		if( rm->answer[side] != 1 ) STrPrint( i + 12, 72, rm->answer[side] ? 19 : 21, "CHANGE TEAM (A2)" ) ;
+		if( rm->answer[side] != 2 ) STrPrint( i + 12, 64, rm->answer[side] ? 19 : 21, "KEEP TEAM   (L)" ) ;
+		if( rm->answer[side] != 1 ) STrPrint( i + 12, 72, rm->answer[side] ? 19 : 21, "CHANGE TEAM (R)" ) ;
 	}
 	STrPrint( 77, 88, 11, "%2d", ( rm->timer + 59 ) / 60 ) ;
 	if( ( !rm->answer[0] || !rm->answer[1] ) && rm->timer ) return 1 ;

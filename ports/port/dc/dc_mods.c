@@ -26,6 +26,8 @@
 #include <ctype.h>
 #include <stdint.h>
 #include <sys/stat.h>
+#include <time.h>
+#include <pthread.h>
 #ifdef __vita__
 #include <psp2/io/dirent.h>
 #include <psp2/io/stat.h>
@@ -35,8 +37,8 @@
 
 #include "naomi_host.h"
 #include "mods_hooks.h"
-#ifdef __vita__
 #include <zlib.h>
+#ifdef __vita__
 #include <psp2/kernel/processmgr.h>
 #include "../vita/vita_file.h"
 #endif
@@ -64,6 +66,11 @@ typedef struct {
     char name[28];          /* shown on the select: upper case, the game's letters */
     char* thumb;            /* thumb.png's path, or NULL */
     uint16_t* pic;          /* the select's picture once read */
+    char* pol;              /* its two files' paths and sizes */
+    uint32_t pol_size, tex_size;
+    uint32_t sum[2];        /* its POL's and TEX's contents' CRC32 (the fingerprint) */
+    uint32_t key;           /* its place's order: its POL's CRC32 (read on the cache thread), the same on every console */
+    char* folder;           /* the last tie-break only */
 } EXTRA;
 static EXTRA extras[EXTRAS_MOST];
 static int nextras;
@@ -176,6 +183,18 @@ static int place_at(const char* c) {
     return v < STAGE_PLACES ? v : -1;
 }
 
+/* the slot's file: "03.txt" or "STG03.txt" (any case), its name the place; -1 otherwise */
+static int slot_txt(const char* e) {
+    size_t len = strlen(e);
+    if (len == 6 && strcasecmp(e + 2, ".TXT") == 0) {
+        return place_at(e);
+    }
+    if (len == 9 && strncasecmp(e, "STG", 3) == 0 && strcasecmp(e + 5, ".TXT") == 0) {
+        return place_at(e + 3);
+    }
+    return -1;
+}
+
 /* STG??POL.BIN or STG??TEX.BIN (any case): 'P' or 'T', the place in *place (-1 for XX) */
 static int stage_file(const char* e, int* place) {
     if (strlen(e) != 12 || strncasecmp(e, "STG", 3) != 0 || strcasecmp(e + 8, ".BIN") != 0) {
@@ -192,7 +211,7 @@ static int stage_file(const char* e, int* place) {
 static void stage_folder(const char* dir, const char* folder) {
     char path[1100], pol[1200] = "", tex[1200] = "", thumb[1200] = "", n[16], name[28];
     uint32_t pol_size = 0, tex_size = 0;
-    int place = -1, k, at = 0;
+    int place = -1, slot = -1, k, at = 0;
     const char* why = NULL;
     EXTRA* x;
     snprintf(path, sizeof path, "%s/%s", dir, folder);
@@ -213,6 +232,8 @@ static void stage_folder(const char* dir, const char* folder) {
                 }
             } else if (strcasecmp(ent.d_name, "thumb.png") == 0) {
                 snprintf(thumb, sizeof thumb, "%s/%s", path, ent.d_name);
+            } else if (!SCE_S_ISDIR(ent.d_stat.st_mode) && slot_txt(ent.d_name) >= 0) {
+                slot = slot_txt(ent.d_name);
             }
         }
         sceIoDclose(d);
@@ -240,26 +261,25 @@ static void stage_folder(const char* dir, const char* folder) {
                 }
             } else if (strcasecmp(e->d_name, "thumb.png") == 0) {
                 snprintf(thumb, sizeof thumb, "%s", f);
+            } else if (slot_txt(e->d_name) >= 0) {
+                slot = slot_txt(e->d_name);
             }
         }
         closedir(d);
     }
 #endif
-    /* the place: the files' number, else the folder's first two letters ("03 ...", "STG03 ...") */
-    if (place < 0) {
-        const char* c = strncasecmp(folder, "STG", 3) == 0 ? folder + 3 : folder;
-        if ((place = place_at(c)) >= 0) {
-            at = (int)(c - folder) + 2;
-        }
-    } else if (place_at(folder) == place) {
-        at = 2;
-    } else if (strncasecmp(folder, "STG", 3) == 0 && place_at(folder + 3) == place) {
-        at = 5;
+    /* the place (the slot): a text file named by it ("03.txt", only its name read: nothing opened), else the files'
+       own number (STG03POL.BIN); the folder's name is the user's, only the stage's name shown */
+    if (slot >= 0) {
+        place = slot;
+    }
+    if (place >= 0 && place_at(folder) == place && folder[2] == ' ') {
+        at = 2;     /* "03 Name": the number not in the name shown */
     }
     if (pol[0] == 0 || tex[0] == 0) {
         why = "no STG..POL.BIN and STG..TEX.BIN in it";
     } else if (place < 0) {
-        why = "no place: name the folder with the stage it goes beside first (\"03 Name\", 00 to 10)";
+        why = "no slot: put in it a text file named by the stage it goes beside (03.txt, 00 to 10)";
     } else if (pol_size == 0 || tex_size == 0) {
         why = "empty";
     } else if (pol_size > room_for("STG00POL.BIN") || tex_size > room_for("STG00TEX.BIN")) {
@@ -284,18 +304,22 @@ static void stage_folder(const char* dir, const char* folder) {
     snprintf(x->name, sizeof x->name, "%s", name[0] ? name : folder);
     x->thumb = thumb[0] ? strdup(thumb) : NULL;
     x->pic = NULL;
+    x->pol = strdup(pol);
+    x->pol_size = pol_size, x->tex_size = tex_size, x->key = 0;
+    x->folder = strdup(folder);
     k = ++place_n[place];
     place_of[place][k - 1] = (unsigned char)nextras;
-    snprintf(n, sizeof n, "V%02XP%02X.BIN", place, k);
+    /* its files under names of the stage's own (V03P05.BIN: place 03, the 5th stage listed): the place's order is
+       made later, by the files' contents (dc_mods_stage_order) */
+    snprintf(n, sizeof n, "V%02XP%02X.BIN", place, nextras + 1);
     add_as(n, pol, pol_size);
-    snprintf(n, sizeof n, "V%02XT%02X.BIN", place, k);
+    snprintf(n, sizeof n, "V%02XT%02X.BIN", place, nextras + 1);
     add_as(n, tex, tex_size);
-    host_log("mods: stage %s beside STG%02X (its stage %d)%s", x->name, place, k, x->thumb ? "" : ", no thumb.png");
+    host_log("mods: stage %s beside STG%02X%s", x->name, place, x->thumb ? "" : ", no thumb.png");
     nextras++;
 }
 
-/* mods/stages: each folder a stage, in the order of their names (the same on every console, whatever order the
-   card lists them in: a network session's two must number them alike) */
+/* mods/stages: each folder a stage (listed in their names' order; the place's order is the contents', made later) */
 static int by_folder(const void* a, const void* b) {
     return strcasecmp(*(char* const*)a, *(char* const*)b);
 }
@@ -537,7 +561,7 @@ const char* dc_mods_stage_file(const char* name, char* buf) {
     if (strncmp(name + 5, "POL", 3) != 0 && strncmp(name + 5, "TEX", 3) != 0) {
         return name;
     }
-    snprintf(buf, 16, "V%02X%c%02X.BIN", p, name[5], stages.load_stage);   /* STG03TEX.BIN -> V03T01.BIN */
+    snprintf(buf, 16, "V%02X%c%02X.BIN", p, name[5], place_of[p][stages.load_stage - 1] + 1);   /* STG03TEX.BIN -> V03T05.BIN */
     return buf;
 }
 
@@ -656,7 +680,49 @@ static uint16_t* png_pic(const uint8_t* d, size_t len) {
 #endif
 
 /* the stages' pictures, read on dc_gd.c's cache thread before its own reads (giving way to the game's) */
+/* each place's stages in an order of their contents (their POL's CRC32, then the textures' size, the folder's name
+   last): the same numbers on two consoles whatever their folders are named, for a network session's choices */
+static int by_contents(const void* a, const void* b) {
+    const EXTRA *x = &extras[*(const unsigned char*)a], *y = &extras[*(const unsigned char*)b];
+    if (x->key != y->key) {
+        return x->key < y->key ? -1 : 1;
+    }
+    if (x->tex_size != y->tex_size) {
+        return x->tex_size < y->tex_size ? -1 : 1;
+    }
+    return strcasecmp(x->folder, y->folder);
+}
+
+static void stage_order(void) {
+    static int ordered;
+    int i, p;
+    if (ordered++) {
+        return;
+    }
+    for (i = 0; i < nextras; i++) {
+#ifdef __vita__
+        size_t n = 0;
+        uint8_t* d;
+        dc_gd_bg_wait();
+        if ((d = vita_read_whole(extras[i].pol, &n)) != NULL) {
+            extras[i].key = (uint32_t)crc32(crc32(0L, Z_NULL, 0), d, (uInt)n);
+            free(d);
+        }
+#endif
+    }
+    for (p = 0; p < STAGE_PLACES; p++) {
+        qsort(place_of[p], place_n[p], 1, by_contents);
+        for (i = 0; i < place_n[p]; i++) {
+            const EXTRA* x = &extras[place_of[p][i]];
+            host_log("mods: STG%02X's stage %d: %s (stages/%s)", p, i + 1, x->name, x->folder);
+        }
+    }
+    __sync_synchronize();
+}
+
 void dc_mods_stage_pics(void) {
+    stage_order();
+    {
 #ifdef __vita__
     int i, got = 0;
     uint64_t t0 = sceKernelGetProcessTimeWide();
@@ -681,6 +747,7 @@ void dc_mods_stage_pics(void) {
         host_log("mods: %d of the stages' pictures in %.1f ms", got, (sceKernelGetProcessTimeWide() - t0) / 1000.0);
     }
 #endif
+}
 }
 
 int host_stage_extras(int place) {
@@ -724,4 +791,195 @@ void host_stage_pics_unpacked(void* base) {
         pic_disc[p] = NULL;     /* the disc's, unpacked again */
         host_stage_pic(p, base);
     }
+}
+
+/* 0 to n - 1: a small generator of the host's, seeded by the clock at its first use (the game's nlRand untouched) */
+int host_stage_random(int n) {
+    static uint32_t x;
+    if (n <= 1) {
+        return 0;
+    }
+    if (x == 0) {
+#ifdef __vita__
+        x = (uint32_t)sceKernelGetProcessTimeWide() | 1;
+#else
+        x = (uint32_t)time(NULL) | 1;
+#endif
+    }
+    x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+    return (int)(x % (uint32_t)n);
+}
+
+/* phase 2: the fingerprint the network's rooms compare, and the fighters whose fight data a mod changes (trophies) */
+static pthread_mutex_t digest_lock = PTHREAD_MUTEX_INITIALIZER;
+static volatile int digest_made;
+static uint32_t digest_crc;
+static uint32_t fight_chars[2];     /* by the fighter's number (PLxx_DAT's xx), 64 bits */
+
+#define DIGEST_PIECE (256 * 1024)
+
+static FILE* open_read(const char* path) {
+#ifdef __vita__
+    return vita_fopen_read(path);
+#else
+    return fopen(path, "rb");
+#endif
+}
+
+/* a file's contents into crc, in pieces (one request each), giving way to the game's reads before each */
+static int crc_file(const char* path, uint32_t size, uLong* crc, uint8_t* buf) {
+    FILE* f = open_read(path);
+    uint32_t done = 0;
+    if (f == NULL) {
+        return 0;
+    }
+    while (done < size) {
+        uint32_t n = size - done < DIGEST_PIECE ? size - done : DIGEST_PIECE;
+        dc_gd_bg_wait();
+        if (fread(buf, 1, n, f) != n) {
+            break;
+        }
+        *crc = crc32(*crc, buf, n);
+        done += n;
+    }
+    fclose(f);
+    return done == size;
+}
+
+/* a PLxx_DAT's fight parts (5 to 13: animation scripts, boxes, damage, the computer's play; 0 to 4 are its looks)
+   from the file's end part: the header's 16 offsets, then from part 5's start to the end */
+static uint8_t* fight_parts(const char* path, uint32_t size, uint32_t* len) {
+    FILE* f = open_read(path);
+    uint32_t head[16], from = 0;
+    uint8_t* p = NULL;
+    int i;
+    *len = 0;
+    if (f == NULL) {
+        return NULL;
+    }
+    if (fread(head, 1, sizeof head, f) == sizeof head) {
+        for (i = 5; i < 14 && from == 0; i++) {
+            from = head[i];
+        }
+        if (from >= sizeof head && from < size && (p = malloc(size - from + sizeof head)) != NULL) {
+            memcpy(p, head + 5, 9 * 4);     /* the parts' places too (their sizes) */
+            dc_gd_bg_wait();
+            if (fseek(f, (long)from, SEEK_SET) != 0 || fread(p + 36, 1, size - from, f) != size - from) {
+                free(p), p = NULL;
+            } else {
+                *len = size - from + 36;
+            }
+        }
+    }
+    fclose(f);
+    return p;
+}
+
+static int fight_changed(const MOD_FILE* m) {
+    char disc[1024];
+    uint32_t a, b;
+    uint8_t *pa, *pb;
+    int changed;
+    struct stat st;
+    dc_gd_disc_file(disc, sizeof disc, m->name);
+    if (stat(disc, &st) != 0) {
+        return 1;   /* no disc file to compare with: counted as changing the fight */
+    }
+    pa = fight_parts(m->path, m->size, &a);
+    pb = fight_parts(disc, (uint32_t)st.st_size, &b);
+    changed = pa == NULL || pb == NULL || a != b || memcmp(pa, pb, a) != 0;
+    free(pa), free(pb);
+    return changed;
+}
+
+void dc_mods_digest(void) {
+    uLong crc;
+    uint8_t* buf;
+    uint64_t t0;
+    int i, fights = 0;
+    pthread_mutex_lock(&digest_lock);
+    if (digest_made || nmods == 0) {
+        digest_made = 1;
+        pthread_mutex_unlock(&digest_lock);
+        return;
+    }
+#ifdef __vita__
+    t0 = sceKernelGetProcessTimeWide();
+#else
+    t0 = 0;
+#endif
+    stage_order();     /* made already by the cache thread, as it lists */
+    crc = crc32(0L, Z_NULL, 0);
+    buf = malloc(DIGEST_PIECE);
+    /* no name the user gives is in it: a file in the mods' folder by the disc's name it takes the place of, its size
+       and contents; a stage added by its place and its two files' contents, in its place's order (by contents) */
+    for (i = 0; i < nmods && buf != NULL; i++) {
+        const MOD_FILE* m = &mods[i];
+        uint32_t size = m->size;
+        int extra = m->name[0] == 'V' && strlen(m->name) == 10 ? (int)strtol(m->name + 4, NULL, 16) - 1 : -1;
+        if (extra >= 0 && extra < nextras) {
+            uLong one = crc32(0L, Z_NULL, 0);
+            if (!crc_file(m->path, m->size, &one, buf)) {
+                host_log("mods: %s could not be read for the fingerprint", m->path);
+            }
+            extras[extra].sum[m->name[3] == 'T'] = (uint32_t)one;
+            continue;
+        }
+        crc = crc32(crc, (const Bytef*)m->name, (uInt)strlen(m->name) + 1);
+        crc = crc32(crc, (const Bytef*)&size, sizeof size);
+        if (!crc_file(m->path, m->size, &crc, buf)) {
+            host_log("mods: %s could not be read for the fingerprint", m->name);
+        }
+        if (strncmp(m->name, "PL", 2) == 0 && strcmp(m->name + 4, "_DAT.BIN") == 0 && isxdigit((unsigned char)m->name[2]) &&
+            isxdigit((unsigned char)m->name[3])) {
+            int n = (int)strtol((char[]){ m->name[2], m->name[3], 0 }, NULL, 16);
+            if (n < 64 && fight_changed(m)) {
+                fight_chars[n >> 5] |= 1u << (n & 31);
+                fights++;
+                host_log("mods: %s changes the fight (its attacks, boxes, damage or the computer's play): some trophies off in its fights", m->name);
+            }
+        }
+    }
+    {
+        int p, k;
+        for (p = 0; p < STAGE_PLACES; p++) {
+            for (k = 0; k < place_n[p]; k++) {
+                const EXTRA* x = &extras[place_of[p][k]];
+                uint32_t v[3] = { (uint32_t)p, x->sum[0], x->sum[1] };
+                crc = crc32(crc, (const Bytef*)v, sizeof v);
+            }
+        }
+    }
+    free(buf);
+    digest_crc = (uint32_t)crc;
+    if (digest_crc == 0) {
+        digest_crc = 1;     /* 0 is "none" */
+    }
+    __sync_synchronize();
+    digest_made = 1;
+    pthread_mutex_unlock(&digest_lock);
+#ifdef __vita__
+    host_log("mods: fingerprint %08X of %d files (%d fighters' fight data changed), %.1f s", (unsigned)digest_crc, nmods,
+             fights, (sceKernelGetProcessTimeWide() - t0) / 1e6);
+#else
+    (void)t0;
+    host_log("mods: fingerprint %08X of %d files (%d fighters' fight data changed)", (unsigned)digest_crc, nmods, fights);
+#endif
+}
+
+uint32_t dc_mods_fingerprint(int* files) {
+    if (!digest_made) {
+        dc_mods_digest();
+    }
+    if (files != NULL) {
+        *files = nmods;
+    }
+    return nmods ? digest_crc : 0;
+}
+
+int dc_mods_fight_char(int pl_type) {
+    if (!digest_made || pl_type < 0 || pl_type >= 64) {
+        return 0;
+    }
+    return (fight_chars[pl_type >> 5] >> (pl_type & 31)) & 1;
 }
