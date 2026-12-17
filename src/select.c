@@ -300,6 +300,9 @@ static void sel_init( void )
 	Sys->routine_2 = 0 ;
 	Sys->routine_3 = 0 ;
 	Sys->exit_flag = 0 ;
+#ifdef HOST_PORT
+	if( host_stages ) host_stages()->load_stage = 0 ;	/* the disc's stages until VERSUS' select picks one added */
+#endif
 	work_init() ;
 	Palette_Init() ;
 	Texture_Init() ;
@@ -554,6 +557,60 @@ static int rematch_keep( int bit )
 }
 #endif
 
+#ifdef HOST_PORT
+/* the stages added (mods/stages, dc_mods.c): the one the fight reads at the stage chosen, the place's chosen one or
+   (the random stage, both teams kept) one of the place's at random; the disc's when it has none */
+static void stage_added_set( int random )
+{
+	HOST_STAGES *st ;
+	int n ;
+
+	if( !host_stages ) return ;
+	st = host_stages() ;
+	n = stage_extras( stage_no ) ;
+	st->load_place = ( Uint8 )stage_no ;
+	st->load_stage = !n ? 0 : random ? ( Uint8 )( nlRand() % ( n + 1 ) ) : st->choice[stage_no] ;
+	if( st->load_stage ){
+		extern void host_log( const char *fmt, ... ) ;
+		host_log( "stages: STG%02X's stage %d, %s", stage_no, st->load_stage, host_stage_name( stage_no, st->load_stage ) ) ;
+	}
+}
+
+/* L and R (A1 and A2: the menus' binding, vita/pad_map.c, in every scheme) go through the stages at the cursor's place: its picture and the stage's name with it */
+static void stage_added_move( PLAYER_WORK *pl_w )
+{
+	HOST_STAGES *st ;
+	int n = stage_extras( stage_no ) ;
+
+	if( !n || !sel_w.stage_cur || !( sel_sw_on[pl_w->pl_index] & ( KEY_A1 | KEY_A2 ) ) ) return ;
+	st = host_stages() ;
+	na_req( 1 ) ;
+	if( sel_sw_on[pl_w->pl_index] & KEY_A2 ) st->choice[stage_no] = ( Uint8 )( ( st->choice[stage_no] + 1 ) % ( n + 1 ) ) ;
+	else st->choice[stage_no] = ( Uint8 )( ( st->choice[stage_no] + n ) % ( n + 1 ) ) ;
+	host_stage_pic( stage_no, ( void * )0x0cc60000 ) ;
+	tex_req_flag = 1 ;
+	tex_req_no = 29 ;
+	{
+		extern void host_log( const char *fmt, ... ) ;
+		int c = st->choice[stage_no] ;
+
+		host_log( "stages: STG%02X shows %s", stage_no, c ? host_stage_name( stage_no, c ) : "the disc's" ) ;
+	}
+}
+
+/* the cursor's place's stage, under the pictures, when it has others */
+static void stage_added_disp( void )
+{
+	char buf[48] ;
+	int n = stage_extras( stage_no ), c, len ;
+
+	if( !n || !sel_w.stage_cur ) return ;
+	c = host_stages()->choice[stage_no] ;
+	len = sprintf( buf, "L < %s %d/%d > R", c ? host_stage_name( stage_no, c ) : "ORIGINAL", c + 1, n + 1 ) ;
+	STrPrint( ( Uint8 )( len * 3 / 2 < 80 ? 80 - len * 3 / 2 : 0 ), 108, 11, "%s", buf ) ;
+}
+#endif
+
 static int sel_stage_move( PLAYER_WORK *pl_w )
 {
 	/* the stages by the cursor, with stage 8's other look opened or not; 0 is a random one */
@@ -584,6 +641,7 @@ static int sel_stage_move( PLAYER_WORK *pl_w )
 		tex_req_flag = 1 ;
 		tex_req_no = 29 ;
 		na_req( 2 ) ;
+		stage_added_set( 1 ) ;
 		{ extern void port_dbg_stage_apply( void ) ; port_dbg_stage_apply() ; }
 		return 1 ;
 	}
@@ -604,6 +662,9 @@ static int sel_stage_move( PLAYER_WORK *pl_w )
 	}
 	if( ARCADE_CLEAR ) stage_no = stage_tbl_ex[sel_w.stage_cur] ;
 	else stage_no = stage_tbl[sel_w.stage_cur] ;
+#ifdef HOST_PORT
+	stage_added_move( pl_w ) ;
+#endif
 	if( sel_sw_on[pl_w->pl_index] & ( KEY_LP | KEY_HP | KEY_LK | KEY_HK ) ){
 		na_req( 2 ) ;
 		if( !sel_w.stage_cur ){
@@ -612,6 +673,7 @@ static int sel_stage_move( PLAYER_WORK *pl_w )
 			tex_req_no = 29 ;
 		}
 #ifdef HOST_PORT
+		stage_added_set( !sel_w.stage_cur ) ;
 		{ extern void port_dbg_stage_apply( void ) ; port_dbg_stage_apply() ; }	/* the debug menu's stage, if set */
 #endif
 		return 1 ;
@@ -626,6 +688,9 @@ static void sel_stage_init( void )
 		Sys->routine_1 ++ ;
 		Sys->timer0 = 60 ;
 	}
+#ifdef HOST_PORT
+	else stage_added_disp() ;
+#endif
 }
 
 /*--------------------------------------------------------------*/

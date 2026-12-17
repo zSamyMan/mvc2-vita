@@ -510,9 +510,14 @@ static uint8_t* cache_heap;
 /* a fighter or a stage the game just asked a file of: the cache reads its other files next (a fighter's sounds,
    voices and face, a stage's textures), which the versus loads one after another; boost_kind 1 a fighter (boost_id
    its id, "0C"), 2 a stage ("01") */
-static char boost_id[3];
+static char boost_id[5];
 static volatile int boost_kind;
 static volatile unsigned boost_seq;
+
+/* a stage added's file (dc_mods.c's name of its own: V03P01.BIN, V03T01.BIN) */
+static int stage_added(const char* n) {
+    return n[0] == 'V' && strlen(n) == 10 && (n[3] == 'P' || n[3] == 'T') && strcmp(n + 6, ".BIN") == 0;
+}
 
 static void cache_boost(const char* name) {
     int kind = 0;
@@ -520,9 +525,11 @@ static void cache_boost(const char* name) {
         kind = 1, boost_id[0] = name[2], boost_id[1] = name[3];
     } else if (strncmp(name, "STG", 3) == 0 && name[3] && name[4]) {
         kind = 2, boost_id[0] = name[3], boost_id[1] = name[4];
+    } else if (stage_added(name)) {   /* kind 3: its place and stage, "0301" */
+        kind = 3, boost_id[0] = name[1], boost_id[1] = name[2], boost_id[2] = name[4], boost_id[3] = name[5];
     }
     if (kind) {
-        boost_id[2] = 0;
+        boost_id[kind == 3 ? 4 : 2] = 0;
         boost_kind = kind;
         __sync_synchronize();
         boost_seq++;
@@ -959,7 +966,10 @@ static void late_read(const char* a, const char* b, unsigned seen) {
 
 /* the boosted fighter's or stage's names: a and b (8 bytes each) */
 static void boost_names(int kind, const char* id, char* a, char* b) {
-    if (kind == 2) {
+    if (kind == 3) {    /* a stage added's two files */
+        snprintf(a, 8, "V%.2sP%.2s", id, id + 2);
+        snprintf(b, 8, "V%.2sT%.2s", id, id + 2);
+    } else if (kind == 2) {
         snprintf(a, 8, "STG%s", id);
         snprintf(b, 8, "STG%s", id);
     } else {
@@ -974,7 +984,7 @@ static void late_main(void) {
         return;
     }
     for (;;) {
-        char a[8], b[8], id[3];
+        char a[8], b[8], id[5];
         int kind;
         sceKernelDelayThread(20000);
         if (boost_seq == seen) {
@@ -1034,12 +1044,26 @@ static int cache_main(SceSize args, void* argp) {
         host_log("gd: %d files listed in %.1f s, kept in %s", nlisted, (sceKernelGetProcessTimeWide() - t0) / 1e6,
                  INDEX_NAME);
     }
+    {
+        /* the stages added (mods/stages), under names of their own: opened as the disc's are, read ahead when the
+           versus opens one (late_read), never at the start; their pictures read now, a few KB each */
+        const char* vn;
+        uint32_t vs;
+        int k;
+        for (k = 0; nlisted < LISTED_MOST && dc_mods_stage_listed(k, &vn, &vs); k++) {
+            snprintf(listed[nlisted].name, sizeof listed[0].name, "%s", vn);
+            listed[nlisted].size = vs;
+            __sync_synchronize();
+            nlisted++;
+        }
+        dc_mods_stage_pics();
+    }
     for (i = 0; i < nlisted && n < CACHE_FILES; i++) {
         const char* name = listed[i].name;
         /* not the music (read ahead by dc_adx.c: its head only, below); every fighter's data (PLxx_DAT: the select
            and the versus waited half a second to a second for each on a slow card), the demos' in the memory block,
            the others in the heap */
-        if (strncmp(name, "ADX", 3) == 0 || lsize(i) == 0 || lsize(i) > (8u << 20)) {
+        if (strncmp(name, "ADX", 3) == 0 || stage_added(name) || lsize(i) == 0 || lsize(i) > (8u << 20)) {
             continue;
         }
         snprintf(cached[n].name, sizeof cached[0].name, "%s", name);
@@ -1131,7 +1155,7 @@ static int cache_main(SceSize args, void* argp) {
                 /* the fighter or stage the game asked for: its files still on the card first, those of the list
                    and those left out of it (into the late block: a stage's textures over the budget, which the
                    game read itself, 3.4 s held up, while the list was still being read) */
-                char a[8], b[8], id[3];
+                char a[8], b[8], id[5];
                 int j, kind;
                 boost_done = boost_seq;
                 __sync_synchronize();
@@ -1410,7 +1434,9 @@ void dc_disc_op(void) {
 
 GDFS gdFsOpen(const char* fname, void* dirrec) {
     int i;
+    char added[16];
     (void)dirrec;
+    fname = dc_mods_stage_file(fname, added);   /* a stage added chosen for the fight: its own files */
     dc_disc_op();
     for (i = 0; i < GD_MAX_OPEN; i++) {
         if (files[i].f == NULL) {

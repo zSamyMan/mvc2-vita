@@ -581,7 +581,7 @@ function(mvc2_executable TARGET)
         # vitaGL before SDL's stubs, SceGxm_stub after vitaGL (a stub archive only serves what comes before it)
         target_link_libraries(${TARGET} PRIVATE mvc2_gekkonet mvc2_mbedtls vitaGL vitashark SceShaccCgExt mathneon taihen_stub SceShaccCg_stub
             SceGxm_stub SceDisplay_stub SceKernelDmacMgr_stub SceCommonDialog_stub SceAppMgr_stub stdc++
-            ${SDL_LIBS} SceCtrl_stub m)
+            ${SDL_LIBS} SceCtrl_stub m z)
         target_link_options(${TARGET} PRIVATE ${RELOC_FLAGS}
             -Wl,--wrap=__aeabi_idiv,--wrap=__aeabi_uidiv,--wrap=__aeabi_idivmod,--wrap=__aeabi_uidivmod
             # the card's calls timed (vita/io_watch.c)

@@ -129,6 +129,11 @@ void dc_mods_start(const char* disc_root);
 const char* dc_mods_path(const char* name, uint32_t* size);
 int dc_mods_count(void);
 void dc_rematch_set(int on);  /* VITA CONFIG.'s REMATCH (dc_mods.c) */
+/* the stages added (mods/stages): their files under dc_gd.c's names of their own, for its listing; the name a
+   versus' stage file is opened under; their pictures read (on dc_gd.c's cache thread) */
+int dc_mods_stage_listed(int i, const char** name, uint32_t* size);
+const char* dc_mods_stage_file(const char* name, char* buf);
+void dc_mods_stage_pics(void);
 const char* dc_disc_check(const char* disc_path);  /* a file missing or the wrong size, or NULL (or an image there) */
 const char* dc_disc_missing(const char* disc_path);   /* the same, the files alone (or an unfinished unpacking) */
 #define DC_UNPACK_JOURNAL "_unpack.txt"     /* in the disc's folder while its files are unpacked (dc_image.c) */

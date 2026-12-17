@@ -6,6 +6,10 @@
  * the folder had any. REMATCH (VITA CONFIG., its own setting, from the page's close) is what the mods' own program
  * added to VERSUS, written again here: after a match each side picks KEEP TEAM or CHANGE TEAM (both keeping, the
  * select picks the same teams by itself, on a stage not among the last ones played), and the wins add up.
+ *
+ * The stages added (mods/stages/<a folder each>: a stage's STG..POL.BIN and STG..TEX.BIN, its thumb.png) each take
+ * one of the disc's 17 stages' places, beside it: on VERSUS' stage select L and R (A1 and A2) go through the place's stages
+ * (its picture and name shown), and the one chosen is read in the disc's file's stead.
  */
 
 #ifndef MODS_HOOKS_H
@@ -35,8 +39,28 @@ typedef struct HOST_REMATCH {
 HOST_REMATCH* host_rematch(void);
 
 /* weak: the programs without the disc's layer (NAOMI) have no mods */
+/* the stages added: how many beside the disc's stage (0 to 16), a stage's name (1 on), the stage chosen for each
+   place (kept with a network session's saves) and the one the versus reads */
+#define STAGE_PLACES 17
+typedef struct HOST_STAGES {
+    unsigned char choice[STAGE_PLACES];   /* 0 the disc's, else the stage added */
+    unsigned char load_place, load_stage; /* what the fight reads: the place's file names, the stage (0 the disc's) */
+} HOST_STAGES;
+int host_stage_extras(int place);
+const char* host_stage_name(int place, int stage);
+HOST_STAGES* host_stages(void);
+/* the select's pictures unpacked (tex_load.c, at base): each place's chosen picture put in; one place's picture to
+   its chosen stage's */
+void host_stage_pics_unpacked(void* base);
+void host_stage_pic(int place, void* base);
+
 #pragma weak host_mods_on
 #pragma weak host_rematch
+#pragma weak host_stage_extras
+#pragma weak host_stage_name
+#pragma weak host_stages
+#pragma weak host_stage_pics_unpacked
+#pragma weak host_stage_pic
 #pragma weak host_mods_files
 #pragma weak host_rematch_on
 static inline int mods_on(void) {
@@ -45,6 +69,10 @@ static inline int mods_on(void) {
 /* MODS ENABLED: ON and files in the folder */
 static inline int mods_shown(void) {
     return mods_on() && host_mods_files != 0 && host_mods_files() > 0;
+}
+/* the stages added at a place (0 without the host's) */
+static inline int stage_extras(int place) {
+    return host_stage_extras != 0 && place >= 0 && place < STAGE_PLACES ? host_stage_extras(place) : 0;
 }
 /* REMATCH and the wins added up: not in a network session yet (the two consoles' settings not compared: ports/MODS.md
    phase 2) */

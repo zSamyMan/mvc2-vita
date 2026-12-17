@@ -2,6 +2,7 @@
    demo's fight. */
 #include "player.h"
 #include "trophy_hooks.h"	/* the port's: the PS Vita's trophies */
+#include "mods_hooks.h"	/* the port's: the demo's stage is the disc's */
 
 extern void pl_work_clear( void ) ;
 extern void pl_init( void ) ;
@@ -619,6 +620,9 @@ void demo_init( void )
 	Sys->play_side = 0 ;
 	Sys->cpu_level_max = 1 ;
 	Sys->home_mode = HOME_ARCADE ;
+#ifdef HOST_PORT
+	if( host_stages ) host_stages()->load_stage = 0 ;
+#endif
 	vs_sys_init() ;
 	cpu_level_init() ;
 	pl_restart() ;

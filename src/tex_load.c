@@ -4,6 +4,7 @@
 #include "player.h"
 #include "naomi.h"
 #include "load.h"
+#include "mods_hooks.h"	/* the port's: the stages added's pictures */
 
 #define SEL_OBJ		( ( OBJ_FILE * )DM00_OBJ_ADRS )	/* the model file of scene 4 */
 #define VS_OBJ		( ( OBJ_FILE * )DM06_OBJ_ADRS )	/* the model file of scene 10 */
@@ -557,6 +558,9 @@ void tex_set_select( void )
 	if( Sys->home_mode != HOME_VERSUS ) return ;
 	file_load( FILE_SELSTG, ( void * )0x0ccf8000, 0 ) ;
 	lz_unpack16( ( Sint16 * )0x0ccf8000, ( Uint16 * )0x0cc60000 ) ;
+#ifdef HOST_PORT
+	if( host_stage_pics_unpacked ) host_stage_pics_unpacked( ( void * )0x0cc60000 ) ;	/* the stages added's chosen */
+#endif
 	nlSetCommonTextureOffset( 0 ) ;
 	nlDispStripLoadTexture( 11, selstg_s_thd ) ;
 	nlSetCommonTextureOffset( 0x914 ) ;

@@ -580,6 +580,9 @@ static void attract_coin_init( void )
 	Sys->timer0 = 1800 ;
 	Sys->home_mode = HOME_ARCADE ;
 #endif
+#ifdef HOST_PORT
+	if( host_stages ) host_stages()->load_stage = 0 ;	/* the title's demo: the disc's stages */
+#endif
 	memset( &sys_work.game_timer, 0, SYS_HALF ) ;
 	memset( &vs_sys_work, 0, sizeof( vs_sys_work ) ) ;
 	Palette_Init() ;
