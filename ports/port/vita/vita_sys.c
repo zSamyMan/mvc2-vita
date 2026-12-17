@@ -11,6 +11,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -632,7 +633,17 @@ void rd_vgl_debug_on(void) __attribute__((weak));   /* rd_vgl.c */
 
 /* env.txt's lines as read at the start: DEBUG_OPTIONS turned on later (the settings menu) takes the test runs' too */
 static char names[32][64], values[32][128];
-static int env_n;
+static int env_n, env_from_new;
+
+/* env.txt's lines as read at the start (config_menu.c's rewrite keeps the test runs' MVC2_ ones: nothing read from
+   the card on the game's thread then) */
+int vita_env_boot_line(int i, const char** name, const char** value) {
+    if (i < 0 || i >= env_n) {
+        return 0;
+    }
+    *name = names[i], *value = values[i];
+    return 1;
+}
 
 /* DEBUG_OPTIONS's tools that start once: the log (and stderr's file), the software picture beside each capture */
 static void debug_tools_on(void) {
@@ -698,6 +709,20 @@ void vita_early_init(void) {
         FILE* f = fopen(VITA_DATA_DIR "env.txt", "r");
         char line[512];
         int n = 0;
+        if (f == NULL) {
+            /* no env.txt but a whole env.txt.new: the game closed while the last one was put in place (written whole,
+               the old removed, not yet renamed); without this the start took the defaults: GAME SETUP shown again,
+               MODS OFF */
+            struct stat st;
+            if (stat(VITA_DATA_DIR "env.txt.new", &st) == 0 && st.st_size > 0) {
+                if (rename(VITA_DATA_DIR "env.txt.new", VITA_DATA_DIR "env.txt") == 0) {
+                    f = fopen(VITA_DATA_DIR "env.txt", "r");
+                } else {
+                    f = fopen(VITA_DATA_DIR "env.txt.new", "r");
+                }
+                env_from_new = 1;
+            }
+        }
         while (f != NULL && fgets(line, sizeof line, f) != NULL && n < 32) {
             char* eq = strchr(line, '=');
             line[strcspn(line, "\r\n")] = 0;
@@ -737,6 +762,9 @@ void vita_early_init(void) {
         debug_tools_on();
     }
     say_built();
+    if (env_from_new) {
+        host_log("vita: env.txt was missing, its last write whole in env.txt.new: taken");
+    }
 #ifdef MVC2_VITA3K
     console_floats();
 #endif

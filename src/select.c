@@ -622,28 +622,14 @@ static int sel_stage_move( PLAYER_WORK *pl_w )
 	old = sel_w.stage_cur ;
 	max = sel_w.stage_ex_cnt + ARCADE_CLEAR + 10 ;
 #ifdef HOST_PORT
-	/* both teams kept: a stage at random, not one of the last played (as many as leave one to pick) */
+	/* both teams kept: the handicaps as they were; the stage the players' to choose, as after any match */
 	if( rematch_keep( 4 ) ){
 		HOST_REMATCH *rm = host_rematch() ;
-		int i, n, recent ;
 
-		recent = rm->recent_n < max - 2 ? rm->recent_n : max - 2 ;
-		do {
-			n = 1 + nlRand() % ( max - 1 ) ;
-			stage_no = ARCADE_CLEAR ? stage_tbl_ex[n] : stage_tbl[n] ;
-			for( i = 0 ; i < recent && rm->recent[i] != stage_no ; i ++ ) ;
-		} while( i < recent ) ;
 		rm->keep &= ~4 ;
-		{ extern void host_log( const char *fmt, ... ) ; host_log( "rematch: both teams kept, stage %d", stage_no ) ; }
-		sel_w.stage_cur = n ;
 		pl_work[0].handicap = rm->handicap[0] ;
 		pl_work[1].handicap = rm->handicap[1] ;
-		tex_req_flag = 1 ;
-		tex_req_no = 29 ;
-		na_req( 2 ) ;
-		stage_added_set( 1 ) ;
-		{ extern void port_dbg_stage_apply( void ) ; port_dbg_stage_apply() ; }
-		return 1 ;
+		{ extern void host_log( const char *fmt, ... ) ; host_log( "rematch: both teams kept, the stage to choose" ) ; }
 	}
 #endif
 	if( sel_sw_on[pl_w->pl_index] & ( KEY_UP | KEY_DOWN ) ){

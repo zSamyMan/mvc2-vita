@@ -5333,6 +5333,21 @@ void rd_vgl_menu(void (*draw)(void), void (*done)(void)) {
     }
 }
 
+/* a menu of the running game's laid out in ORIGINAL's 4:3 (net_menu.c): its 2D drawn from the 4:3 view's left
+   edge, the borders' picture beside it. rd_vgl_menu_43 gives the view's width then (0 on the other aspects or before
+   the game's first frame), rd_vgl_2d_area turns it on for this frame's drawing */
+static float d2_dx;
+static int menu_narrow;
+
+int rd_vgl_menu_43(void) {
+    return render_no > 0 && aspect_mode == ASPECT_ORIGINAL ? (int)view_w : 0;
+}
+
+void rd_vgl_2d_area(int narrow) {
+    menu_narrow = narrow && rd_vgl_menu_43() > 0;
+    d2_dx = menu_narrow ? view_x0 : 0.0f;
+}
+
 unsigned rd_vgl_2d_texture(const void* rgba, int w, int h, int linear) {
     GLuint t;
     glGenTextures(1, &t);
@@ -5385,7 +5400,7 @@ void rd_vgl_2d_draw(unsigned tex, const RD2D_VTX* v, int n) {
     }
     memset(q, 0, sizeof q[0] * (size_t)n);
     for (i = 0; i < n; i++) {
-        q[i].x = v[i].x / SCREEN_W * 2 - 1, q[i].y = 1 - v[i].y / SCREEN_H * 2, q[i].z = 0.0f, q[i].w = 1.0f;
+        q[i].x = (v[i].x + d2_dx) / SCREEN_W * 2 - 1, q[i].y = 1 - v[i].y / SCREEN_H * 2, q[i].z = 0.0f, q[i].w = 1.0f;
         q[i].u = v[i].u, q[i].v = v[i].v;
         memcpy(q[i].base, &v[i].rgba, 4);
         memcpy(q[i].clamp, no_clamp, sizeof no_clamp);
@@ -5443,13 +5458,22 @@ static void menu_frame(void) {
         glDisable(GL_SCISSOR_TEST);
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        rd_vgl_2d_area(0);
         draw();
         mg_game_flush();    /* the menus' last batch (the rooms' help box's words were left in it, never drawn) */
+        if (menu_narrow) {
+            draw_borders();     /* ORIGINAL's: the menu in the 4:3 view, the borders beside it as the game's screens */
+        }
         if (render_no > 0) {
             /* a menu of the running game's (VERSUS's rooms, a session's end): CRT_FILTER over it as over the game's
-               own screens, the whole screen as it fills it. The settings menu at the start (no game frame yet) clear */
-            draw_crt_at(0, SCREEN_W);
+               own screens, over what it fills. The settings menu at the start (no game frame yet) clear */
+            if (menu_narrow) {
+                draw_crt_at(view_x0, view_w);
+            } else {
+                draw_crt_at(0, SCREEN_W);
+            }
         }
+        rd_vgl_2d_area(0);
         vglSwapBuffers(dialog_on ? GL_TRUE : GL_FALSE);
         return;
     }

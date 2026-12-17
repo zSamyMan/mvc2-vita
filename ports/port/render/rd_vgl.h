@@ -37,6 +37,9 @@ typedef struct {
     unsigned rgba;
 } RD2D_VTX;
 void rd_vgl_2d_draw(unsigned tex, const RD2D_VTX* v, int n);
+/* a running game's menu in ORIGINAL's 4:3: the view's width (0 otherwise); its 2D from the view's left edge this frame */
+int rd_vgl_menu_43(void);
+void rd_vgl_2d_area(int narrow);
 /* in draw only: the game's last frame drawn again under what follows (the game waiting, none made since) */
 void rd_vgl_redraw_game(void);
 

@@ -277,6 +277,17 @@ static int card_in(int drive) {
 
 const char* vita_net_card(void) __attribute__((weak));  /* vita/net_session.c */
 
+/* the card file to read whole: on the Vita one open and one read of the 128 KB (newlib's fopen asks the card twice and
+   its buffered fread reads 1 KB a request: an online session's start held the game 25 s on a busy card, 60 reads of
+   400 ms, and the other console gave up) */
+static FILE* open_card(const char* p) {
+#ifdef __vita__
+    return vita_fopen_read(p);
+#else
+    return fopen(p, "rb");
+#endif
+}
+
 /* ---- the library's calls ---- */
 
 int buInit(int capacity, int drives, void* work, void (*func)(void)) {
@@ -293,7 +304,7 @@ int buInit(int capacity, int drives, void* work, void (*func)(void)) {
                  getenv("MVC2_FRAMES") != NULL ? getenv("MVC2_VMU")
                  : vita_net_card && vita_net_card() != NULL ? vita_net_card()     /* an AdHoc guest: the host's */
                                                             : host_save_path("vmu_save_A1.bin"));
-        f = fopen(path, "rb");
+        f = open_card(path);
         {
             /* no card file, but a whole path.new: a save cut short between its two steps (written whole, the old
                file removed, not yet renamed: the game closed then). The new one is the card, put in place now;
@@ -304,10 +315,10 @@ int buInit(int capacity, int drives, void* work, void (*func)(void)) {
             if (f == NULL && stat(tmp, &st) == 0 && st.st_size == (off_t)sizeof card) {
                 if (rename(tmp, path) == 0) {
                     host_log("the memory card's last save was left in %s: put in place", tmp);
-                    f = fopen(path, "rb");
+                    f = open_card(path);
                 } else {
                     host_log("the memory card's last save is in %s: read from there", tmp);
-                    f = fopen(tmp, "rb");
+                    f = open_card(tmp);
                 }
             }
         }

@@ -550,7 +550,7 @@ static unsigned select_pad(void) {
 }
 
 /* ---- REMATCH's question (src/vs_sys.c): MVC2_GUEST_REMATCH in the guest's env.txt (pc-guest/convidado.env):
-   KEEP (A1), CHANGE (A2), WAIT (no answer: the 10 s run out, CHANGE TEAM) or RANDOM (the default: one of the three),
+   KEEP (cross: L.KICK), CHANGE (circle: H.KICK), WAIT (no answer: the 10 s run out, CHANGE TEAM) or RANDOM (the default: one of the three),
    after half a second to three seconds ---- */
 
 static unsigned rematch_pad(void) {
@@ -567,7 +567,7 @@ static unsigned rematch_pad(void) {
         if (k == 3) {
             k = pick(3);
         }
-        answer = k == 0 ? A1 : k == 1 ? A2 : 0;
+        answer = k == 0 ? LK : k == 1 ? HK : 0;
         wait = 30 + pick(150);
         was = 1;
         host_log("guest: REMATCH asked: %s", k == 0 ? "KEEP TEAM" : k == 1 ? "CHANGE TEAM" : "no answer");

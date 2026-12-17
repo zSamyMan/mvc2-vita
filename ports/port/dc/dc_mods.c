@@ -510,7 +510,7 @@ static int rematch_state = -1;
 int host_rematch_on(void) {
     if (rematch_state < 0) {
         const char* v = getenv("REMATCH");
-        rematch_state = v != NULL && strcasecmp(v, "ON") == 0;
+        rematch_state = v == NULL || strcasecmp(v, "OFF") != 0;     /* ON unless set OFF (the port's default) */
     }
     return rematch_state;
 }

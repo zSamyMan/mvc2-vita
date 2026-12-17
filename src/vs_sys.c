@@ -556,9 +556,14 @@ static void vs_move_bonus( VS_SYS_WORK *vs_w )
 /*==============================================================*/
 #ifdef HOST_PORT
 #define ANSWER_NAME( a )	( ( a ) == 1 ? "KEEP TEAM" : ( a ) == 2 ? "CHANGE TEAM" : "none" )
-/* the mods' REMATCH (ports/MODS.md): a VERSUS match between two players over, each side keeps its team (A1) or
-   changes it (A2), in 10 seconds; the select then picks each team kept, and when both are, the stage (not one of the
-   last played). Its state is the host's (the game's data keep the disc's layout), kept with a network session's
+/* the button glyphs drawn over the game's screen (render/rd_vgl.c's, weak: the program has none of its headers) */
+void rd_vgl_game_item( int kind, int arg, const char *s, float gx, float gy, float height, float alpha ) ;
+#pragma weak rd_vgl_game_item
+#define REMATCH_GI_GLYPH	4	/* RD_GI_GLYPH; the glyphs 2 the cross, 3 the circle, + 16 lit */
+
+/* the mods' REMATCH (ports/MODS.md): a VERSUS match between two players over, each side keeps its team (cross: the
+   menus' L.KICK) or changes it (circle: H.KICK), in 10 seconds; the select then picks each team kept (both kept, the
+   stage is still the players' to choose). Its state is the host's (the game's data keep the disc's layout), kept with a network session's
    saves: the answers come from the buttons of both, the same on both consoles. 1 while the question is up */
 static int rematch_ask( void )
 {
@@ -591,8 +596,8 @@ static int rematch_ask( void )
 	for( side = 0 ; side < 2 ; side ++ ){
 		if( rm->answer[side] ) continue ;
 		sw = sw_work[side].on ;
-		if( sw & KEY_A1 ) rm->answer[side] = 1 ;
-		else if( sw & KEY_A2 ) rm->answer[side] = 2 ;
+		if( sw & KEY_LK ) rm->answer[side] = 1 ;
+		else if( sw & KEY_HK ) rm->answer[side] = 2 ;
 		else continue ;
 		na_req( 2 ) ;
 		host_log( "rematch: %dP %s", side + 1, ANSWER_NAME( rm->answer[side] ) ) ;
@@ -602,8 +607,17 @@ static int rematch_ask( void )
 	for( side = 0 ; side < 2 ; side ++ ){
 		i = side * 80 ;
 		STrPrint( i + 34, 52, 11, "%dP", side + 1 ) ;
-		if( rm->answer[side] != 2 ) STrPrint( i + 12, 64, rm->answer[side] ? 19 : 21, "KEEP TEAM   (L)" ) ;
-		if( rm->answer[side] != 1 ) STrPrint( i + 12, 72, rm->answer[side] ? 19 : 21, "CHANGE TEAM (R)" ) ;
+		/* each answer's button glyph after its text (a letter 3 of the print's units, 4 dots each) */
+		if( rm->answer[side] != 2 ){
+			STrPrint( i + 12, 64, rm->answer[side] ? 19 : 21, "KEEP TEAM" ) ;
+			if( rd_vgl_game_item ) rd_vgl_game_item( REMATCH_GI_GLYPH, 2 | ( rm->answer[side] ? 16 : 0 ), "",
+								( i + 12 + 13 * 3 ) * 4.0f + 6.0f, 64 * 4.0f + 8.0f, 13.0f, 1.0f ) ;
+		}
+		if( rm->answer[side] != 1 ){
+			STrPrint( i + 12, 72, rm->answer[side] ? 19 : 21, "CHANGE TEAM" ) ;
+			if( rd_vgl_game_item ) rd_vgl_game_item( REMATCH_GI_GLYPH, 3 | ( rm->answer[side] ? 16 : 0 ), "",
+								( i + 12 + 13 * 3 ) * 4.0f + 6.0f, 72 * 4.0f + 8.0f, 13.0f, 1.0f ) ;
+		}
 	}
 	STrPrint( 77, 88, 11, "%2d", ( rm->timer + 59 ) / 60 ) ;
 	if( ( !rm->answer[0] || !rm->answer[1] ) && rm->timer ) return 1 ;

@@ -158,10 +158,17 @@ static int rows_of(const SHOWN* s, ROW* r) {
 }
 
 /* a row's pill (of n): as the settings menu's, wide to the right; closer together when many */
+/* the menu's width: 960, or 720 in ORIGINAL's 4:3 view (mg_area_43, the render thread's; read by the touches too) */
+static volatile float menu_w = 960.0f;
+
+static float rows_left(void) {
+    return menu_w < 900.0f ? 296.0f : 330.0f;
+}
+
 static void row_box(int i, int n, float* x0, float* y0, float* x1, float* y1) {
     float step = n > 5 ? 290.0f / n : 55.0f, h = n > 5 ? step - 8 : 42.0f;
     *y0 = 130 + i * step, *y1 = *y0 + h;
-    *x0 = 330 - i * 20.0f, *x1 = 932 - i * 20.0f;
+    *x0 = rows_left() - i * 20.0f, *x1 = menu_w - 28 - i * 20.0f;
 }
 
 /* ---- the drawing, on the render thread ---- */
@@ -282,7 +289,9 @@ static void draw(void) {
     char line[96];
     int n = rows_of(s, r), i;
     float bx;
+    float W;
     mg_begin();
+    W = menu_w = mg_area_43();
     mg_cursor_at((unsigned)(s->page * 100 + s->row));
     mg_wallpaper();
     mg_title(s->page == PG_LINK ? "VERSUS" : s->wifi == 2 ? "ONLINE" : "ADHOC",
@@ -301,13 +310,13 @@ static void draw(void) {
     } else {
         line[0] = 0;
     }
-    mg_text(line, 942, 62, 0.72f, MG_RIGHT, WHITE, WHITE, MG_RGBA(10, 10, 30, 255), 1.5f, 0);
-    bx = 942 - mg_hint_width(keys, 4);
+    mg_text(line, W - 18, 62, 0.72f, MG_RIGHT, WHITE, WHITE, MG_RGBA(10, 10, 30, 255), 1.5f, 0);
+    bx = W - 18 - mg_hint_width(keys, 4);
     mg_hint(keys, 4, bx, 98);
     status_text(s, line, sizeof line);
     if (line[0] != 0) {
         /* under the rows; with none (connecting, no rooms yet), in the screen's middle */
-        mg_text(line, n > 0 ? 330 : 480, n > 0 ? 146 + n * 55.0f : 250, 0.95f, n > 0 ? MG_LEFT : MG_CENTRE, WHITE,
+        mg_text(line, n > 0 ? rows_left() : W * 0.5f, n > 0 ? 146 + n * 55.0f : 250, 0.95f, n > 0 ? MG_LEFT : MG_CENTRE, WHITE,
                 MG_RGBA(200, 205, 225, 255), EDGE, 2.0f, 1);
     }
     for (i = 0; i < n; i++) {
@@ -346,22 +355,24 @@ static void draw(void) {
         row_word(r[i].label, (x0 + x1) * 0.5f, cy, sc, MG_CENTRE, r[i].top, r[i].bottom);
     }
     /* what the chosen row does, and the last thing that went wrong */
-    mg_fill(22, 440, 938, 530, MG_RGBA(8, 18, 85, 225), MG_RGBA(8, 14, 70, 235));
-    mg_frame_rect(22, 440, 938, 530, 2, MG_RGBA(80, 120, 255, 255));
+    mg_fill(22, 440, W - 22, 530, MG_RGBA(8, 18, 85, 225), MG_RGBA(8, 14, 70, 235));
+    mg_frame_rect(22, 440, W - 22, 530, 2, MG_RGBA(80, 120, 255, 255));
     if (v->note[0] != 0 && v->state != NR_FAILED && s->page != PG_LINK) {
-        int k = mg_text_wrapped(v->note, 42, 448, 876, 0.75f, 21, MG_RGBA(255, 230, 90, 255), 0, 0);
+        int k = mg_text_wrapped(v->note, 42, 448, W - 84, 0.75f, 21, MG_RGBA(255, 230, 90, 255), 0, 0);
         if (k < 3) {
-            mg_text_wrapped(help_of(s, r, n), 42, 450 + k * 21, 876, 0.75f, 21, WHITE, 0, 0);
+            mg_text_wrapped(help_of(s, r, n), 42, 450 + k * 21, W - 84, 0.75f, 21, WHITE, 0, 0);
         }
     } else {
-        int k = mg_text_wrapped(help_of(s, r, n), 42, 452, 876, 0.85f, 26, WHITE, 0, 0);
+        /* ORIGINAL's narrower box: a size smaller, three lines fit in it */
+        int k = mg_text_wrapped(help_of(s, r, n), 42, 452, W - 84, W < 900.0f ? 0.74f : 0.85f, W < 900.0f ? 23 : 26, WHITE,
+                                0, 0);
         if (k < 2) {
             /* under the help's one line, wrapped within the box (one line, two at most, to its bottom) */
             mg_text_wrapped(s->page == PG_LINK ? "Both consoles need the same version of the game, PRESET and ASPECT RATIO."
                             : s->wifi == 2 ? "Lobby: both consoles need the same version, PRESET and ASPECT RATIO."
                                            : "Lobby: AdHoc, the PS Vita consoles nearby. Both need the same PRESET and "
                                         "ASPECT RATIO.",
-                            42, 484, 876, 0.7f, 20, MG_RGBA(170, 190, 255, 255), 0, 0);
+                            42, 484, W - 84, 0.7f, 20, MG_RGBA(170, 190, 255, 255), 0, 0);
         }
     }
     mg_fade(s->fade);
@@ -598,6 +609,7 @@ int vita_net_rooms(void (*sound_fn)(unsigned char)) {
         } else if (cur.view.state != NR_DIALOG || cur.page == PG_LINK) {
             if (mg_tapped(&tx, &ty)) {
                 int i;
+                tx -= (960.0f - menu_w) * 0.5f;     /* ORIGINAL's 4:3 view: its left edge the menu's 0 */
                 for (i = 0; i < n; i++) {
                     float x0, y0, x1, y1;
                     row_box(i, n, &x0, &y0, &x1, &y1);

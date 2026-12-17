@@ -187,6 +187,8 @@ static const char* const managed[] = { "ASPECT_RATIO", "BORDERS", "CONTROL_SCHEM
 
 /* the other lines read once (only this writes the file), the new text written on the card writer's thread: the
    game's thread held 2.5 to 4.6 s for the read and the write on a slow card */
+int vita_env_boot_line(int i, const char** name, const char** value);     /* vita_sys.c */
+
 void vita_env_rewrite(void) {
     static char kept[32][160];
     static int nkept = -1;
@@ -195,32 +197,15 @@ void vita_env_rewrite(void) {
     size_t used = 0;
     char told[320];
     if (nkept < 0) {
-        size_t n = 0, at = 0;
-        uint8_t* old = vita_read_whole(VITA_DATA_DIR "env.txt", &n);
+        /* the test runs' MVC2_ lines, as env.txt had them at the start (vita_sys.c): not read again from the card, on
+           the game's thread (a slow card held it there as the page closed) */
+        const char *name, *value;
         nkept = 0;
-        while (old != NULL && at < n && nkept < 32) {
-            char line[160];
-            size_t len = 0, key;
-            int mine = 0;
-            while (at < n && old[at] != '\n') {
-                if (len < sizeof line - 1) {
-                    line[len++] = (char)old[at];
-                }
-                at++;
-            }
-            at++;
-            line[len] = 0;
-            line[strcspn(line, "\r")] = 0;
-            key = strcspn(line, "=");
-            for (i = 0; i < WRITTEN; i++) {
-                mine |= strlen(managed[i]) == key && strncmp(line, managed[i], key) == 0;
-            }
-            mine |= key == 6 && strncmp(line, "CLOCKS", 6) == 0;     /* PRESET's before it, dropped */
-            if (!mine && strncmp(line, "MVC2_", 5) == 0 && strchr(line, '=') != NULL) {
-                snprintf(kept[nkept++], sizeof kept[0], "%s", line);
+        for (i = 0; nkept < 32 && vita_env_boot_line(i, &name, &value); i++) {
+            if (strncmp(name, "MVC2_", 5) == 0) {
+                snprintf(kept[nkept++], sizeof kept[0], "%s=%s", name, value);
             }
         }
-        free(old);
     }
     told[0] = 0;
     for (i = 0; i < WRITTEN; i++) {
@@ -1051,9 +1036,11 @@ static unsigned blink(void) {
 }
 
 /* black over everything, alpha a (0 to 255): the fades */
+static float menu_w = 960.0f;   /* the menu's width: 960, or ORIGINAL's 4:3 view's (mg_area_43) */
+
 static void fade_over(int a) {
     if (a > 0) {
-        fill(0, 0, 960, 544, RGBA(0, 0, 0, a > 255 ? 255 : a), RGBA(0, 0, 0, a > 255 ? 255 : a));
+        fill(0, 0, menu_w, 544, RGBA(0, 0, 0, a > 255 ? 255 : a), RGBA(0, 0, 0, a > 255 ? 255 : a));
     }
 }
 
@@ -1310,7 +1297,7 @@ static void title_oval(const char* l1, const char* l2) {
 }
 
 static void header(const char* s) {
-    text(s, 942, 18, 1.05f, RIGHT, RGBA(235, 255, 90, 255), RGBA(170, 225, 0, 255), RGBA(15, 25, 10, 255), 2.0f, 1);
+    text(s, menu_w - 18, 18, 1.05f, RIGHT, RGBA(235, 255, 90, 255), RGBA(170, 225, 0, 255), RGBA(15, 25, 10, 255), 2.0f, 1);
 }
 
 static const unsigned label_top[OPTIONS + 1] = { RGBA(150, 222, 255, 255), RGBA(255, 240, 150, 255),
@@ -2106,11 +2093,20 @@ void mg_free(void) {
 void mg_begin(void) {
     int i;
     draws++;
+    menu_w = 960.0f;
     for (i = 0; i < PICS; i++) {
         if (pics[i].px != NULL && pics[i].tex == 0) {
             pics[i].tex = rd_vgl_2d_texture(pics[i].px, pics[i].w, pics[i].h, 1);
         }
     }
+}
+
+/* a running game's menu laid out in ORIGINAL's 4:3 when that is the aspect (after mg_begin): its width, 720, or 960 */
+float mg_area_43(void) {
+    int w = rd_vgl_menu_43();
+    rd_vgl_2d_area(w > 0);
+    menu_w = w > 0 ? (float)w : 960.0f;
+    return menu_w;
 }
 
 void mg_done(void) {
@@ -2156,12 +2152,13 @@ void mg_wallpaper(void) {
     const float th = 11.745f * 320.0f / 15.0f * 544.0f / 480.0f, tw = th * (960.0f / 544.0f) / (640.0f / 480.0f);
     float sc = (float)(draws % 1000) * 0.001f, w = (float)pics[T_MARBLE].w, h = (float)pics[T_MARBLE].h;
     const unsigned tint = RGBA(247, 145, 171, 255);
+    const float half = menu_w * 0.5f;
     if (pics[T_MARBLE].tex == 0) {
-        fill(0, 0, 960, 544, tint, tint);
+        fill(0, 0, menu_w, 544, tint, tint);
         return;
     }
-    quad(T_MARBLE, 0, 0, 960, 544, (-480.0f / tw + 0.5f + sc) * w, (-272.0f / th + 1.0f - sc) * h,
-         (480.0f / tw + 0.5f + sc) * w, (272.0f / th + 1.0f - sc) * h, tint, tint);
+    quad(T_MARBLE, 0, 0, menu_w, 544, (-half / tw + 0.5f + sc) * w, (-272.0f / th + 1.0f - sc) * h,
+         (half / tw + 0.5f + sc) * w, (272.0f / th + 1.0f - sc) * h, tint, tint);
 }
 
 void mg_text(const char* s, float x, float y, float scale, int align, unsigned top, unsigned bottom, unsigned edge,
@@ -2787,7 +2784,7 @@ static const char* const mods_help[2] = {
     "The files in ux0:/data/mvc_2/mods take the place of the disc's." };
 static const char* const rematch_help[2] = {
     "VERSUS as on the disc: back to the select after each match, the loser's wins back to 0.",
-    "After a VERSUS match each side picks KEEP TEAM or CHANGE TEAM, and the wins add up. Not online yet." };
+    "After a VERSUS match each side picks KEEP TEAM or CHANGE TEAM, and the wins add up. Online too, when both have it." };
 static int setup_mods, setup_rematch, setup_scheme_was, setup_stick_was, setup_changed;
 
 /* MODS and REMATCH: an ON / OFF of the port's own */
@@ -2866,7 +2863,7 @@ void vita_setup_open(void) {
     from_env();
     setup_mods = v != NULL && strcasecmp(v, "ON") == 0;
     v = getenv("REMATCH");
-    setup_rematch = v != NULL && strcasecmp(v, "ON") == 0;
+    setup_rematch = v == NULL || strcasecmp(v, "OFF") != 0;    /* ON by default */
     setup_scheme_was = m.scheme, setup_stick_was = m.value[O_STICK];
     setup_changed = 0;
     title_load_start();     /* the headline's letters (begun with OPTION's menu: ready by now) */
@@ -2879,7 +2876,7 @@ void vita_setup_default(void) {
     vita_setup_set(S_PRESET, vita_pstv() ? 2 : 1);
     vita_setup_set(S_DEBUG, 0);
     vita_setup_set(S_MODS, 0);
-    vita_setup_set(S_REMATCH, 0);
+    vita_setup_set(S_REMATCH, 1);
 }
 
 /* the page closed: what changed set at once, as the settings menu's START does, and env.txt written */

@@ -278,7 +278,7 @@ static int sync_start_host(uint64_t t) {
         /* with the rollback this is the delay outside the fights; in one, net_gekko.c's, from this and the DELAY box */
     }
     vita_write_flush();     /* the game's last save on the card first (dc_vmu.c's, on the card writer's thread) */
-    f = fopen(card_path(1), "rb");
+    f = vita_fopen_read(card_path(1));     /* one request for the 128 KB (newlib's fread: 1 KB a request) */
     sync.card = f != NULL && fread(sync.bytes, NET_CARD_BYTES, 1, f) == 1;
     if (f != NULL) {
         fclose(f);

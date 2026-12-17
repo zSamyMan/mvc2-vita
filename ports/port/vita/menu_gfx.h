@@ -15,6 +15,7 @@ void mg_load(void);
 void mg_free(void);
 void mg_begin(void);    /* each frame first: the textures made at the first */
 void mg_wallpaper(void);    /* OPTION's pink marble, scrolling */
+float mg_area_43(void);     /* after mg_begin: a running game's menu in ORIGINAL's 4:3 view (its width, 720), else 960 */
 void mg_done(void);
 unsigned mg_blink(void);    /* the chosen pill's green's colour (its alpha blinking as the game's cursor) */
 void mg_cursor_at(unsigned key);    /* the cursor's place: its blink from whole when it changes */
