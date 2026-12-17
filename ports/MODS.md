@@ -170,6 +170,16 @@ game's reads only.
    folders' names (checked: two folders renamed, the same order and fingerprint). The files' names inside are
    V<place>P<stage listed>.BIN. Lighting, fog, background colour, objects and music are the slot's (src/stage.c's
    stage_set by `stage_no`): a stage added gets those of the place it is put in.
+   **Texture mods (2026-12-17)**: a stage folder with only STGXXTEX.BIN (the stage tools' "Texture Mod") takes its
+   slot's disc POL (its objects run as the disc's) and is refused unless its TEX is the size of the slot's disc TEX
+   (the tools allow each only beside its own stages). Its place's order key is its TEX's CRC32 (the disc's POL is the
+   same for all of them), read once on the cache thread and kept as its fingerprint sum. Slots by the disc's TEX sizes
+   and the page's "Allowed Stages": 01/0A Desert, 03/0C Carnival, 05/0E Cave, 06 Clock Tower clear, 0F Clock Tower
+   snowy, 0B Training Room. A stage added's TEX may run to EFKY_TEX_ADRS (0x0cda4000, `EXTRA_TEX_ROOM`): in a fight the
+   stage's textures are read last, and only the attract demo (disc stages only) puts the effects at 0x0cda0000; the
+   disc's own names keep the old room. MvC1 Onslaughts World (TEX to 0x0cda4000 exactly, 83 models: the Training
+   Room's count, its objects run) goes only at 0B: v5.0 installed there (fought in the emulator, 60 fps, no EFKY
+   guard note); v5.1 (made for the mod program's emptied objects) left out.
 3. WIDE check of every modded stage of the pack (pictures at both ends, stage 00 included), fixes where needed.
 4. Online REMATCH checked between two real consoles (guest against guest done in phase 2) (its state is already a rollback region; the fingerprint of phase 2
    makes both sides' `mods_on()` the same).

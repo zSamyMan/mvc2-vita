@@ -67,9 +67,12 @@ typedef struct {
     char* thumb;            /* thumb.png's path, or NULL */
     uint16_t* pic;          /* the select's picture once read */
     char* pol;              /* its two files' paths and sizes */
+    char* tex;
     uint32_t pol_size, tex_size;
     uint32_t sum[2];        /* its POL's and TEX's contents' CRC32 (the fingerprint) */
-    uint32_t key;           /* its place's order: its POL's CRC32 (read on the cache thread), the same on every console */
+    uint32_t key;           /* its place's order: its POL's CRC32 (read on the cache thread), the same on every console;
+                               a texture mod's (the disc's POL) its TEX's, then kept as its sum[1] */
+    uint8_t tex_only;       /* a texture mod: no POL of its own, its slot's disc POL with its own textures */
     char* folder;           /* the last tie-break only */
 } EXTRA;
 static EXTRA extras[EXTRAS_MOST];
@@ -93,6 +96,12 @@ static uint32_t room_for(const char* n) {
     }
     return 0xFFFFFFFFu;
 }
+
+/* a stage added's textures may run to the effects' (EFKY_TEX_ADRS, 0x0cda4000): in a fight the stage's are read
+   last (after the effects' and DM00's copy from its keep), and the attract demo, the one load putting the effects
+   at EFKY_TEX2_ADRS, has only the disc's stages (select.c / sys_mode.c set load_stage 0). The disc's own names keep
+   room_for's: their files are the demo's too. (MvC1 Onslaughts World's last texture ends at 0x0cda4000) */
+#define EXTRA_TEX_ROOM (0x0CDA4000u - 0x0CC00000u)
 
 /* why a file is not taken, or NULL */
 static const char* refused(const char* n, uint32_t size) {
@@ -211,7 +220,7 @@ static int stage_file(const char* e, int* place) {
 static void stage_folder(const char* dir, const char* folder) {
     char path[1100], pol[1200] = "", tex[1200] = "", thumb[1200] = "", n[16], name[28];
     uint32_t pol_size = 0, tex_size = 0;
-    int place = -1, slot = -1, k, at = 0;
+    int place = -1, slot = -1, k, at = 0, tex_only = 0;
     const char* why = NULL;
     EXTRA* x;
     snprintf(path, sizeof path, "%s/%s", dir, folder);
@@ -276,13 +285,32 @@ static void stage_folder(const char* dir, const char* folder) {
     if (place >= 0 && place_at(folder) == place && folder[2] == ' ') {
         at = 2;     /* "03 Name": the number not in the name shown */
     }
-    if (pol[0] == 0 || tex[0] == 0) {
+    /* a texture mod (the stage tools' "Texture Mod": no POL, the textures of one of the disc's stages): the slot's
+       own POL with them, only where its TEX is the size of the slot's (any other the game can't draw) */
+    if (pol[0] == 0 && tex[0] != 0 && place >= 0 && place < STAGE_PLACES) {
+        char disc_tex[1200];
+        struct stat st;
+        snprintf(n, sizeof n, "STG%02XPOL.BIN", place);
+        dc_gd_disc_file(pol, sizeof pol, n);
+        snprintf(n, sizeof n, "STG%02XTEX.BIN", place);
+        dc_gd_disc_file(disc_tex, sizeof disc_tex, n);
+        if (stat(pol, &st) != 0 || (pol_size = (uint32_t)st.st_size) == 0 || stat(disc_tex, &st) != 0) {
+            why = "a texture mod: its slot's disc files not found";
+        } else if ((uint32_t)st.st_size != tex_size) {
+            why = "a texture mod (no STG..POL.BIN) whose textures are not the size of its slot's: it goes only "
+                  "beside the stage it was made for";
+        } else {
+            tex_only = 1;
+        }
+    }
+    if (why != NULL) {
+    } else if (pol[0] == 0 || tex[0] == 0) {
         why = "no STG..POL.BIN and STG..TEX.BIN in it";
     } else if (place < 0) {
         why = "no slot: put in it a text file named by the stage it goes beside (03.txt, 00 to 10)";
     } else if (pol_size == 0 || tex_size == 0) {
         why = "empty";
-    } else if (pol_size > room_for("STG00POL.BIN") || tex_size > room_for("STG00TEX.BIN")) {
+    } else if (pol_size > room_for("STG00POL.BIN") || tex_size > EXTRA_TEX_ROOM) {
         why = "larger than the room the game reads it to";
     } else if (place_n[place] >= EXTRAS_PLACE || nextras >= EXTRAS_MOST) {
         why = "too many stages at its place";
@@ -305,6 +333,8 @@ static void stage_folder(const char* dir, const char* folder) {
     x->thumb = thumb[0] ? strdup(thumb) : NULL;
     x->pic = NULL;
     x->pol = strdup(pol);
+    x->tex = strdup(tex);
+    x->tex_only = (uint8_t)tex_only;
     x->pol_size = pol_size, x->tex_size = tex_size, x->key = 0;
     x->folder = strdup(folder);
     k = ++place_n[place];
@@ -315,7 +345,8 @@ static void stage_folder(const char* dir, const char* folder) {
     add_as(n, pol, pol_size);
     snprintf(n, sizeof n, "V%02XT%02X.BIN", place, nextras + 1);
     add_as(n, tex, tex_size);
-    host_log("mods: stage %s beside STG%02X%s", x->name, place, x->thumb ? "" : ", no thumb.png");
+    host_log("mods: stage %s beside STG%02X%s%s", x->name, place, x->tex_only ? " (a texture mod, the slot's model)" : "",
+             x->thumb ? "" : ", no thumb.png");
     nextras++;
 }
 
@@ -680,6 +711,9 @@ static uint16_t* png_pic(const uint8_t* d, size_t len) {
 #endif
 
 /* the stages' pictures, read on dc_gd.c's cache thread before its own reads (giving way to the game's) */
+#define DIGEST_PIECE (256 * 1024)
+static int crc_file(const char* path, uint32_t size, uLong* crc, uint8_t* buf);
+
 /* each place's stages in an order of their contents (their POL's CRC32, then the textures' size, the folder's name
    last): the same numbers on two consoles whatever their folders are named, for a network session's choices */
 static int by_contents(const void* a, const void* b) {
@@ -703,6 +737,17 @@ static void stage_order(void) {
 #ifdef __vita__
         size_t n = 0;
         uint8_t* d;
+        if (extras[i].tex_only) {
+            /* the disc's POL is every texture mod's of its slot: its own textures order it (read once: the
+               fingerprint takes this sum) */
+            uLong one = crc32(0L, Z_NULL, 0);
+            uint8_t* buf = malloc(DIGEST_PIECE);
+            if (buf != NULL && crc_file(extras[i].tex, extras[i].tex_size, &one, buf)) {
+                extras[i].key = extras[i].sum[1] = (uint32_t)one;
+            }
+            free(buf);
+            continue;
+        }
         dc_gd_bg_wait();
         if ((d = vita_read_whole(extras[i].pol, &n)) != NULL) {
             extras[i].key = (uint32_t)crc32(crc32(0L, Z_NULL, 0), d, (uInt)n);
@@ -816,7 +861,6 @@ static volatile int digest_made;
 static uint32_t digest_crc;
 static uint32_t fight_chars[2];     /* by the fighter's number (PLxx_DAT's xx), 64 bits */
 
-#define DIGEST_PIECE (256 * 1024)
 
 static FILE* open_read(const char* path) {
 #ifdef __vita__
@@ -919,6 +963,9 @@ void dc_mods_digest(void) {
         int extra = m->name[0] == 'V' && strlen(m->name) == 10 ? (int)strtol(m->name + 4, NULL, 16) - 1 : -1;
         if (extra >= 0 && extra < nextras) {
             uLong one = crc32(0L, Z_NULL, 0);
+            if (m->name[3] == 'T' && extras[extra].tex_only && extras[extra].key != 0) {
+                continue;   /* its sum made as its place was ordered */
+            }
             if (!crc_file(m->path, m->size, &one, buf)) {
                 host_log("mods: %s could not be read for the fingerprint", m->path);
             }
