@@ -66,7 +66,7 @@ Read with a small SH4 disassembler against the USA program and symbols_dc.txt:
 |---|---|---|
 | "UNLOCKS": `System_Init` calls new code that sets `Sys->char_open0/1` and `char_open_all0/1` to every bit (0xF8FFFFFF / 0x07FFFFFF) and `arcade_clear`; `sel_mask_set` and `sel_pl_mask_set` drop the cards' masks | Every character, every second colour, every stage | **Already there**: SECRET FACTOR UNLOCKED (`host_unlock` in select.c: the same masks, `stage_ex_cnt` 7, `ARCADE_CLEAR`). Redundant |
 | "REMATCH": `vs_move_win` / `vs_move_bonus` jump to new code after a Versus fight: a "REMATCH?" screen (red and blue halves, `STrPrint`), each side picks KEEP TEAM (cross) or CHANGE TEAM (circle), with the buttons' glyphs. With both keeping, the select is skipped (`sel_init`, `sel_pl_pick_char/type`, `sel_def_char_set`, `sel_door_set`, `sel_stage_move` and the cursor tables `ef05_grid_tbl` all check a flag in a spare byte of `pl_work`): same characters, assists and colours | Rematch without the character select | **Done (phase 1)**: `rematch_ask` in src/vs_sys.c (the question, 10 s, then CHANGE TEAM), the select's picks in src/select.c (`rematch_keep`); per side: a side that keeps gets its team (characters, colours, assists, handicap), the other picks; both keeping, the speed too, the stage still the players' to choose. REMATCH is ON unless env.txt says OFF. State in `HOST_REMATCH` (dc_mods.c), a rollback region (vita/net_state.c) |
-| Random stage for a rematch: new code in the library's date string area: `nlRand() & 63` into a table of stages, never one of the last 8 | The stage changes each rematch | **Done** in `sel_stage_move`: `nlRand()` over the stages the cursor offers, never one of the last 8 played (fewer when fewer are open) |
+| Random stage for a rematch: new code in the library's date string area: `nlRand() & 63` into a table of stages, never one of the last 8 | The stage changes each rematch | **Not taken (the user's, 2026-12-17)**: both keeping, the stage select opens as after any match (`sel_stage_move` only gives back the handicaps) |
 | `win_cnt_set`: the stores that reset the loser's count (and both on a draw) are nopped; `naomi_level_disp`: the "0 WINS" case shown too | Each side's wins add up over the session and are always on screen | **Done**: `win_cnt_set` and `naomi_level_disp` (src/vs_sys.c) under `mods_on()` |
 | `sys_set_init`: the speed setting's default 1 instead of 0, and the sound setting taken from another field | Defaults of the options | Redundant: OPTION's settings are kept on the save |
 | "PRESS START BUTTON" -> "REMATCH MOD ENABLED"; the ranking's default names and scores (ONI, KAD... -> CFM, EPY...) | Texts | Replaced by the user's choice: the title keeps PRESS START BUTTON and shows **MODS ENABLED** on its lower left, only with MODS = ON and files taken from the folder (`mods_shown()`, src/sys_mode.c `attract_coin_move`); the names are not taken |
@@ -189,6 +189,11 @@ cenarios.sh with the pack's stages in the disc folder (stage 00 left as the disc
   (filled rigidly or bordered, never stretched).
 - 05 and 06: only the left end pictured (the test replay drifts once the objects are gone: some of them draw
   `nlRand`); to be pictured with the layer in phase 3.
+- **Converted stages drawn with no face culling** (2026-12-17, nl_obj.c `host_stage_nocull`, called by
+  src/stage.c's guard): CvS2 Concrete Rooftop (Dusk and Dawn, one model) has its right side's groups mirrored from the
+  left's with the same culling bits (groups 0-2 / 3-5, 19 / 20: same sphere, opposite winding), so the right's
+  buildings and part of the horizon were culled; the mods' own video shows both sides. Only the POLs the guard finds
+  converted (fewer models than the disc's); the disc's stages and the fighters cull as before. 60 fps kept.
 - The replay drift matters only for recorded replays made on the disc's stages; two consoles with the same mods stay
   in step.
 

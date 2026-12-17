@@ -260,9 +260,14 @@ static void stage_obj_set( void )
 	Sint32 k, no ;
 #ifdef HOST_PORT
 	/* the objects take models from the stage's POL by fixed places: a replaced stage (a mod) with fewer models
-	   than the disc's has none of them, as the mods' own program does (ports/MODS.md) */
+	   than the disc's has none of them, as the mods' own program does (ports/MODS.md). Its models are drawn with
+	   no face culling (the port's nl_obj.c, weak: a stage tool's conversion has sides mirrored with their culling
+	   as it was) */
+	extern void host_stage_nocull( const void *obj_file ) ;
+#pragma weak host_stage_nocull
 	static const Uint8 obj_cnt_disc[STAGE_MAX] = { 15, 16, 49, 37, 37, 25, 23, 18, 91, 21, 16, 83, 37, 39, 25, 25, 26 } ;
 
+	if( host_stage_nocull ) host_stage_nocull( obj_stg->cnt < obj_cnt_disc[stage_no] ? ( const void * )obj_stg : NULL ) ;
 	if( obj_stg->cnt < obj_cnt_disc[stage_no] ){
 		stage_work.set_cnt ++ ;
 		return ;

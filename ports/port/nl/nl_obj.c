@@ -37,6 +37,34 @@ static int trnsl_blend = 0x68;      /* nlObjPutSetTrnslMode's form: SRC_ALPHA, I
 extern uint8_t nl_objput_param[];
 
 static float near_w = 1e-3f;
+
+/* a converted stage's models (a mod's POL with fewer models than the disc's: src/stage.c), drawn with no face
+   culling: the stage tools' conversions mirror a side's groups with their culling as it was (CvS2's Concrete
+   Rooftop: the right side's buildings face away), and they are shown whole in the mods' own videos */
+static const struct {
+    int** obj;
+    int32_t cnt;
+} * nocull_file;
+static int32_t nocull_cnt;  /* their count then: a disc stage read into the same place before its own call has more */
+static int put_nocull;     /* the model being drawn is one of them */
+
+void host_stage_nocull(const void* obj_file) {
+    nocull_file = obj_file;
+    nocull_cnt = nocull_file != NULL ? nocull_file->cnt : 0;
+}
+
+static int is_nocull(const int* obj) {
+    int k;
+    if (nocull_file == NULL || nocull_file->cnt != nocull_cnt) {
+        return 0;
+    }
+    for (k = 0; k < nocull_file->cnt; k++) {
+        if (nocull_file->obj[k] == obj) {
+            return 1;
+        }
+    }
+    return 0;
+}
 #define MAX_VTX 4096
 
 /* a vertex after the transform, before the divide */
@@ -431,7 +459,7 @@ static void triangle(const GROUP* g, const OVTX* a, const OVTX* b, const OVTX* c
 static __attribute__((noinline)) const uint8_t* primitive(GROUP* g, const XFORM* x, uint32_t head, const uint8_t* p) {
     int n = (int)word(p), k, front = 1;
     p += 4;
-    g->state.cull = (uint8_t)(head & 3);
+    g->state.cull = put_nocull ? 0 : (uint8_t)(head & 3);
     g->state.flat = !(head & 64);
     GROUP_COUNT(VC_CPU_TRIS, (head & 8) ? n : n > 2 ? n - 2 : 0);
     GROUP_COUNT(VC_CPU_VERTS, (head & 8) ? 3 * n : n);
@@ -953,13 +981,14 @@ static __attribute__((noinline, cold)) int mesh_build(NL_MESH* m, const uint8_t*
             return 0;
         }
         flat = !(head & 64) && kind != RD_GPU_UNLIT;
-        if (m->nspan == 0 || span[m->nspan - 1].cull != (head & 3) || span[m->nspan - 1].flat != flat) {
+        uint8_t cull = put_nocull ? 0 : (uint8_t)(head & 3);
+        if (m->nspan == 0 || span[m->nspan - 1].cull != cull || span[m->nspan - 1].flat != flat) {
             if (m->nspan == MESH_SPANS) {
                 return 0;
             }
             span[m->nspan].first = (uint16_t)m->ntri;
             span[m->nspan].count = 0;
-            span[m->nspan].cull = (uint8_t)(head & 3);
+            span[m->nspan].cull = cull;
             span[m->nspan].flat = (uint8_t)flat;
             m->nspan++;
         }
@@ -1687,7 +1716,9 @@ static __attribute__((section(".text.nlhot"))) void put(const int* obj, float tr
         uint32_t q[3];
         prof_perf_models(0, q);
 #endif
+        put_nocull = is_nocull(obj);
         draw(obj, nl_xmtrx(), to_screen, trnsl, scale_factor);
+        put_nocull = 0;
 #ifdef MVC2_PROF
         prof_perf_models(1, q);
 #endif
