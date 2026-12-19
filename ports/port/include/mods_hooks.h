@@ -37,6 +37,9 @@ typedef struct HOST_REMATCH {
     signed char speed;
     unsigned char recent[REMATCH_RECENT], recent_n;  /* the stages played last, the newest first */
     unsigned char win_screen;       /* the match over: its win screen (ranking.c's 1P / 2P WIN), then the question */
+    unsigned char win_skip;         /* a button pressed: the win screen at its end at once (rank_page.c, rank_bg.c) */
+    unsigned char open_timer;       /* the question's boxes opening, as the pause's window (10 frames to 0) */
+    unsigned char flash[2];         /* a side's answer just taken: its green bar blinks, the question up until both 0 */
 } HOST_REMATCH;
 HOST_REMATCH* host_rematch(void);
 
@@ -55,6 +58,8 @@ HOST_STAGES* host_stages(void);
    its chosen stage's */
 void host_stage_pics_unpacked(void* base);
 void host_stage_pic(int place, void* base);
+/* one place's picture to its stage c's (0 the disc's), its chosen one kept: the random stage's (select.c) */
+void host_stage_pic_put(int place, int c, void* base);
 /* 0 to n - 1 by the host's chance (the arcade's pick among a place's stages: the game's nlRand left as the disc's) */
 int host_stage_random(int n);
 
@@ -65,6 +70,7 @@ int host_stage_random(int n);
 #pragma weak host_stages
 #pragma weak host_stage_pics_unpacked
 #pragma weak host_stage_pic
+#pragma weak host_stage_pic_put
 #pragma weak host_stage_random
 #pragma weak host_mods_files
 #pragma weak host_rematch_on

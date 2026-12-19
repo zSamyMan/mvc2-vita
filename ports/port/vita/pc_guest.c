@@ -726,6 +726,7 @@ static unsigned fight_pad(int* on) {
 extern int rd_discard;      /* render/rd.c */
 void nl_tex_frame(void);    /* nl/nl_tex.c */
 static int hide;
+static int shot_window;      /* MVC2_HUNT: a picture's frames (host_shot_hide) */
 
 int vita_pc_guest_hiding(void) {
     return hide != 0;
@@ -787,9 +788,15 @@ static void view(int session) {
             }
         }
         s = session ? s + 1 : 0;
+        shot_window = 0;
         for (i = 0; session && i < shots; i++) {
             if ((int)s > at[i] - 40 && (int)s < at[i] + 20) {
                 hide = rd_discard = 0, rd_gpu_tl = 0;
+                shot_window = 1;
+                if ((int)s == at[i] - 1) {
+                    extern int rd_mirror_dump;      /* render/rd_vgl.c */
+                    rd_mirror_dump = 1;
+                }
                 if ((int)s == at[i]) {
                     host_log("foto %d", i);     /* the screen still for 4 s: taken from outside (glReadPixels is black there) */
                     sceKernelDelayThread(4000000);
@@ -799,6 +806,23 @@ static void view(int session) {
     }
 #endif
 }
+
+#ifdef MVC2_HUNT
+/* src/disp.c: in the frames drawn for a picture of the stage's ends, the players' sprites dropped (MVC2_SHOT_PL=1 keeps
+   them): the stage seen whole, nothing of it under a player */
+int host_shot_hide(int on) {
+    static int keep = -1;
+    if (keep < 0) {
+        const char* v = getenv("MVC2_SHOT_PL");
+        keep = v != NULL && atoi(v) != 0;
+    }
+    if (!shot_window || keep) {
+        return 0;
+    }
+    rd_discard = on;
+    return 1;
+}
+#endif
 
 void pc_guest_pad(uint32_t* player1, uint32_t* player2) {
     static unsigned frame, told;

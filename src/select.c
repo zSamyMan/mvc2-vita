@@ -660,6 +660,12 @@ static int sel_stage_move( PLAYER_WORK *pl_w )
 		}
 #ifdef HOST_PORT
 		stage_added_set( !sel_w.stage_cur ) ;
+		/* the random stage: its picture the stage drawn's, one of those added too (the place's chosen one kept) */
+		if( !sel_w.stage_cur && host_stages && host_stage_pic_put ){
+			host_stage_pic_put( stage_no, host_stages()->load_stage, ( void * )0x0cc60000 ) ;
+			tex_req_flag = 1 ;
+			tex_req_no = 29 ;
+		}
 		{ extern void port_dbg_stage_apply( void ) ; port_dbg_stage_apply() ; }	/* the debug menu's stage, if set */
 #endif
 		return 1 ;

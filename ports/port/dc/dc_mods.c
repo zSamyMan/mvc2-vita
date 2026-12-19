@@ -816,14 +816,12 @@ int host_stage_added_on(void) {
 }
 
 /* the place's picture in the select's (base: the 17 pictures unpacked): its chosen stage's, or the disc's back */
-void host_stage_pic(int place, void* base) {
+void host_stage_pic_put(int place, int c, void* base) {
     uint8_t* at;
-    int c;
     if (place < 0 || place >= STAGE_PLACES || place_n[place] == 0) {
         return;
     }
     at = (uint8_t*)base + place * PIC_BYTES;
-    c = stages.choice[place];
     if (c > 0 && c <= place_n[place] && extras[place_of[place][c - 1]].pic != NULL) {
         if (pic_disc[place] == NULL && (pic_disc[place] = malloc(PIC_BYTES)) != NULL) {
             memcpy(pic_disc[place], at, PIC_BYTES);
@@ -831,6 +829,12 @@ void host_stage_pic(int place, void* base) {
         memcpy(at, extras[place_of[place][c - 1]].pic, PIC_BYTES);
     } else if (pic_disc[place] != NULL) {
         memcpy(at, pic_disc[place], PIC_BYTES);
+    }
+}
+
+void host_stage_pic(int place, void* base) {
+    if (place >= 0 && place < STAGE_PLACES) {
+        host_stage_pic_put(place, stages.choice[place], base);
     }
 }
 

@@ -289,3 +289,33 @@ under the answer chosen; one a side, moved out on WIDE); the players' names (the
 up. Answered: `game_reset`, the select. QUIT as before. REMATCH off: the disc's way. Tested guest against guest (two
 sessions, no desync): the win screen, its skip, the question, the select after.
 
+## Round 3: the win screen, REMATCH's boxes, the random stage's picture, WIDE (2026-12-18)
+
+- **The win screen skipped**: any button (after its first half second) takes it to its end at once. The WIN page is
+  put in its place (`rank_page.c`), the light's rounds are over (`rank_bg.c`), and the camera's path is run to its
+  end in the same frame (`ranking.c`: only its sums, nothing drawn). This is HOST_REMATCH.win_skip.
+- **REMATCH's boxes**: they open from their centres in 10 frames, as the pause's window does; the words come once
+  they are open. Each answer sounds and blinks its green bar for 30 frames. The question stays up until both blinks
+  are over, the second answer's included, then goes to the select (or QUIT to the rooms). A QUIT shows its bar too,
+  and its words and boxes are dropped with the reset (`SysTransReset`), not left over the reset's frames.
+  The state is HOST_REMATCH.open_timer and flash[2].
+- **The random stage's picture**: the Versus select's random stage, when it falls on a stage added, now shows that
+  stage's picture (`host_stage_pic_put`). The place's chosen one is kept for the next select.
+- **WIDE: the stages added's ends** (`render/rd_vgl.c`, `wide_mirror`):
+  - A picture's flat edge is any run of columns, each the same as the next on nine rows in ten of the piece's rows.
+    That covers one colour and also a band of one colour a row, such as Honda Bath House's purple gradient. The end
+    column is always trimmed, the texture's own edge too: a border's single column, or an edge column the filter
+    blends with the far side's (Greedia's cliffs, dark), is no longer drawn twice as a line at the fold. The trim
+    stops at the 4:3 screen's side, so a piece flat all over (Greedia's sky) is still continued from the margin.
+  - The untextured layers facing us are continued as well, kept apart from the pictures at their depth. This covers
+    Onslaught's horizon gradient, whose ends showed the dark background as a square.
+  - A piece narrower than half the screen is continued only where it is cut short: opaque at an end in the margin,
+    and seen in part on the 4:3 screen (Onslaught's ship).
+  - Planes not facing us are folded over their picture's end, a line of the world's (`mirror_planes`). An example is
+    Suzaku Castle's floor, whose far rows ended short of the corners. The line is fitted on the screen as
+    x = a + b·(1/w); each corner's mirror is the projection of the world's point mirrored about it, so the fold is
+    rigid.
+  - Every fold sits one pixel in, so there is no crack.
+  - The test pictures leave the players' sprites out (`host_shot_hide`, `src/disp.c`; MVC2_SHOT_PL=1 keeps them).
+  - On the picture frame, the stage's triangles by the sides are logged (`rd_mirror_dump`).
+

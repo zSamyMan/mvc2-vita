@@ -2,6 +2,7 @@
    ranking's file that slides in from its start to its place over 30 frames, then turns on the spot
    (types 0 and 1) or with the continue count (type 2) while its texture slides. */
 #include "player.h"
+#include "mods_hooks.h"	/* the port's: REMATCH's win screen skipped */
 
 extern void obj_uv_begin( int *src, void *obj ) ;
 extern int obj_uv_next( void ) ;
@@ -103,6 +104,16 @@ static void rank_page_main( PLAYER_WORK *ew )
 		work_free( ew ) ;
 		return ;
 	}
+#ifdef HOST_PORT
+	/* REMATCH's win screen skipped (ranking.c): the page at its end at once */
+	if( !ew->routine_0 && rematch_on() && host_rematch()->win_skip ){
+		ew->disp_flag = 1 ;
+		ew->timer0 = 30 ;
+		ew->routine_0 ++ ;
+		ew->pos = rank_page_end_tbl[ew->type] ;
+		return ;
+	}
+#endif
 	if( !ew->routine_0 ){
 		if( !Sys->timer3 ) return ;
 		ew->disp_flag = 1 ;

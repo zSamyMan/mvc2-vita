@@ -278,11 +278,15 @@ static void ranking_move( void )
 	sw = Sys->play_side ;
 	if( !sw ) sw = Sys->entry_side ;
 #ifdef HOST_PORT
-	/* a Versus match's win screen: any button of either side ends it, after its first half second (its WIN page
-	   brought in, if not yet in); REMATCH's question comes over its last frame, not faded out */
+	/* a Versus match's win screen: any button of either side ends it at once, after its first half second: the scene
+	   at its end (the WIN page in its place, the light's rounds over: rank_page.c, rank_bg.c), REMATCH's question over
+	   it, not faded out */
 	if( win_screen() && Sys->timer0 < 510 && ( ( sw_work[0].on | sw_work[1].on ) & WIN_SKIP_SW ) ){
 		if( !Sys->timer3 ) Sys->timer3 = 1 ;
+		host_rematch()->win_skip = 1 ;
 		skip = 1 ;
+		/* the camera's path (scr.c's path 3, some 160 frames) run to its end: only its sums, nothing drawn */
+		for( no = 0 ; no < 600 && scr_work.scr_type == 1 && scr_work.scr_routine[0] < 2 ; no ++ ) scr_move() ;
 	}
 #endif
 	if( skip || ( sw & 1 && sw_work[0].now & SKIP_SW && Sys->timer3 )

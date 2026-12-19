@@ -488,6 +488,13 @@ void game_disp( void )
 /*==============================================================*/
 /*			Draw the sprites, by priority						*/
 /*==============================================================*/
+#ifdef HOST_PORT
+/* the test builds' pictures of a stage's ends (pc_guest.c, pc-guest/cenarios.sh): the players' sprites left out of
+   the drawing, their works as they were (1 a player's drawing to drop, then 0 after it: nonzero while dropped) */
+int host_shot_hide( int on ) ;
+#pragma weak host_shot_hide
+#endif
+
 static void prio_disp( void )
 {
 	int i, j ;
@@ -496,6 +503,13 @@ static void prio_disp( void )
 	for( i = 0 ; i < PRIO_MAX ; i ++ ){
 		for( j = 0 ; j < disp_prio_cnt[i] ; j ++ ){
 			w = disp_prio_w[i][j] ;
+#ifdef HOST_PORT
+			if( w->work_kind == W_PL && host_shot_hide && host_shot_hide( 1 ) ){
+				pl_disp( w ) ;
+				host_shot_hide( 0 ) ;
+				continue ;
+			}
+#endif
 			if( w->work_kind == W_PL ) pl_disp( w ) ;
 			else ef_disp( w ) ;
 		}

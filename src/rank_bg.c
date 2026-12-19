@@ -2,6 +2,7 @@
    file, two that turn on the spot while their texture slides, and one that circles. They fade in
    a little once the scene has begun. */
 #include "player.h"
+#include "mods_hooks.h"	/* the port's: REMATCH's win screen skipped */
 
 extern void obj_uv_begin( int *src, void *obj ) ;
 extern int obj_uv_next( void ) ;
@@ -125,6 +126,13 @@ static void rank_bg_turn1( PLAYER_WORK *ew )
 /*==============================================================*/
 static void rank_bg_fly( PLAYER_WORK *ew )
 {
+#ifdef HOST_PORT
+	/* REMATCH's win screen skipped (ranking.c): the light's three rounds over */
+	if( rematch_on() && host_rematch()->win_skip ){
+		work_free( ew ) ;
+		return ;
+	}
+#endif
 	if( -- ew->timer0 == 0 ){
 		ew->timer0 = 64 ;
 		ew->pos = rank_bg_pos_tbl[ew->type] ;

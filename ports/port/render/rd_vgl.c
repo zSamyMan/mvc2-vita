@@ -3074,16 +3074,6 @@ static inline int facing(const RD_TRI* t) {
     return z > 0.0f && fabsf(t->v[1].z - z) <= e && fabsf(t->v[2].z - z) <= e;
 }
 
-/* a texture's columns of one colour at its sides (a converted stage's picture padded past what the 4:3 screen shows:
-   black, white, or the sky's own blue, as Suzaku Castle's), found once a texture (by its texels and serial) */
-typedef struct {
-    const void* texels;
-    uint32_t serial;
-    int16_t pad_l, pad_r;
-} TEXPAD;
-static TEXPAD texpads[16];
-static int texpad_next;
-
 /* a texel's colour as 5-6-5-ish channels (palette indices as they are: one index, one colour) */
 static inline void texel_rgb(const RD_TEXTURE* t, int i, int* c) {
     if (t->format == RD_PAL4 || t->format == RD_PAL8) {
@@ -3102,57 +3092,112 @@ static inline void texel_rgb(const RD_TEXTURE* t, int i, int* c) {
     }
 }
 
-/* column x all within a step or two of colour ref */
-static int column_is(const RD_TEXTURE* t, int x, const int* ref) {
-    int y, c[3], k = t->format == RD_PAL4 || t->format == RD_PAL8 ? 0 : 2;
-    for (y = 0; y < t->height; y++) {
-        texel_rgb(t, y * t->width + x, c);
-        if (abs(c[0] - ref[0]) > k || abs(c[1] - ref[1]) > k || abs(c[2] - ref[2]) > k) {
+/* a picture's flat edge: from column col on, toward dir, the columns the same as the next one in rows r0..r1 (each row
+   one colour across them: one colour's padding, black, white or the sky's own blue as Suzaku Castle's, or a band
+   of a colour a row, Honda Bath House's purple gradient); the steps counted (0: none), found once a texture's piece
+   (by its texels, serial and the piece's rows) */
+typedef struct {
+    const void* texels;
+    uint32_t serial;
+    int16_t col, dir, r0, r1, limit, run;
+} FLATRUN;
+static FLATRUN flatruns[64];
+static int flat_next;
+
+static int flat_run(const RD_TEXTURE* t, int col, int dir, int r0, int r1, int limit) {
+    FLATRUN* e;
+    int k, n, y, a[3], b[3], tol = t->format == RD_PAL4 || t->format == RD_PAL8 ? 0 : 2;
+    for (k = 0; k < 64; k++) {
+        e = &flatruns[k];
+        if (e->texels == t->texels && e->serial == t->serial && e->col == col && e->dir == dir && e->r0 == r0 &&
+            e->r1 == r1 && e->limit == limit) {
+            return e->run;
+        }
+    }
+    for (n = 0; n < limit; n++) {
+        /* nine rows in ten the same at least (a piece of the picture over the band at its foot: Honda Bath House's) */
+        int x0 = col + n * dir, x1 = x0 + dir, odd = 0, most = (r1 - r0 + 1) / 10;
+        if (x1 < 0 || x1 >= t->width) {
+            break;
+        }
+        for (y = r0; y <= r1 && odd <= most; y++) {
+            texel_rgb(t, y * t->width + x0, a);
+            texel_rgb(t, y * t->width + x1, b);
+            odd += abs(a[0] - b[0]) > tol || abs(a[1] - b[1]) > tol || abs(a[2] - b[2]) > tol;
+        }
+        if (odd > most) {
+            break;
+        }
+    }
+    e = &flatruns[flat_next], flat_next = (flat_next + 1) & 63;
+    e->texels = t->texels, e->serial = t->serial, e->col = (int16_t)col, e->dir = (int16_t)dir;
+    e->r0 = (int16_t)r0, e->r1 = (int16_t)r1, e->limit = (int16_t)limit, e->run = (int16_t)n;
+    if (vita_debug && n >= 2 && mirror_logged < 48 && (mirror_logged++, 1)) {
+        host_log("vgl: WIDE, a stage added: a %dx%d picture's flat edge, %d columns from column %d %s (rows %d..%d)",
+                 t->width, t->height, n + 1, col, dir > 0 ? "right" : "left", r0, r1);
+    }
+    return n;
+}
+
+/* most of a texture's column opaque in rows r0..r1 (the palettes' alpha unknown here: not) */
+static int column_opaque(const RD_TEXTURE* t, int col, int r0, int r1) {
+    FLATRUN* e;
+    int y, k, n = 0;
+    for (k = 0; k < 64; k++) {      /* found once a texture's piece, as its flat edges (dir 0) */
+        e = &flatruns[k];
+        if (e->texels == t->texels && e->serial == t->serial && e->col == col && e->dir == 0 && e->r0 == r0 && e->r1 == r1) {
+            return e->run;
+        }
+    }
+    for (y = r0; y <= r1; y++) {
+        uint16_t v = ((const uint16_t*)t->texels)[y * t->width + col];
+        if (t->format == RD_PAL4 || t->format == RD_PAL8) {
             return 0;
         }
+        n += t->format == RD_RGB565 || (t->format == RD_ARGB4444 ? (v >> 12) >= 8 : (v >> 15) != 0);
     }
-    return 1;
+    e = &flatruns[flat_next], flat_next = (flat_next + 1) & 63;
+    e->texels = t->texels, e->serial = t->serial, e->col = (int16_t)col, e->dir = 0;
+    e->r0 = (int16_t)r0, e->r1 = (int16_t)r1, e->limit = 0, e->run = (int16_t)(n * 2 > r1 - r0 + 1);
+    return e->run;
 }
 
-static const TEXPAD* texpad_of(const RD_TEXTURE* t) {
-    TEXPAD* e;
-    int k, ref[3], x;
-    if (t == NULL || t->texels == NULL || t->width < 16 || t->height < 4 || 0) {
-        return NULL;
-    }
-    for (k = 0; k < 16; k++) {
-        if (texpads[k].texels == t->texels && texpads[k].serial == t->serial) {
-            return &texpads[k];
-        }
-    }
-    e = &texpads[texpad_next], texpad_next = (texpad_next + 1) & 15;
-    e->texels = t->texels, e->serial = t->serial, e->pad_l = e->pad_r = 0;
-    texel_rgb(t, 0, ref);
-    for (x = 0; x < t->width / 3 && column_is(t, x, ref); x++) {
-    }
-    e->pad_l = (int16_t)(x >= 2 && x < t->width / 3 ? x : 0);
-    texel_rgb(t, t->width - 1, ref);
-    for (x = 0; x < t->width / 3 && column_is(t, t->width - 1 - x, ref); x++) {
-    }
-    e->pad_r = (int16_t)(x >= 2 && x < t->width / 3 ? x : 0);
-    if (vita_debug && (e->pad_l || e->pad_r)) {
-        host_log("vgl: WIDE, a stage added: a %dx%d texture padded with one colour, %d columns left, %d right",
-                 t->width, t->height, e->pad_l, e->pad_r);
-    }
-    return e;
-}
-
-/* where a triangle's picture lies on the screen, its texture's padded columns left out: x0..x1 (its own x range when
-   it has none, or its u runs past the texture) */
-static void content_x(const RD_FRAME* f, const RD_TRI* t, float* x0, float* x1) {
+/* where a triangle's picture lies on the screen, its flat edges left out: x0..x1 (its own x range when it has no
+   picture facing us, or its u runs past the texture). cut0 / cut1: that end the texture's own edge (u 0 or 1), the
+   picture cut there, not ended by an edge of its own. Only by the screen's sides (the rest as they are) */
+static void content_x(const RD_FRAME* f, const RD_TRI* t, float* x0, float* x1, int* cut0, int* cut1) {
     const RD_STATE* st = &f->states[t->state];
-    const TEXPAD* pd;
+    const RD_TEXTURE* tx = st->tex;
     const RD_VTX *a = &t->v[0], *b = &t->v[1], *c = &t->v[2];
-    float lo = fminf(a->x, fminf(b->x, c->x)), hi = fmaxf(a->x, fmaxf(b->x, c->x)), area, dux, duy, ul, ur, xl, xr;
-    *x0 = lo, *x1 = hi;
-    if (fminf(a->u, fminf(b->u, c->u)) < -0.001f || fmaxf(a->u, fmaxf(b->u, c->u)) > 1.001f ||
-        (pd = texpad_of(st->tex)) == NULL || (pd->pad_l == 0 && pd->pad_r == 0)) {
+    float lo = fminf(a->x, fminf(b->x, c->x)), hi = fmaxf(a->x, fmaxf(b->x, c->x)), area, dux, duy, umin, umax, vmin, vmax;
+    int e, W, H, r0, r1, limit, edge[2] = { 0, 0 };
+    (void)edge;
+    float eu[2] = { 0.0f, 0.0f };
+    *x0 = lo, *x1 = hi, *cut0 = *cut1 = 0;
+    umin = fminf(a->u, fminf(b->u, c->u)), umax = fmaxf(a->u, fmaxf(b->u, c->u));
+    if (tx == NULL || tx->texels == NULL || tx->width < 8 || umin < -0.001f || umax > 1.001f || (lo > 1.0f && hi < RD_WIDTH - 1.0f)) {
         return;
+    }
+    W = tx->width, H = tx->height;
+    vmin = fminf(a->v, fminf(b->v, c->v)), vmax = fmaxf(a->v, fmaxf(b->v, c->v));
+    r0 = (int)(vmin * H + 0.5f), r1 = (int)(vmax * H - 0.5f);
+    r0 = r0 < 0 ? 0 : r0 >= H ? H - 1 : r0;
+    r1 = r1 < r0 ? r0 : r1 >= H ? H - 1 : r1;
+    /* each end's u (its corners'), whether it is the texture's own edge (u 0 or 1), and whether the picture is still
+       opaque there: cut short (Onslaught's ship, its model ending in the wide margin where its picture goes on), not
+       ended by a clear edge of its own */
+    for (e = 0; e < 2; e++) {
+        int k, at = 0, col;
+        for (k = 0; k < 3; k++) {
+            if (fabsf(t->v[k].x - (e ? hi : lo)) < 0.5f) {
+                at++, eu[e] += t->v[k].u;
+                edge[e] += t->v[k].u < 0.002f || t->v[k].u > 0.998f;
+            }
+        }
+        eu[e] /= at, edge[e] = edge[e] == at;
+        col = (int)(eu[e] * W);
+        col = col < 0 ? 0 : col >= W ? W - 1 : col;
+        *(e ? cut1 : cut0) = column_opaque(tx, col, r0, r1);
     }
     area = (b->x - a->x) * (c->y - a->y) - (b->y - a->y) * (c->x - a->x);
     if (area == 0.0f) {
@@ -3163,41 +3208,67 @@ static void content_x(const RD_FRAME* f, const RD_TRI* t, float* x0, float* x1) 
     if (fabsf(dux) < 1e-7f || fabsf(duy) > fabsf(dux) * 0.01f) {    /* u along x alone (a picture facing us) */
         return;
     }
-    ul = (float)pd->pad_l / (float)st->tex->width, ur = 1.0f - (float)pd->pad_r / (float)st->tex->width;
-    xl = a->x + (ul - a->u) / dux, xr = a->x + (ur - a->u) / dux;
-    if (xl > xr) {
-        float k = xl;
-        xl = xr, xr = k;
+    limit = (int)((umax - umin) * W / 3.0f);
+    for (e = 0; e < 2; e++) {
+        float x = e ? hi : lo, u = a->u + (x - a->x) * dux;     /* the u at that end */
+        int dir = (dux > 0.0f) == (e == 0) ? 1 : -1;            /* inward, in the texture */
+        int col = (int)(u * W - (dir > 0 ? -0.5f : 0.5f)), n;
+        if ((e == 0 && lo > 1.0f) || (e == 1 && hi < RD_WIDTH - 1.0f)) {
+            continue;
+        }
+        col = col < 0 ? 0 : col >= W ? W - 1 : col;
+        n = limit >= 2 ? flat_run(tx, col, dir, r0, r1, limit) : 0;
+        {
+            /* the content from the first column past the flat ones, past the end's own column at least: a border's
+               column (Honda Bath House's purple), or the texture's edge column blended by the filter with the far
+               side's (Greedia's cliffs, dark), drawn twice by the mirror was a line. Not past the 4:3 screen's side:
+               a sky of one colour a row (Greedia's) is all flat, and its end in the margin is still to be continued */
+            float uc, xc;
+            n = n >= 2 ? n : 0;
+            uc = dir > 0 ? (float)(col + n + 1) / W : (float)(col - n) / W;
+            xc = a->x + (uc - a->u) / dux;
+            if (e == 0) {
+                *x0 = fmaxf(lo, fminf(fminf(hi, xc), fmaxf(lo, 1.0f)));
+            } else {
+                *x1 = fminf(hi, fmaxf(fmaxf(lo, xc), fminf(hi, RD_WIDTH - 1.0f)));
+            }
+            if (n >= 2) {
+                *(e ? cut1 : cut0) = 0;     /* a flat edge: padding, not a cut */
+            }
+        }
     }
-    *x0 = fmaxf(lo, xl), *x1 = fminf(hi, xr);
 }
 
-/* t mirrored about x = ax, cut to the side past it (side -1: left of it, 1: right), appended to list l */
-static void mirror_append(RD_FRAME* f, int l, const RD_TRI* t, float ax, float side) {
+/* t mirrored about the line x = ax + bz on the screen (z its 1/w: a line of the world's at one x, seen in perspective;
+   b 0 for a picture facing us), cut to the side past it (side -1: left of it, 1: right), appended to list l. A corner's
+   mirror is the projection of the world's point mirrored about that line's plane, so the copy is the stage's own
+   surface folded over at its end: rigid, at its depths, a hair nearer (over the padding or the background) */
+static void mirror_append(RD_FRAME* f, int l, const RD_TRI* t, float ax, float bz, float side) {
     RD_VTX m[3], p[4];
     int k, n = 0;
     /* the copy's winding turned back (corners 1 and 2 swapped), as a cull keeps it */
     m[0] = t->v[0], m[1] = t->v[2], m[2] = t->v[1];
     for (k = 0; k < 3; k++) {
-        m[k].x = 2.0f * ax - m[k].x;
-        m[k].z *= 1.0002f;      /* a hair nearer: over the layer's padding at its own depth */
+        m[k].x = 2.0f * (ax + bz * m[k].z) - m[k].x;
     }
-    /* cut at the axis, its corners' u, v and colours along its edges (one depth: a line on the screen is one in
-       the picture) */
+    /* cut at the line, its corners' u, v, depths and colours along its edges (all of them affine on the screen) */
     for (k = 0; k < 3; k++) {
         const RD_VTX *a = &m[k], *b = &m[(k + 1) % 3];
-        float sa = (a->x - ax) * side, sb = (b->x - ax) * side;
+        float sa = (a->x - ax - bz * a->z) * side, sb = (b->x - ax - bz * b->z) * side;
         if (sa >= 0.0f) {
             p[n++] = *a;
         }
         if ((sa >= 0.0f) != (sb >= 0.0f) && n < 4) {
             float q = sa / (sa - sb);
             p[n] = *a;
-            p[n].x = ax, p[n].y = a->y + (b->y - a->y) * q;
+            p[n].x = a->x + (b->x - a->x) * q, p[n].y = a->y + (b->y - a->y) * q;
             p[n].z = a->z + (b->z - a->z) * q;
             p[n].u = a->u + (b->u - a->u) * q, p[n].v = a->v + (b->v - a->v) * q;
             n++;
         }
+    }
+    for (k = 0; k < n; k++) {
+        p[k].z *= 1.0002f;      /* a hair nearer: over the layer's padding at its own depth */
     }
     for (k = 1; k + 1 < n && f->ntris[l] < f->room[l]; k++) {
         RD_TRI* o = &f->tris[l][f->ntris[l]++];
@@ -3207,11 +3278,148 @@ static void mirror_append(RD_FRAME* f, int l, const RD_TRI* t, float ax, float s
     }
 }
 
+int rd_mirror_dump;     /* pc_guest.c (the test builds' pictures): the next frame's stage triangles by the sides logged */
+
+static void mirror_dump(const RD_FRAME* f) {
+    int l, i, n = 0;
+    host_log("mirror dump: frame %u, game x %.1f..%.1f", presented, game_x0, game_x0 + game_w);
+    for (l = 0; l < RD_LISTS; l++) {
+        for (i = 0; i < f->ntris[l] && n < 400; i++) {
+            const RD_TRI* t = &f->tris[l][i];
+            const RD_TEXTURE* tx = f->states[t->state].tex;
+            float lo = fminf(t->v[0].x, fminf(t->v[1].x, t->v[2].x)), hi = fmaxf(t->v[0].x, fmaxf(t->v[1].x, t->v[2].x));
+            float yl = fminf(t->v[0].y, fminf(t->v[1].y, t->v[2].y)), yh = fmaxf(t->v[0].y, fmaxf(t->v[1].y, t->v[2].y));
+            float x0, x1;
+            int c0, c1;
+            if (!(t->stays & 4) || (lo > 40.0f && hi < 600.0f)) {
+                continue;
+            }
+            content_x(f, t, &x0, &x1, &c0, &c1);
+            n++;
+            host_log("mirror dump: l%d #%d %s%s 1/w %.6f x %.1f..%.1f (c %.1f..%.1f%s%s) y %.1f..%.1f u %.3f..%.3f "
+                     "tex %dx%d f%d col %08X", l, i, tx ? "T" : "-", facing(t) ? "F" : "-", t->v[0].z, lo, hi, x0, x1,
+                     c0 ? " cut0" : "", c1 ? " cut1" : "", yl, yh,
+                     fminf(t->v[0].u, fminf(t->v[1].u, t->v[2].u)), fmaxf(t->v[0].u, fmaxf(t->v[1].u, t->v[2].u)),
+                     tx ? tx->width : 0, tx ? tx->height : 0, tx ? (int)tx->format : -1, (unsigned)t->v[0].base);
+        }
+    }
+}
+
+/* a plane of the stage's not facing us (a floor seen in perspective, Suzaku Castle's: its far rows ending short of
+   the wide screen's corners), its picture's end a line of the world's (its corners at one u there, as a texture's
+   edge): that line on the screen fitted as x = a + bz, and the plane folded over it past its end */
+static void mirror_planes(RD_FRAME* f, int l, float need_lo, float need_hi) {
+    enum { GROUPS = 8 };
+    const RD_TEXTURE* g[GROUPS];
+    int ng = 0, i, k, m, e, ntris = f->ntris[l];
+    const RD_TRI* tris = f->tris[l];
+    for (i = 0; i < ntris; i++) {
+        const RD_TRI* t = &tris[i];
+        const RD_TEXTURE* tx = f->states[t->state].tex;
+        if (!(t->stays & 4) || tx == NULL || facing(t)) {
+            continue;
+        }
+        for (m = 0; m < ng && g[m] != tx; m++) {
+        }
+        if (m == ng && ng < GROUPS) {
+            g[ng++] = tx;
+        }
+    }
+    for (m = 0; m < ng; m++) {
+        for (e = 0; e < 2; e++) {
+            /* the end: the corner farthest that way, and every corner at its u */
+            float ex = e ? -1e9f : 1e9f, eu = 0.0f, sz = 0, sx = 0, szz = 0, szx = 0, zl = 1e9f, zh = -1e9f, ax, bz, gap = 0;
+            int nv = 0, ok = 1, in = 0, ntex = 0;
+            for (i = 0; i < ntris; i++) {
+                const RD_TRI* t = &tris[i];
+                if (!(t->stays & 4) || f->states[t->state].tex != g[m] || facing(t)) {
+                    continue;
+                }
+                ntex++;
+                for (k = 0; k < 3; k++) {
+                    if (t->v[k].u < -0.001f || t->v[k].u > 1.001f) {
+                        ok = 0;
+                    }
+                    if (e ? t->v[k].x > ex : t->v[k].x < ex) {
+                        ex = t->v[k].x, eu = t->v[k].u;
+                    }
+                }
+            }
+            if (!ok || ntex < 2 || (e ? ex < RD_WIDTH - 1.0f : ex > 1.0f)) {
+                continue;
+            }
+            for (i = 0; i < ntris; i++) {
+                const RD_TRI* t = &tris[i];
+                if (!(t->stays & 4) || f->states[t->state].tex != g[m] || facing(t)) {
+                    continue;
+                }
+                for (k = 0; k < 3; k++) {
+                    const RD_VTX* v = &t->v[k];
+                    if (fabsf(v->u - eu) > 0.002f) {
+                        continue;
+                    }
+                    nv++, sz += v->z, sx += v->x, szz += v->z * v->z, szx += v->z * v->x;
+                    zl = fminf(zl, v->z), zh = fmaxf(zh, v->z);
+                    if (e ? v->x < RD_WIDTH - 1.0f : v->x > 1.0f) {
+                        ok = 0;             /* the end seen on the 4:3 screen too: the stage's own */
+                    }
+                    if (e ? v->x < need_hi : v->x > need_lo) {
+                        in = 1;             /* the end on the wide screen */
+                    }
+                }
+            }
+            if (!ok || !in || nv < 3 || zh - zl < zh * 0.01f) {
+                continue;
+            }
+            bz = (nv * szx - sz * sx) / (nv * szz - sz * sz);
+            ax = (sx - bz * sz) / nv;
+            /* every corner at that u on the line (to 2 pixels), the gap's widest */
+            for (i = 0; i < ntris && ok; i++) {
+                const RD_TRI* t = &tris[i];
+                if (!(t->stays & 4) || f->states[t->state].tex != g[m] || facing(t)) {
+                    continue;
+                }
+                for (k = 0; k < 3; k++) {
+                    const RD_VTX* v = &t->v[k];
+                    if (fabsf(v->u - eu) <= 0.002f) {
+                        float ln = ax + bz * v->z;
+                        ok &= fabsf(v->x - ln) <= 2.0f;
+                        gap = fmaxf(gap, e ? need_hi - ln : ln - need_lo);
+                    }
+                }
+            }
+            if (!ok || gap <= 0.0f) {
+                continue;
+            }
+            if (vita_debug && mirror_logged < 48 && (mirror_logged++, 1)) {
+                host_log("vgl: WIDE, a stage added: a plane in list %d (%dx%d picture) ends on the wide screen at x %.1f "
+                         "+ %.1f z (%d corners, 1/w %.6f..%.6f): folded over its %s end", l, g[m]->width, g[m]->height,
+                         ax, bz, nv, zl, zh, e ? "right" : "left");
+            }
+            ax += e ? -1.0f : 1.0f;     /* a pixel in: no crack at the fold */
+            for (i = 0; i < ntris; i++) {
+                const RD_TRI* t = &tris[i];
+                float dmin = 1e9f;
+                if (!(t->stays & 4) || f->states[t->state].tex != g[m] || facing(t)) {
+                    continue;
+                }
+                for (k = 0; k < 3; k++) {
+                    float d = (t->v[k].x - ax - bz * t->v[k].z) * (e ? -1.0f : 1.0f);
+                    dmin = fminf(dmin, d);
+                }
+                if (dmin < gap + 2.0f) {
+                    mirror_append(f, l, t, ax, bz, e ? 1.0f : -1.0f);
+                }
+            }
+        }
+    }
+}
+
 static void wide_mirror(RD_FRAME* f) {
-    enum { LAYERS = 16 };
-    struct { float z, lo, hi; int n; } ly[LAYERS];
+    enum { LAYERS = 24 };
+    struct { float z, lo, hi; int n, tex, cut_lo, cut_hi; } ly[LAYERS];
     float need_lo = game_x0 - 1.0f, need_hi = game_x0 + game_w + 1.0f;
-    int i, j, l, m;
+    int i, l, m;
     if (mirror_on < 0) {
         mirror_on = getenv("MVC2_WIDE_MIRROR") == NULL || atoi(getenv("MVC2_WIDE_MIRROR")) != 0;
         mirror_dbg = getenv("MVC2_MIRROR_LOG") != NULL;
@@ -3219,72 +3427,89 @@ static void wide_mirror(RD_FRAME* f) {
     if (aspect_mode != ASPECT_WIDE || !mirror_on || host_stage_added_on == NULL || !host_stage_added_on()) {
         return;
     }
+    if (rd_mirror_dump) {
+        rd_mirror_dump = 0;
+        mirror_dump(f);
+    }
     for (l = 0; l < RD_LISTS; l++) {
         const RD_TRI* tris = f->tris[l];
         int nl = 0, ntris = f->ntris[l];
+        /* the layers facing us: by depth, textured or not (an untextured band apart from the pictures by it:
+           Onslaught's horizon, a gradient of plain quads ending short of the side) */
         for (i = 0; i < ntris; i++) {
             const RD_TRI* t = &tris[i];
             float z = t->v[0].z, x0, x1;
-            if (!(t->stays & 4) || f->states[t->state].tex == NULL || !facing(t)) {
+            int tex = f->states[t->state].tex != NULL, c0, c1;
+            if (!(t->stays & 4) || !facing(t)) {
                 continue;
             }
-            for (m = 0; m < nl && fabsf(ly[m].z - z) > ly[m].z * 0.002f; m++) {
+            for (m = 0; m < nl && (ly[m].tex != tex || fabsf(ly[m].z - z) > ly[m].z * 0.002f); m++) {
             }
             if (m == nl) {
                 if (nl == LAYERS) {
                     continue;
                 }
-                ly[nl].z = z, ly[nl].lo = 1e9f, ly[nl].hi = -1e9f, ly[nl].n = 0;
+                ly[nl].z = z, ly[nl].lo = 1e9f, ly[nl].hi = -1e9f, ly[nl].n = 0, ly[nl].tex = tex;
+                ly[nl].cut_lo = ly[nl].cut_hi = 0;
                 nl++;
             }
-            content_x(f, t, &x0, &x1);
+            content_x(f, t, &x0, &x1, &c0, &c1);
+            if (x0 < ly[m].lo - 0.5f) {
+                ly[m].cut_lo = c0;
+            } else if (x0 < ly[m].lo + 0.5f) {
+                ly[m].cut_lo |= c0;
+            }
+            if (x1 > ly[m].hi + 0.5f) {
+                ly[m].cut_hi = c1;
+            } else if (x1 > ly[m].hi - 0.5f) {
+                ly[m].cut_hi |= c1;
+            }
             ly[m].lo = x0 < ly[m].lo ? x0 : ly[m].lo;
             ly[m].hi = x1 > ly[m].hi ? x1 : ly[m].hi;
             ly[m].n++;
         }
         if (mirror_dbg > 0 && (presented % 120) == 0) {
-            int st4 = 0, fc = 0, tx = 0;
-            for (i = 0; i < ntris; i++) {
-                st4 += (tris[i].stays & 4) != 0;
-                fc += (tris[i].stays & 4) && facing(&tris[i]);
-                tx += (tris[i].stays & 4) && facing(&tris[i]) && f->states[tris[i].state].tex != NULL;
-            }
-            host_log("mirror: frame %u list %d: %d tris, %d stage, %d facing, %d textured, %d layers", presented, l, ntris,
-                     st4, fc, tx, nl);
+            host_log("mirror: frame %u list %d: %d tris, %d layers", presented, l, ntris, nl);
             for (m = 0; m < nl; m++) {
-                host_log("mirror:   layer 1/w %.6f x %.1f..%.1f (%d)", ly[m].z, ly[m].lo, ly[m].hi, ly[m].n);
+                host_log("mirror:   layer 1/w %.6f x %.1f..%.1f (%d%s%s%s)", ly[m].z, ly[m].lo, ly[m].hi, ly[m].n,
+                         ly[m].tex ? "" : ", plain", ly[m].cut_lo ? ", cut left" : "", ly[m].cut_hi ? ", cut right" : "");
             }
         }
         for (m = 0; m < nl; m++) {
-            /* its picture's end in the wide margin (past the 4:3 screen's side, short of the wide one's) */
-            int left = ly[m].lo > need_lo && ly[m].lo <= 1.0f, right = ly[m].hi < need_hi && ly[m].hi >= RD_WIDTH - 1.0f;
-            if (ly[m].hi - ly[m].lo < RD_WIDTH * 0.5f || !(left || right)) {
+            /* its picture's end in the wide margin (past the 4:3 screen's side, short of the wide one's); a piece
+               narrower than half the screen only where it is cut short there, opaque, seen on the 4:3 screen in part
+               (Onslaught's ship) */
+            int wide = ly[m].hi - ly[m].lo >= RD_WIDTH * 0.5f;
+            int left = ly[m].lo > need_lo && ly[m].lo <= 1.0f && (wide || (ly[m].cut_lo && ly[m].hi > 1.0f));
+            int right = ly[m].hi < need_hi && ly[m].hi >= RD_WIDTH - 1.0f && (wide || (ly[m].cut_hi && ly[m].lo < RD_WIDTH - 1.0f));
+            float al = ly[m].lo + 1.0f, ar = ly[m].hi - 1.0f;      /* a pixel in: no crack at the fold */
+            if (!(left || right)) {
                 continue;
             }
-            if (vita_debug && mirror_logged < 24 && (mirror_logged++, 1)) {
-                host_log("vgl: WIDE, a stage added: its layer in list %d at 1/w %.6f, x %.1f..%.1f (%d triangles), "
-                         "continued past its %s end by its edge mirrored", l, ly[m].z, ly[m].lo, ly[m].hi, ly[m].n,
-                         left && right ? "left and right" : left ? "left" : "right");
+            if (vita_debug && mirror_logged < 48 && (mirror_logged++, 1)) {
+                host_log("vgl: WIDE, a stage added: its %slayer in list %d at 1/w %.6f, x %.1f..%.1f (%d triangles), "
+                         "continued past its %s end by its edge mirrored", ly[m].tex ? "" : "plain ", l, ly[m].z, ly[m].lo,
+                         ly[m].hi, ly[m].n, left && right ? "left and right" : left ? "left" : "right");
             }
             for (i = 0; i < ntris; i++) {
                 const RD_TRI* t = &tris[i];
                 float lo, hi;
-                if (!(t->stays & 4) || f->states[t->state].tex == NULL || !facing(t) ||
+                if (!(t->stays & 4) || (f->states[t->state].tex != NULL) != ly[m].tex || !facing(t) ||
                     fabsf(ly[m].z - t->v[0].z) > ly[m].z * 0.002f) {
                     continue;
                 }
                 lo = fminf(t->v[0].x, fminf(t->v[1].x, t->v[2].x)), hi = fmaxf(t->v[0].x, fmaxf(t->v[1].x, t->v[2].x));
                 /* the triangles reaching within the gap's width inside the end, mirrored onto the gap */
-                if (left && lo < ly[m].lo + (ly[m].lo - need_lo) && hi > ly[m].lo) {
-                    mirror_append(f, l, t, ly[m].lo, -1.0f);
+                if (left && lo < al + (al - need_lo) && hi > al) {
+                    mirror_append(f, l, t, al, 0.0f, -1.0f);
                 }
-                if (right && hi > ly[m].hi - (need_hi - ly[m].hi) && lo < ly[m].hi) {
-                    mirror_append(f, l, t, ly[m].hi, 1.0f);
+                if (right && hi > ar - (need_hi - ar) && lo < ar) {
+                    mirror_append(f, l, t, ar, 0.0f, 1.0f);
                 }
             }
         }
+        mirror_planes(f, l, need_lo, need_hi);
     }
-    (void)j;
 }
 
 static void prepare(const VFRAME* v) {
