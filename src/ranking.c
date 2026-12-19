@@ -1,6 +1,7 @@
 /* The rankings: the screen after a game that shows the player's place, the attract mode's
    ranking with the top team, and the tables' defaults. */
 #include "player.h"
+#include "mods_hooks.h"	/* the port's: REMATCH's win screen */
 
 #define SKIP_SW	0x360	/* the buttons that end the screen early */
 #define NAME_SPACE	42	/* the name entry's letter for a space */
@@ -18,6 +19,20 @@ extern void rank_mark_set( int no, int a );
 #ifdef TARGET_DC
 extern void fight_load_start( int no );	/* am_load.c: asks the disc for a scene's files */
 extern void adx_pause( int flag );	/* pl_sw.c: holds the music */
+#endif
+
+#ifdef HOST_PORT
+/* vs_sys.c's REMATCH: the question after a Versus match's win screen (1 while up, 2 for a QUIT), and its boxes */
+extern int vs_rematch_ask( void ) ;
+extern void vs_rematch_disp( void ) ;
+extern void game_reset( void ) ;	/* s_play.c: back to the Versus select */
+/* this ranking is a Versus match's win screen, REMATCH's question after it */
+static inline int win_screen( void )
+{
+	return rematch_on() && Sys->home_mode == HOME_VERSUS && host_rematch()->win_screen ;
+}
+/* any button of either side ends the win screen */
+#define WIN_SKIP_SW	( KEY_LP | KEY_HP | KEY_LK | KEY_HK | KEY_A1 | KEY_A2 | KEY_START )
 #endif
 
 static void rank_disp_set( void );
@@ -221,6 +236,9 @@ void RankingMain( void )
 		work_list_move( W_SYS ) ;
 	}
 	SysTransSet( disp_front_stage2 ) ;
+#ifdef HOST_PORT
+	if( win_screen() && host_rematch()->asking ) SysTransSet( vs_rematch_disp ) ;	/* over the scene */
+#endif
 }
 
 /*==============================================================*/
@@ -254,15 +272,28 @@ static void ranking_move( void )
 	int sw ;
 	int rank ;
 	int no ;
+	int skip = 0 ;
 
 	Sys->entry_stop = Sys->play_side ? 0 : 1 ;
 	sw = Sys->play_side ;
 	if( !sw ) sw = Sys->entry_side ;
-	if( ( sw & 1 && sw_work[0].now & SKIP_SW && Sys->timer3 )
+#ifdef HOST_PORT
+	/* a Versus match's win screen: any button of either side ends it, after its first half second (its WIN page
+	   brought in, if not yet in); REMATCH's question comes over its last frame, not faded out */
+	if( win_screen() && Sys->timer0 < 510 && ( ( sw_work[0].on | sw_work[1].on ) & WIN_SKIP_SW ) ){
+		if( !Sys->timer3 ) Sys->timer3 = 1 ;
+		skip = 1 ;
+	}
+#endif
+	if( skip || ( sw & 1 && sw_work[0].now & SKIP_SW && Sys->timer3 )
 	 || ( sw & 2 && sw_work[1].now & SKIP_SW && Sys->timer3 ) || !--Sys->timer0 ) Sys->routine_1 ++ ;
 	if( Sys->timer0 == 360 ) Sys->timer3 = 1 ;
 	if( Sys->timer0 == 330 ) Sys->timer3 = 2 ;
+#ifdef HOST_PORT
+	if( Sys->timer0 == 120 && !win_screen() ) fade_out_set( 0, 20 ) ;
+#else
 	if( Sys->timer0 == 120 ) fade_out_set( 0, 20 ) ;
+#endif
 	if( Sys->timer3 == 2 ){
 		if( Sys->vs_flag ) rank = pl_work[Sys->rank_side].win_rank ;
 		else rank = pl_work[Sys->rank_side].score_rank ;
@@ -295,6 +326,26 @@ static void ranking_move( void )
 /*--------------------------------------------------------------*/
 static void ranking_end( void )
 {
+#ifdef HOST_PORT
+	if( win_screen() ){
+		/* REMATCH's question over the win screen's last frame; answered, the Versus select (as play_end's
+		   game_reset would have been) */
+		switch( vs_rematch_ask() ){
+		case 1 :
+			scr_move() ;
+			light_dummy() ;
+			fog_set() ;
+			return ;
+		case 2 :	/* QUIT: the title's */
+			return ;
+		}
+		sound_all_off() ;
+		se_all_off() ;
+		stream_stop() ;
+		game_reset() ;
+		return ;
+	}
+#endif
 	Sys->routine_0 = 0 ;
 	Sys->routine_1 = 0 ;
 	Sys->routine_2 = 0 ;

@@ -83,6 +83,7 @@ typedef struct {
                                    over (job 5), while the frame before is drawn: prepare waits for them */
     char hud[64];               /* the netcode's frames between the hyper gauges (net_session.c), "" for none */
     char names[2][32];          /* a session's players under the life gauges, "" for none */
+    int names_y;                /* their row in the game's 480: 116, or 180 above REMATCH's boxes */
     RD_GAME_ITEM items[RD_GAME_ITEMS];  /* the port's words and pictures on the game's screen (rd_vgl_game_item) */
     int nitems;
 } VFRAME;
@@ -91,6 +92,7 @@ const char* vita_net_hud_text(void) __attribute__((weak));     /* net_session.c 
 void mg_hud_text(const char* s, float x, float cy, float scale, float width);    /* config_menu.c: outside menus */
 void mg_hud_text_side(const char* s, float x, float cy, float scale, float width, int align);
 int vita_net_hud_names(char* p1, char* p2, int n) __attribute__((weak));       /* net_session.c */
+int vita_net_names_low(void) __attribute__((weak));     /* net_session.c: REMATCH's question up, the names over its boxes */
 void mg_game_item(const RD_GAME_ITEM* it, float x, float y, float h);   /* config_menu.c */
 void mg_game_service(void);                                              /* config_menu.c */
 void mg_game_flush(void);                                                /* config_menu.c */
@@ -5229,6 +5231,7 @@ static struct {
     int nitems;
     char hud[64];
     char names[2][32];
+    int names_y;
 } drawn;
 
 static void drawn_keep(const VFRAME* v) {
@@ -5236,6 +5239,7 @@ static void drawn_keep(const VFRAME* v) {
     memcpy(drawn.items, v->items, sizeof drawn.items[0] * (size_t)v->nitems);
     memcpy(drawn.hud, v->hud, sizeof drawn.hud);
     memcpy(drawn.names, v->names, sizeof drawn.names);
+    drawn.names_y = v->names_y;
 }
 
 float rd_vgl_view_right(void) {
@@ -5952,7 +5956,7 @@ static int render_main(SceSize args, void* argp) {
         }
         if (drawn.names[0][0] != 0 || drawn.names[1][0] != 0) {
             /* under each side's life gauge and partners' (the game's 44, 113 from its corner), where WIDE moves them */
-            float k = view_w / ((float)RD_WIDTH + 2.0f * host_wide_x), y = 116.0f * SCREEN_H / (float)RD_HEIGHT;
+            float k = view_w / ((float)RD_WIDTH + 2.0f * host_wide_x), y = drawn.names_y * SCREEN_H / (float)RD_HEIGHT;
             mg_hud_text_side(drawn.names[0], view_x0 + 44.0f * k, y, 0.68f, 200.0f * k, 0);
             mg_hud_text_side(drawn.names[1], view_x0 + view_w - 44.0f * k, y, 0.68f, 200.0f * k, 2);
         }
@@ -6293,6 +6297,7 @@ void rd_vgl_present(void) {
     {
         const char* hud = vita_net_hud_text != NULL ? vita_net_hud_text() : NULL;
         snprintf(v->hud, sizeof v->hud, "%s", hud != NULL ? hud : "");
+        v->names_y = vita_net_names_low != NULL && vita_net_names_low() ? 180 : 116;
         if (vita_net_hud_names == NULL || !vita_net_hud_names(v->names[0], v->names[1], (int)sizeof v->names[0])) {
             v->names[0][0] = v->names[1][0] = 0;
         }

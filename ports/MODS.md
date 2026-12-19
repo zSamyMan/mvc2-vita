@@ -276,3 +276,16 @@ Cube, Honda Bath House, Galactus V2, Greedia Red. Galactus and Spencer Estate ar
 - Tested guest against guest (teste.sh): the question pictured on WIDE; 2P's QUIT ended the session and the rooms'
   menu opened again; the WAIT answers ran out to CHANGE TEAM. MVC2_GUEST_REMATCH takes QUIT too.
 
+## The win screen before REMATCH (2026-12-18)
+
+The Dreamcast's Versus goes straight back to the select after a match (s_play.c `play_end`: `game_reset`); the
+arcade's event game's win screen (ranking.c with `play_mode` 96 and `event_flag`: the purple tunnel, 1P / 2P WIN and
+the winner's team, the VERSUS model DM06 and its pictures still in memory) was never shown. With REMATCH on, a Versus
+match between two players now: VS_EXIT notes the teams (vs_sys.c `rematch_note`, HOST_REMATCH.win_screen), play_end
+keeps the ranking, the win screen plays (any button of either side ends it after half a second, its WIN page brought in
+if not yet; no fade at its end), and `ranking_end` asks the question over its last frame (`vs_rematch_ask`), in boxes (1P / 2P centred in each, REMATCH? above the WIN page)
+drawn as the pause's (`vs_rematch_disp`: the screen darkened, a white edge, the blue going lighter down, the green bar
+under the answer chosen; one a side, moved out on WIDE); the players' names (the port's) over the boxes while it is
+up. Answered: `game_reset`, the select. QUIT as before. REMATCH off: the disc's way. Tested guest against guest (two
+sessions, no desync): the win screen, its skip, the question, the select after.
+

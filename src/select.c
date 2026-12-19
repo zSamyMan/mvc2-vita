@@ -1646,6 +1646,7 @@ static void sel_exit( void )
 	if( rematch_on() ){	/* the REMATCH's answers are used up */
 		host_rematch()->keep = 0 ;
 		host_rematch()->answer[0] = host_rematch()->answer[1] = 0 ;
+		host_rematch()->win_screen = 0 ;
 	}
 #endif
 	Sys->scene_no ++ ;

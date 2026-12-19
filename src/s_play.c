@@ -485,6 +485,11 @@ static void play_end( void )
 		break ;
 	case 1 :
 	case 2 :
+#ifdef HOST_PORT
+		/* REMATCH (vs_sys.c): the Versus match's win screen first, as the arcade's event game shows it (ranking.c:
+		   1P / 2P WIN and the team), then the question over it; the select after them (ranking_end) */
+		if( Sys->home_mode == HOME_VERSUS && rematch_on() && host_rematch()->win_screen ) break ;
+#endif
 		game_reset() ;
 		break ;
 	case 5 :

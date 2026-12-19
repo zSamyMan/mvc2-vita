@@ -38,6 +38,7 @@
 #include "rd_vgl.h"
 #include "net_room.h"
 #include "net_session.h"
+#include "mods_hooks.h"
 
 int game_restart(void);                 /* start.c: the program started again */
 extern uint32_t nl_random_next;         /* nlmath.c */
@@ -167,8 +168,13 @@ const char* vita_net_hud_text(void) {
 }
 
 /* the renderer's (rd_vgl.c): the players' names under the life gauges, in a session's fight */
+/* REMATCH's question up (src/vs_sys.c: over the win screen, no gauges there): the names shown, just above its boxes */
+int vita_net_names_low(void) {
+    return state == NS_VERSUS && host_rematch != NULL && host_rematch()->asking;
+}
+
 int vita_net_hud_names(char* p1, char* p2, int n) {
-    if (state != NS_VERSUS || (names[0][0] == 0 && names[1][0] == 0) || !hud_on()) {
+    if (state != NS_VERSUS || (names[0][0] == 0 && names[1][0] == 0) || (!hud_on() && !vita_net_names_low())) {
         return 0;
     }
     snprintf(p1, (size_t)n, "%s", names[0]);

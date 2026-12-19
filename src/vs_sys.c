@@ -581,44 +581,60 @@ static void rematch_line( int side, int y, int chosen, const char *s, int glyph 
 	x = side ? REMATCH_RIGHT - n * 3 : REMATCH_LEFT ;
 	gx = side ? REMATCH_RIGHT * 4.0f + 19.0f : REMATCH_LEFT * 4.0f - 16.0f ;	/* the right words end some dots past their column */
 	if( host_wide_side_x ) gx += host_wide_side_x( side ? 1 : -1 ) ;
-	STrPrint( x, y | MES_Y_SIDE, chosen ? 19 : 21, "%s", s ) ;
+	STrPrint( x, y | MES_Y_SIDE, 11, "%s", s ) ;	/* the colour of 1P / 2P (the green bar marks the answer) */
 	if( rd_vgl_game_item ) rd_vgl_game_item( REMATCH_GI_GLYPH, glyph | ( chosen ? 16 : 0 ), "", gx, y * 4.0f + 8.0f,
 						13.0f, 1.0f ) ;
 }
 
-/* the mods' REMATCH (ports/MODS.md): a VERSUS match between two players over, each side keeps its team (cross: the
-   menus' L.KICK), changes it (circle: H.KICK) or quits (triangle: H.PUNCH), in 10 seconds; the select then picks each
-   team kept (both kept, the stage is still the players' to choose). A QUIT from either side ends the session as START
-   on the select does (back to the rooms' menu). Its state is the host's (the game's data keep the disc's layout), kept
-   with a network session's saves: the answers come from the buttons of both, the same on both consoles. 1 while the
-   question is up */
-static int rematch_ask( void )
+/* the mods' REMATCH (ports/MODS.md): a VERSUS match between two players over, its win screen plays (ranking.c: the
+   arcade's event game's 1P / 2P WIN and the team, any button ending it) and the question comes over its last frame,
+   in the pause's boxes (vs_rematch_disp): each side keeps its team (cross: the menus' L.KICK), changes it (circle:
+   H.KICK) or quits (triangle: H.PUNCH), in 10 seconds; the select then picks each team kept (both kept, the stage is
+   still the players' to choose). A QUIT from either side ends the session as START on the select does (back to the
+   rooms' menu). Its state is the host's (the game's data keep the disc's layout), kept with a network session's saves:
+   the answers come from the buttons of both, the same on both consoles */
+
+/* the match over (VS_EXIT): the teams and the stage noted while the fight's works still hold them, the win screen
+   next (s_play.c's play_end keeps the ranking for it) */
+static void rematch_note( void )
 {
 	extern void host_log( const char *fmt, ... ) ;
-	HOST_REMATCH *rm ;
-	Uint16 sw ;
-	int side, i, n, a ;
+	HOST_REMATCH *rm = host_rematch() ;
+	int i ;
 
-	if( !rematch_on() || Sys->home_mode != HOME_VERSUS || Sys->play_side != 3 ) return 0 ;
-	rm = host_rematch() ;
+	rm->asking = 0 ;
+	rm->answer[0] = rm->answer[1] = 0 ;
+	rm->keep = 0 ;
+	for( i = 0 ; i < 6 ; i ++ ){
+		rm->type[i] = pl_work[i].load_type ;
+		rm->color[i] = pl_work[i].load_color ;
+		rm->personal[i] = pl_work[i].pl_personal ;
+	}
+	rm->handicap[0] = pl_work[0].handicap ;
+	rm->handicap[1] = pl_work[1].handicap ;
+	rm->speed = Sys->game_speed ;
+	for( i = REMATCH_RECENT - 1 ; i > 0 ; i -- ) rm->recent[i] = rm->recent[i - 1] ;
+	rm->recent[0] = stage_no ;
+	if( rm->recent_n < REMATCH_RECENT ) rm->recent_n ++ ;
+	rm->win_screen = 1 ;
+	host_log( "rematch: the match over (stage %d, winner %d): its win screen", stage_no, vs_sys_work.winner_id ) ;
+}
+
+/* the win screen over (ranking.c's ranking_end, each frame): the question; 1 while it is up, 2 for a QUIT (the game
+   reset to its title), 0 when answered (the select next) */
+int vs_rematch_ask( void )
+{
+	extern void host_log( const char *fmt, ... ) ;
+	HOST_REMATCH *rm = host_rematch() ;
+	Uint16 sw ;
+	int side, n, a ;
+
 	if( !rm->asking ){
 		rm->asking = 1 ;
 		rm->answer[0] = rm->answer[1] = 0 ;
 		rm->keep = 0 ;
 		rm->timer = 600 ;
-		for( i = 0 ; i < 6 ; i ++ ){
-			rm->type[i] = pl_work[i].load_type ;
-			rm->color[i] = pl_work[i].load_color ;
-			rm->personal[i] = pl_work[i].pl_personal ;
-		}
-		rm->handicap[0] = pl_work[0].handicap ;
-		rm->handicap[1] = pl_work[1].handicap ;
-		rm->speed = Sys->game_speed ;
-		for( i = REMATCH_RECENT - 1 ; i > 0 ; i -- ) rm->recent[i] = rm->recent[i - 1] ;
-		rm->recent[0] = stage_no ;
-		if( rm->recent_n < REMATCH_RECENT ) rm->recent_n ++ ;
-		fade_set( 0xff000000, 20, FADE_OUT ) ;	/* the stage to black under the question (the select clears it) */
-		host_log( "rematch: asked (stage %d)", stage_no ) ;
+		host_log( "rematch: asked (stage %d)", rm->recent[0] ) ;
 	}
 	for( side = 0 ; side < 2 ; side ++ ){
 		if( rm->answer[side] ) continue ;
@@ -633,19 +649,20 @@ static int rematch_ask( void )
 	if( rm->answer[0] == 3 || rm->answer[1] == 3 ){
 		/* QUIT: the session over, as START on the select ends it (select.c): the mode menu, where it ends */
 		rm->asking = 0 ;
+		rm->win_screen = 0 ;
 		rm->answer[0] = rm->answer[1] = 0 ;
 		rm->keep = 0 ;
 		na_req( 3 ) ;
 		Sys->quit_flag = 1 ;
 		soft_reset( 0 ) ;
 		Sys->ended_mode = Sys->home_mode ;
-		return 1 ;
+		return 2 ;
 	}
 	if( rm->timer ) rm->timer -- ;
-	STrPrint( 68, 36, 19, "REMATCH?" ) ;
+	STrPrint( 68, 10, 19, "REMATCH?" ) ;	/* above the win screen's 1P / 2P WIN */
 	for( side = 0 ; side < 2 ; side ++ ){
 		a = rm->answer[side] ;
-		STrPrint( side ? REMATCH_RIGHT - 6 : REMATCH_LEFT, 52 | MES_Y_SIDE, 11, "%dP", side + 1 ) ;
+		STrPrint( side ? 132 : 22, 52 | MES_Y_SIDE, 11, "%dP", side + 1 ) ;	/* centred in its box (12..188, 452..628 dots) */
 		if( a != 2 ) rematch_line( side, 64, a == 1, "KEEP TEAM", 2 ) ;
 		if( a != 1 ) rematch_line( side, a ? 64 : 72, a == 2, "CHANGE TEAM", 3 ) ;
 		if( !a ) rematch_line( side, 80, 0, "QUIT", 1 ) ;
@@ -655,11 +672,63 @@ static int rematch_ask( void )
 	STrPrint( n >= 10 ? 77 : 78, 96, 11, "%d", n ) ;
 	if( ( !rm->answer[0] || !rm->answer[1] ) && rm->timer ) return 1 ;
 	rm->asking = 0 ;
+	rm->win_screen = 0 ;
 	if( !rm->timer ) host_log( "rematch: time out (1P %s, 2P %s)", ANSWER_NAME( rm->answer[0] ), ANSWER_NAME( rm->answer[1] ) ) ;
 	if( rm->answer[0] == 1 ) rm->keep |= 1 ;
 	if( rm->answer[1] == 1 ) rm->keep |= 2 ;
 	if( rm->keep == 3 ) rm->keep |= 4 ;
 	return 0 ;
+}
+
+/* a strip's four corners (left, top, right, bottom) in one colour above, one below, at depth z */
+static void rematch_quad( NLVERTEX00 *v, Float x0, Float y0, Float x1, Float y1, Float z, Uint32 top, Uint32 bottom )
+{
+#ifdef TARGET_DC
+	x0 += option_w.adjust_x ;
+	x1 += option_w.adjust_x ;
+	y0 += option_w.adjust_y ;
+	y1 += option_w.adjust_y ;
+#endif
+	v[0].x = v[2].x = x0 ;
+	v[1].x = v[3].x = x1 ;
+	v[0].y = v[1].y = y0 ;
+	v[2].y = v[3].y = y1 ;
+	v[0].z = v[1].z = v[2].z = v[3].z = z ;
+	v[0].col = v[1].col = top ;
+	v[2].col = v[3].col = bottom ;
+	nlDispStripTrnsl( 4, v ) ;
+}
+
+/* the question's boxes, as the pause's (pl_sw.c's pause_disp: the screen darkened, a white edge 4 dots out, the blue
+   going lighter down, the green bar under the line chosen): one a side about its words, moved out with them on a
+   screen wider than 4:3. Run by SysTrans after the win screen's scene (ranking.c), its words over them */
+void vs_rematch_disp( void )
+{
+	HOST_REMATCH *rm = host_rematch() ;
+	NLVERTEX00 v[4] ;
+	Float w = host_wide_side_x ? host_wide_side_x( 1 ) : 0.0f, dx, x0, x1 ;
+	int side, a, n ;
+
+	if( !rm->asking ) return ;
+	rematch_quad( v, -w - 8.0f, -8.0f, 648.0f + w, 488.0f, 0.99f, 96u << 24, 96u << 24 ) ;
+	for( side = 0 ; side < 2 ; side ++ ){
+		dx = side ? w : -w ;
+		/* the glyphs' column (16 dots outside the words) to the longest words' end (CHANGE TEAM), the 1P / 2P line
+		   to the QUIT line */
+		x0 = side ? 452.0f : 12.0f ;
+		x1 = side ? 628.0f : 188.0f ;
+		rematch_quad( v, x0 + dx - 4.0f, 196.0f - 4.0f, x1 + dx + 4.0f, 348.0f + 4.0f, 0.98f, 0xffffffff, 0xffffffff ) ;
+		rematch_quad( v, x0 + dx, 196.0f, x1 + dx, 348.0f, 0.97f, 0xff0000ee, 0xff00b4ff ) ;
+		a = rm->answer[side] ;
+		if( a == 1 || a == 2 ){
+			/* the answer, on the first line: the green bar under its words, as the pause's cursor */
+			n = a == 1 ? 9 : 11 ;
+			x0 = side ? ( REMATCH_RIGHT - n * 3 ) * 4.0f : REMATCH_LEFT * 4.0f ;
+			x1 = side ? REMATCH_RIGHT * 4.0f + 3.0f : ( REMATCH_LEFT + n * 3 ) * 4.0f ;
+			rematch_quad( v, x0 + dx - 4.0f, 64 * 4.0f - 2.0f, x1 + dx + 4.0f, 64 * 4.0f + 17.0f, 0.96f, 0xff00ff15,
+						  0xff00ff15 ) ;
+		}
+	}
 }
 #endif
 
@@ -667,7 +736,9 @@ static void vs_move_exit( VS_SYS_WORK *vs_w )
 {
 	if( vs_w->vs_timer > 0 && -- vs_w->vs_timer > 0 ) return ;
 #ifdef HOST_PORT
-	if( rematch_ask() ) return ;
+	/* REMATCH: a Versus match between two players over, its win screen next, the question after it (ranking.c) */
+	if( rematch_on() && Sys->home_mode == HOME_VERSUS && Sys->play_side == 3 && !host_rematch()->win_screen )
+		rematch_note() ;
 #endif
 	Sys->routine_1 = 3 ;
 }

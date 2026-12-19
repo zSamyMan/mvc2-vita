@@ -36,6 +36,7 @@ typedef struct HOST_REMATCH {
     unsigned char handicap[2];
     signed char speed;
     unsigned char recent[REMATCH_RECENT], recent_n;  /* the stages played last, the newest first */
+    unsigned char win_screen;       /* the match over: its win screen (ranking.c's 1P / 2P WIN), then the question */
 } HOST_REMATCH;
 HOST_REMATCH* host_rematch(void);
 
