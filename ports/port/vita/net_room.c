@@ -225,7 +225,7 @@ static void heard_room(const NET_ADDR* from, const HELLO* p, int open, uint64_t 
 
 static struct {
     uint32_t id, clock;
-    int unlock, card, delay, rollback;
+    int unlock, card, delay, rollback, fight_time;
     uint8_t* bytes;                     /* the card, NET_CARD_BYTES */
     uint8_t have[NET_CARD_PIECES];      /* host: acked; guest: had */
     int count;                          /* of them */
@@ -264,6 +264,7 @@ static int sync_start_host(uint64_t t) {
     sync.clock = (uint32_t)time(NULL);
     sync.unlock = host_unlock;
     sync.rollback = vita_net_rollback_wanted();
+    sync.fight_time = vita_net_fight_time_wanted() + 1;
 #ifdef MVC2_PC_GUEST
     sync.rollback = pc_guest_net_rollback();
 #endif
@@ -446,6 +447,7 @@ static int net_main(SceSize args, void* argp) {
                 p.session = sync.id, p.clock = sync.clock, p.unlock = (uint8_t)sync.unlock, p.card = (uint8_t)sync.card;
                 p.delay = (uint8_t)sync.delay;
                 p.netcode = (uint8_t)sync.rollback;
+                p.fight_time = (uint8_t)sync.fight_time;
                 link->send(&peer, &p, sizeof p);
                 sync.last_session = t;
             }
@@ -631,6 +633,7 @@ static int net_main(SceSize args, void* argp) {
                 }
                 sync.id = p->session, sync.clock = p->clock, sync.unlock = p->unlock, sync.card = p->card;
                 sync.rollback = p->netcode;
+                sync.fight_time = p->fight_time;
                 sync.delay = p->delay >= NET_DELAY_MIN && p->delay <= NET_DELAY_MAX ? p->delay : NET_DELAY_MIN;
                 sync.since = sync.progress_at = t;
                 if (!sync.card) {
@@ -701,6 +704,7 @@ static int net_main(SceSize args, void* argp) {
                     session_peer = from;
                     session_peer_set = 1;
                     net_session_netcode(sync.rollback, link == &net_link_online);
+                    net_session_fight_time(sync.fight_time - 1);
                     net_session_names(peer_name, view.self);
                     net_session_begin(0, sync.id, sync.clock, sync.unlock, sync.delay, card_path(0));
                 }
@@ -715,6 +719,7 @@ static int net_main(SceSize args, void* argp) {
                 session_peer = from;
                 session_peer_set = 1;
                 net_session_netcode(sync.rollback, link == &net_link_online);
+                net_session_fight_time(sync.fight_time - 1);
                 net_session_names(view.self, peer_name);
                 net_session_begin(1, sync.id, sync.clock, sync.unlock, sync.delay, NULL);
             }

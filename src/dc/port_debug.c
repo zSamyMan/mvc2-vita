@@ -2,6 +2,9 @@
    host's, port/vita/vita_debug_menu.c): the actions it asks for, done here at the start of a game frame
    (System_Main), never from the host's thread, and the stage it may set for the next fight. Not Capcom's. */
 #include "player.h"
+#ifdef HOST_PORT
+#include "mods_hooks.h"	/* the port's: the stages added (MVC2_EXTRA) */
+#endif
 
 #ifdef HOST_PORT
 extern void load_stop( void ) ;
@@ -12,6 +15,8 @@ extern int host_dbg_take( void ) ;			/* the menu's action, once, else 0 */
 extern int host_dbg_stage( void ) ;		/* the next fight's stage, -1 the game's own */
 extern void host_dbg_report( int task, int scene, int stage, int fight ) ;
 extern void host_dbg_burst( void ) ;		/* a burst of pictures from this frame (the renderer's SELECT + DOWN) */
+extern int host_dbg_extra( void ) ;		/* MVC2_EXTRA: the stage added at the place the next fight is on, 0 the disc's */
+#pragma weak host_dbg_extra
 
 static int staff_logo_pending, staff_logo_hold ;
 
@@ -26,6 +31,13 @@ void port_dbg_stage_apply( void )
 		host_log( "dbg: the next fight on stage %d (the game's choice %d)", st, stage_no ) ;
 		stage_no = st ;
 		Sys->boss_flag = st == 8 ;
+		if( host_dbg_extra && host_stages && host_dbg_extra() > 0 && host_dbg_extra() <= stage_extras( st ) ){
+			HOST_STAGES *hs = host_stages() ;
+
+			hs->load_place = ( Uint8 )st ;
+			hs->load_stage = ( Uint8 )host_dbg_extra() ;
+			host_log( "dbg: its stage added %d, %s", hs->load_stage, host_stage_name( st, hs->load_stage ) ) ;
+		}
 	}
 }
 

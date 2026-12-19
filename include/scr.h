@@ -162,6 +162,9 @@ typedef struct MES_WORK {
 	Sint8	type;	/* 02: the font, colour and size */
 	char	str[61];	/* 03 */
 } MES_WORK;
+/* a line's y with this bit: a side's words, moved out with its side's gauges on a screen wider than 4:3 (the port's
+   REMATCH, under the players' names); the game's own lines are all under it */
+#define MES_Y_SIDE	0x80
 extern void mes_puts( const MES_WORK *mw );
 extern void mes_font_disp( const MES_WORK *mw );
 extern void spr_mes_put( int sprno, int no );

@@ -25,7 +25,8 @@ typedef struct {
     uint16_t state;
     uint8_t share;      /* v[0] and v[1] as the list's triangle before: in bits 0-1 and 2-3, its corner + 1 (0: not known) */
     uint8_t stays;      /* 1: not culled by its area (its state culls nothing, or the area, summed as the back ends
-                           sum it, is at least RD_CULL_VAL across and faces the drawn way); 0: not known */
+                           sum it, is at least RD_CULL_VAL across and faces the drawn way); 0: not known. The
+                           Vita's: bit 1 a model's (rd_model_tri), bit 2 the fight's stage's (rd_stage_draw) */
     RD_VTX v[3];
 } RD_TRI;
 

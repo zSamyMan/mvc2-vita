@@ -64,6 +64,13 @@ int host_dbg_stage(void) {
 #endif
 }
 
+/* MVC2_EXTRA=k (testing, with MVC2_STAGE): the next fight on the place's k-th stage added (mods/stages), in its
+   order; cenarios.sh pictures each stage added this way */
+int host_dbg_extra(void) {
+    const char* e = getenv("MVC2_EXTRA");
+    return host_dbg_stage() >= 0 && e != NULL ? atoi(e) : 0;
+}
+
 void host_dbg_report(int task, int scene, int stage, int fight) {
     game_state[0] = task, game_state[1] = scene, game_state[2] = stage, game_state[3] = fight;
 }

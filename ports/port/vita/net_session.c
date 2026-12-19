@@ -70,6 +70,9 @@ static int want_window = 2;                                 /* the ROLLBACK box:
 static char names[2][32];                                   /* player 1's (the host's) and 2's */
 static int frames_shown;
 static int session_netcode;                /* as vita_net_rollback_wanted gives it: the host's */
+static int want_fight_time = 2;            /* the TIME LIMIT box: the game's round_time_no (99, the game's own default) */
+static int session_fight_time = -1;        /* the session's, the host's box (-1: the card's GAME OPTION) */
+static int rooms_again;                    /* the session left by its players: the rooms' menu again */
 
 void vita_net_set_netcode(int rb, int shown, int delay_box, int window) {
     want_rollback = rb, want_frames = shown, want_delay = delay_box;
@@ -86,6 +89,33 @@ void net_session_names(const char* p1, const char* p2) {
    (0 AUTO) */
 int vita_net_rollback_wanted(void) {
     return want_rollback ? 1 | (want_window - 2) << 1 | (want_delay >= 0 ? (want_delay + 1) << 4 : 0) : 0;
+}
+
+void vita_net_set_fight_time(int t) {
+    want_fight_time = t >= 0 && t <= 3 ? t : 2;
+}
+
+int vita_net_fight_time_wanted(void) {
+    return want_fight_time;
+}
+
+void net_session_fight_time(int t) {
+    session_fight_time = t >= 0 && t <= 3 ? t : -1;
+    host_log("net: the session's TIME LIMIT: %s", t == 0 ? "30" : t == 1 ? "60" : t == 2 ? "99" : t == 3 ? "none"
+                                                   : "the card's");
+}
+
+/* the game's (host_net.c): the session's TIME LIMIT, -1 out of one */
+int vita_net_fight_time(void) {
+    return state != NS_OFF ? session_fight_time : -1;
+}
+
+int vita_net_rooms_again(void) {
+    return rooms_again;
+}
+
+void vita_net_rooms_again_done(void) {
+    rooms_again = 0;
 }
 
 void net_session_netcode(int rb, int online) {
@@ -452,5 +482,8 @@ void vita_net_at_menu(void) {
 }
 
 void vita_net_session_over(void) {
+    if (state == NS_VERSUS && !restart_req) {
+        rooms_again = 1;    /* left by its players: the rooms' menu again once the program has started over */
+    }
     net_session_end("back on the main menu");
 }

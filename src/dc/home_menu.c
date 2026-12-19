@@ -146,6 +146,17 @@ void home_menu_select( void )
 		fade_set( 0xff000000, 1, FADE_OUT ) ;
 		return ;
 	}
+	/* a session left by its players (the REMATCH's QUIT, START on the select): VERSUS on, its rooms' menu again at
+	   once (the scene's timer2 below), the screen kept black */
+	if( !Sys->scene_no && host_net_rooms_again() ){
+		Sys->timer0 = Sys->home_mode = HOME_VERSUS ;
+		Sys->scene_no = 1 ;
+		Sys->timer1 = 8 ;
+		Sys->timer2 = 1 ;
+		host_net_at_menu() ;
+		fade_set( 0xff000000, 1, FADE_OUT ) ;
+		return ;
+	}
 #endif
 	if( !Sys->scene_no ){
 		if( fade_cnt() ) return ;
@@ -303,6 +314,9 @@ void home_menu_decide( void )
 		case HOME_VERSUS :
 			Sys->event_flag = 1 ;
 			Sys->damage_level = 1 ;
+#ifdef HOST_PORT
+			if( host_net_session() ) Sys->round_time_no = host_net_fight_time( Sys->round_time_no ) ;	/* the room's TIME LIMIT */
+#endif
 			break ;
 		case HOME_TRAINING :
 			Sys->no_challenge_flag = -1 ;

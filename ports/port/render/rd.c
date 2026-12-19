@@ -261,6 +261,9 @@ void rd_strip(const RD_STATE* s, const RD_VTX* v, int n) {
             }
             stays = !(fabs(d) < RD_CULL_VAL);
         }
+#ifdef __vita__
+        stays |= rd_model_tri << 1 | (rd_model_tri & rd_stage_draw) << 2;     /* bit 2: the fight's stage's */
+#endif
         added = add_tri(s->list, st, a, b, &v[i], !added ? 0 : i & 1 ? RD_SHARE(2, 1) : RD_SHARE(0, 2), stays,
                         s->cull != 0 && !stays);
     }
@@ -281,6 +284,9 @@ static int quad_culled(const RD_STATE* s, const RD_VTX* a, const RD_VTX* b, cons
 #endif
 
 int rd_snap_x;
+#ifdef __vita__
+int rd_model_tri;
+#endif
 
 void rd_quad(const RD_STATE* s, const RD_VTX* v) {
     RD_VTX q[4];

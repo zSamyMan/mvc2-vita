@@ -1288,7 +1288,7 @@ static int tl_expand(const RD_FRAME* f, const RD_GPU_DRAW* d, RD_TRI* out, int r
             }
             o->state = d->state;
             o->share = 0;
-            o->stays = 1;
+            o->stays = 3;       /* a model's (rd_model_tri) */
             n++;
         }
     }
@@ -1584,7 +1584,7 @@ static int sprite_fit(VBUF* o, const RD_STATE* s, const RD_TRI* t, RD_TRI* out, 
         uint16x4_t ab = vmovn_u32(vcombine_u32(vceq_f32(pa, ea), vceq_f32(pb, eb))), cc = vmovn_u32(vcombine_u32(sc, sc));
         kept = vget_lane_u64(vreinterpret_u64_u8(vmovn_u16(vcombine_u16(ab, cc))), 0);
     }
-    if (kept != ~0ull) {
+    if (kept != ~0ull && (!(t->stays & 4) || seams_fix == 2)) {    /* the fight stage's where it is (stays bit 2); MVC2_SEAMS=2 as before */
         float edge[3][2];
         float area = (b->x - a->x) * (c->y - a->y) - (b->y - a->y) * (c->x - a->x), dux, duy, dvx, dvy;
         if (area == 0.0f) {
@@ -3046,6 +3046,243 @@ static void wide_backdrop(const RD_FRAME* cf) {
             }
         }
     }
+}
+
+/* ASPECT_RATIO=WIDE, a stage added only (mods/stages: pictures made for the 4:3 slot): at a wall the wide screen shows
+   past a far layer's end (the WIDE camera stops w sooner, and a far layer moves less than the camera), where the stage
+   has only its background colour or a plain untextured quad (Suzaku Castle's blue bars), or the picture's own
+   padding of one colour. Each layer of the fight stage's textured triangles facing the camera (corners within 1% of one
+   depth, across half the screen), in each list (Suzaku Castle's pictures are translucent), whose picture ends in the
+   wide margin is continued past that end by its own edge mirrored about it: on its depths, a hair nearer (over its
+   padding), the copy cut at the end so that only the padding or nothing is covered. Rigid with the layer, nothing
+   stretched (wide-no-scene-warp). Made at the frame's hand-over, in the frame's own lists, so the translucent list's
+   sorting takes the copies as any triangle. The disc's stages fill the margins of their own. (A layer's lower edge
+   mirrored down the same way, for lines opening under it in a jump, drew Concrete Rooftop's pipe again on the floor
+   behind it: not done) */
+extern int host_stage_added_on(void);
+#pragma weak host_stage_added_on
+static int mirror_on = -1;              /* MVC2_WIDE_MIRROR=0: none */
+static int mirror_dbg;                  /* MVC2_MIRROR_LOG: each list's stage layers, every 2 s */
+static unsigned mirror_logged;
+
+/* a triangle facing the camera: its corners at one depth to within 1% (a far picture may lean a little: stage 09's
+   Red Thirst's sky) */
+static inline int facing(const RD_TRI* t) {
+    float z = t->v[0].z, e = z * 0.01f;
+    return z > 0.0f && fabsf(t->v[1].z - z) <= e && fabsf(t->v[2].z - z) <= e;
+}
+
+/* a texture's columns of one colour at its sides (a converted stage's picture padded past what the 4:3 screen shows:
+   black, white, or the sky's own blue, as Suzaku Castle's), found once a texture (by its texels and serial) */
+typedef struct {
+    const void* texels;
+    uint32_t serial;
+    int16_t pad_l, pad_r;
+} TEXPAD;
+static TEXPAD texpads[16];
+static int texpad_next;
+
+/* a texel's colour as 5-6-5-ish channels (palette indices as they are: one index, one colour) */
+static inline void texel_rgb(const RD_TEXTURE* t, int i, int* c) {
+    if (t->format == RD_PAL4 || t->format == RD_PAL8) {
+        c[0] = ((const uint8_t*)t->texels)[i], c[1] = c[2] = 0;
+        return;
+    }
+    {
+        uint16_t v = ((const uint16_t*)t->texels)[i];
+        if (t->format == RD_RGB565) {
+            c[0] = v >> 11, c[1] = (v >> 6) & 31, c[2] = v & 31;
+        } else if (t->format == RD_ARGB4444) {
+            c[0] = (v >> 7) & 30, c[1] = (v >> 3) & 30, c[2] = (v << 1) & 30;
+        } else {
+            c[0] = (v >> 10) & 31, c[1] = (v >> 5) & 31, c[2] = v & 31;
+        }
+    }
+}
+
+/* column x all within a step or two of colour ref */
+static int column_is(const RD_TEXTURE* t, int x, const int* ref) {
+    int y, c[3], k = t->format == RD_PAL4 || t->format == RD_PAL8 ? 0 : 2;
+    for (y = 0; y < t->height; y++) {
+        texel_rgb(t, y * t->width + x, c);
+        if (abs(c[0] - ref[0]) > k || abs(c[1] - ref[1]) > k || abs(c[2] - ref[2]) > k) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static const TEXPAD* texpad_of(const RD_TEXTURE* t) {
+    TEXPAD* e;
+    int k, ref[3], x;
+    if (t == NULL || t->texels == NULL || t->width < 16 || t->height < 4 || 0) {
+        return NULL;
+    }
+    for (k = 0; k < 16; k++) {
+        if (texpads[k].texels == t->texels && texpads[k].serial == t->serial) {
+            return &texpads[k];
+        }
+    }
+    e = &texpads[texpad_next], texpad_next = (texpad_next + 1) & 15;
+    e->texels = t->texels, e->serial = t->serial, e->pad_l = e->pad_r = 0;
+    texel_rgb(t, 0, ref);
+    for (x = 0; x < t->width / 3 && column_is(t, x, ref); x++) {
+    }
+    e->pad_l = (int16_t)(x >= 2 && x < t->width / 3 ? x : 0);
+    texel_rgb(t, t->width - 1, ref);
+    for (x = 0; x < t->width / 3 && column_is(t, t->width - 1 - x, ref); x++) {
+    }
+    e->pad_r = (int16_t)(x >= 2 && x < t->width / 3 ? x : 0);
+    if (vita_debug && (e->pad_l || e->pad_r)) {
+        host_log("vgl: WIDE, a stage added: a %dx%d texture padded with one colour, %d columns left, %d right",
+                 t->width, t->height, e->pad_l, e->pad_r);
+    }
+    return e;
+}
+
+/* where a triangle's picture lies on the screen, its texture's padded columns left out: x0..x1 (its own x range when
+   it has none, or its u runs past the texture) */
+static void content_x(const RD_FRAME* f, const RD_TRI* t, float* x0, float* x1) {
+    const RD_STATE* st = &f->states[t->state];
+    const TEXPAD* pd;
+    const RD_VTX *a = &t->v[0], *b = &t->v[1], *c = &t->v[2];
+    float lo = fminf(a->x, fminf(b->x, c->x)), hi = fmaxf(a->x, fmaxf(b->x, c->x)), area, dux, duy, ul, ur, xl, xr;
+    *x0 = lo, *x1 = hi;
+    if (fminf(a->u, fminf(b->u, c->u)) < -0.001f || fmaxf(a->u, fmaxf(b->u, c->u)) > 1.001f ||
+        (pd = texpad_of(st->tex)) == NULL || (pd->pad_l == 0 && pd->pad_r == 0)) {
+        return;
+    }
+    area = (b->x - a->x) * (c->y - a->y) - (b->y - a->y) * (c->x - a->x);
+    if (area == 0.0f) {
+        return;
+    }
+    dux = ((b->u - a->u) * (c->y - a->y) - (c->u - a->u) * (b->y - a->y)) / area;
+    duy = ((c->u - a->u) * (b->x - a->x) - (b->u - a->u) * (c->x - a->x)) / area;
+    if (fabsf(dux) < 1e-7f || fabsf(duy) > fabsf(dux) * 0.01f) {    /* u along x alone (a picture facing us) */
+        return;
+    }
+    ul = (float)pd->pad_l / (float)st->tex->width, ur = 1.0f - (float)pd->pad_r / (float)st->tex->width;
+    xl = a->x + (ul - a->u) / dux, xr = a->x + (ur - a->u) / dux;
+    if (xl > xr) {
+        float k = xl;
+        xl = xr, xr = k;
+    }
+    *x0 = fmaxf(lo, xl), *x1 = fminf(hi, xr);
+}
+
+/* t mirrored about x = ax, cut to the side past it (side -1: left of it, 1: right), appended to list l */
+static void mirror_append(RD_FRAME* f, int l, const RD_TRI* t, float ax, float side) {
+    RD_VTX m[3], p[4];
+    int k, n = 0;
+    /* the copy's winding turned back (corners 1 and 2 swapped), as a cull keeps it */
+    m[0] = t->v[0], m[1] = t->v[2], m[2] = t->v[1];
+    for (k = 0; k < 3; k++) {
+        m[k].x = 2.0f * ax - m[k].x;
+        m[k].z *= 1.0002f;      /* a hair nearer: over the layer's padding at its own depth */
+    }
+    /* cut at the axis, its corners' u, v and colours along its edges (one depth: a line on the screen is one in
+       the picture) */
+    for (k = 0; k < 3; k++) {
+        const RD_VTX *a = &m[k], *b = &m[(k + 1) % 3];
+        float sa = (a->x - ax) * side, sb = (b->x - ax) * side;
+        if (sa >= 0.0f) {
+            p[n++] = *a;
+        }
+        if ((sa >= 0.0f) != (sb >= 0.0f) && n < 4) {
+            float q = sa / (sa - sb);
+            p[n] = *a;
+            p[n].x = ax, p[n].y = a->y + (b->y - a->y) * q;
+            p[n].z = a->z + (b->z - a->z) * q;
+            p[n].u = a->u + (b->u - a->u) * q, p[n].v = a->v + (b->v - a->v) * q;
+            n++;
+        }
+    }
+    for (k = 1; k + 1 < n && f->ntris[l] < f->room[l]; k++) {
+        RD_TRI* o = &f->tris[l][f->ntris[l]++];
+        *o = *t;
+        o->share = 0;
+        o->v[0] = p[0], o->v[1] = p[k], o->v[2] = p[k + 1];
+    }
+}
+
+static void wide_mirror(RD_FRAME* f) {
+    enum { LAYERS = 16 };
+    struct { float z, lo, hi; int n; } ly[LAYERS];
+    float need_lo = game_x0 - 1.0f, need_hi = game_x0 + game_w + 1.0f;
+    int i, j, l, m;
+    if (mirror_on < 0) {
+        mirror_on = getenv("MVC2_WIDE_MIRROR") == NULL || atoi(getenv("MVC2_WIDE_MIRROR")) != 0;
+        mirror_dbg = getenv("MVC2_MIRROR_LOG") != NULL;
+    }
+    if (aspect_mode != ASPECT_WIDE || !mirror_on || host_stage_added_on == NULL || !host_stage_added_on()) {
+        return;
+    }
+    for (l = 0; l < RD_LISTS; l++) {
+        const RD_TRI* tris = f->tris[l];
+        int nl = 0, ntris = f->ntris[l];
+        for (i = 0; i < ntris; i++) {
+            const RD_TRI* t = &tris[i];
+            float z = t->v[0].z, x0, x1;
+            if (!(t->stays & 4) || f->states[t->state].tex == NULL || !facing(t)) {
+                continue;
+            }
+            for (m = 0; m < nl && fabsf(ly[m].z - z) > ly[m].z * 0.002f; m++) {
+            }
+            if (m == nl) {
+                if (nl == LAYERS) {
+                    continue;
+                }
+                ly[nl].z = z, ly[nl].lo = 1e9f, ly[nl].hi = -1e9f, ly[nl].n = 0;
+                nl++;
+            }
+            content_x(f, t, &x0, &x1);
+            ly[m].lo = x0 < ly[m].lo ? x0 : ly[m].lo;
+            ly[m].hi = x1 > ly[m].hi ? x1 : ly[m].hi;
+            ly[m].n++;
+        }
+        if (mirror_dbg > 0 && (presented % 120) == 0) {
+            int st4 = 0, fc = 0, tx = 0;
+            for (i = 0; i < ntris; i++) {
+                st4 += (tris[i].stays & 4) != 0;
+                fc += (tris[i].stays & 4) && facing(&tris[i]);
+                tx += (tris[i].stays & 4) && facing(&tris[i]) && f->states[tris[i].state].tex != NULL;
+            }
+            host_log("mirror: frame %u list %d: %d tris, %d stage, %d facing, %d textured, %d layers", presented, l, ntris,
+                     st4, fc, tx, nl);
+            for (m = 0; m < nl; m++) {
+                host_log("mirror:   layer 1/w %.6f x %.1f..%.1f (%d)", ly[m].z, ly[m].lo, ly[m].hi, ly[m].n);
+            }
+        }
+        for (m = 0; m < nl; m++) {
+            /* its picture's end in the wide margin (past the 4:3 screen's side, short of the wide one's) */
+            int left = ly[m].lo > need_lo && ly[m].lo <= 1.0f, right = ly[m].hi < need_hi && ly[m].hi >= RD_WIDTH - 1.0f;
+            if (ly[m].hi - ly[m].lo < RD_WIDTH * 0.5f || !(left || right)) {
+                continue;
+            }
+            if (vita_debug && mirror_logged < 24 && (mirror_logged++, 1)) {
+                host_log("vgl: WIDE, a stage added: its layer in list %d at 1/w %.6f, x %.1f..%.1f (%d triangles), "
+                         "continued past its %s end by its edge mirrored", l, ly[m].z, ly[m].lo, ly[m].hi, ly[m].n,
+                         left && right ? "left and right" : left ? "left" : "right");
+            }
+            for (i = 0; i < ntris; i++) {
+                const RD_TRI* t = &tris[i];
+                float lo, hi;
+                if (!(t->stays & 4) || f->states[t->state].tex == NULL || !facing(t) ||
+                    fabsf(ly[m].z - t->v[0].z) > ly[m].z * 0.002f) {
+                    continue;
+                }
+                lo = fminf(t->v[0].x, fminf(t->v[1].x, t->v[2].x)), hi = fmaxf(t->v[0].x, fmaxf(t->v[1].x, t->v[2].x));
+                /* the triangles reaching within the gap's width inside the end, mirrored onto the gap */
+                if (left && lo < ly[m].lo + (ly[m].lo - need_lo) && hi > ly[m].lo) {
+                    mirror_append(f, l, t, ly[m].lo, -1.0f);
+                }
+                if (right && hi > ly[m].hi - (need_hi - ly[m].hi) && lo < ly[m].hi) {
+                    mirror_append(f, l, t, ly[m].hi, 1.0f);
+                }
+            }
+        }
+    }
+    (void)j;
 }
 
 static void prepare(const VFRAME* v) {
@@ -5633,7 +5870,7 @@ static int render_main(SceSize args, void* argp) {
         glGetFloatv(GL_DEPTH_RANGE, r);
         host_log("vgl: depth range %g to %g (wanted -1 to 1)", r[0], r[1]);
     }
-    seams_fix = getenv("MVC2_SEAMS") == NULL || atoi(getenv("MVC2_SEAMS")) != 0;
+    seams_fix = getenv("MVC2_SEAMS") == NULL ? 1 : atoi(getenv("MVC2_SEAMS"));
     memset(&cur, 0xFF, sizeof cur);
     host_log("vgl: aspect %s: the game's x %.1f to %.1f on the screen's %.0f from x %.0f",
              aspect_mode == ASPECT_WIDE ? "WIDE" : aspect_mode == ASPECT_STRETCHED ? "STRETCHED" : "ORIGINAL",
@@ -6063,6 +6300,7 @@ void rd_vgl_present(void) {
         memcpy(v->items, items_next, sizeof items_next[0] * (size_t)nitems_next);
         nitems_next = 0;
     }
+    wide_mirror(f);     /* the stages added's layers continued past their ends (ASPECT_RATIO=WIDE) */
     v->frame_no = ++presented;
     v->handed = now_us();
     /* a frame with a translucent list worth it: its depths and translucent steps begun now on the cutting thread

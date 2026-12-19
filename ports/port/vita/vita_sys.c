@@ -544,11 +544,12 @@ static const char* const player_vars[] = { "ASPECT_RATIO", "BORDERS", "PRESET", 
                                             "RIGHT_STICK", "SECRET_FACTOR", "CONFIG_MENU", "CRT_FILTER",
                                             "CONTROL_SCHEME2", "BUTTON_MAP", "BUTTON_MAP2", "MODS",
                                             "REMATCH" };
-static const char* const debug_vars[] = { "MVC2_STAGE", "MVC2_BOSS", "MVC2_TEST", "MVC2_PSTV",
+static const char* const debug_vars[] = { "MVC2_STAGE", "MVC2_EXTRA", "MVC2_BOSS", "MVC2_TEST", "MVC2_PSTV",
 #ifdef MVC2_PC_GUEST
                                            "MVC2_CONTROL",      /* the emulator's pictures, for the tests */
                                            "MVC2_SHOT", "MVC2_SHOT_SOFT", "MVC2_GPU_TL",    /* rd_soft's pictures of listed frames; models on the CPU */
                                            "MVC2_GUEST_REMATCH",    /* its answer to REMATCH (pc_guest.c, pc-guest/convidado.env) */
+                                           "MVC2_SEAMS", "MVC2_WIDE_MIRROR", "MVC2_MIRROR_LOG",   /* the renderer's fixes, compared off and on */
 #endif
 };
 

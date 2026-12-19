@@ -411,7 +411,7 @@ static void group_add(int zone, uint32_t a, uint32_t b) {
 /* half the sampled groups time their adds (counted twice), the other half their whole CPU work (counted twice):
    the adds' reads would swell the work's time */
 static int list_timing;
-#define LIST_TIMED(call) do { uint32_t l0_ = list_timing ? GROUP_NOW() : 0u; call; \
+#define LIST_TIMED(call) do { uint32_t l0_ = list_timing ? GROUP_NOW() : 0u; rd_model_tri = 1; call; rd_model_tri = 0; \
                                if (list_timing) { uint32_t l1_ = GROUP_NOW(); GROUP_ADD(PZ_NLG_LIST, l0_, l1_); \
                                                   GROUP_ADD(PZ_NLG_LIST, l0_, l1_); } } while (0)
 #else

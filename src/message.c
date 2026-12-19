@@ -317,17 +317,17 @@ void mes_font_disp( const MES_WORK *mw )
 	mf = &mes_font_tbl[mw->type] ;
 	tbl = mes_col_tbl ;
 	x = mf->step * mw->x ;
-	y = mf->step * mw->y ;
+	y = mf->step * ( mw->y & ~MES_Y_SIDE ) ;
 	z = 0.9f ;
 #ifdef TARGET_DC
 	x += option_w.adjust_x ;
 	y += option_w.adjust_y ;
 #endif
-	if( mw->y == Sys->disp_line ){
+	if( mw->y == Sys->disp_line || ( mw->y & MES_Y_SIDE ) ){
 		Uint8 *e ;
 
 		for( e = s ; *e ; e ++ ) ;
-		x += host_text_dx( x, x + ( e - s ) * 0.75f * mf->size, Sys->play_mode == 96 ) ;
+		x += host_text_dx( x, x + ( e - s ) * 0.75f * mf->size, Sys->play_mode == 96 || ( mw->y & MES_Y_SIDE ) ) ;
 	}
 	vt[0].x = x ;
 	vt[2].x = x ;

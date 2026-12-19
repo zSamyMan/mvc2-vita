@@ -21,6 +21,7 @@ extern int sprintf( char *s, const char *fmt, ... ) ;
 extern void vs_msg_set( int no ) ;	/* the fight's start and end messages */
 extern void vs_res_set( int no ) ;	/* the result messages */
 extern void finish_ef_set( void ) ;
+extern void soft_reset( int trans ) ;	/* dc/system.c: back to the title, as the pause's QUIT GAME */
 
 static void vs_move_init( VS_SYS_WORK *vs_w ) ;
 static void vs_move_wait( VS_SYS_WORK *vs_w ) ;
@@ -555,22 +556,48 @@ static void vs_move_bonus( VS_SYS_WORK *vs_w )
 /*			The match is over									*/
 /*==============================================================*/
 #ifdef HOST_PORT
-#define ANSWER_NAME( a )	( ( a ) == 1 ? "KEEP TEAM" : ( a ) == 2 ? "CHANGE TEAM" : "none" )
+#define ANSWER_NAME( a )	( ( a ) == 1 ? "KEEP TEAM" : ( a ) == 2 ? "CHANGE TEAM" : ( a ) == 3 ? "QUIT" : "none" )
 /* the button glyphs drawn over the game's screen (render/rd_vgl.c's, weak: the program has none of its headers) */
 void rd_vgl_game_item( int kind, int arg, const char *s, float gx, float gy, float height, float alpha ) ;
 #pragma weak rd_vgl_game_item
-#define REMATCH_GI_GLYPH	4	/* RD_GI_GLYPH; the glyphs 2 the cross, 3 the circle, + 16 lit */
+/* the wide screen's extra past a side (nl_obj.c's; 0 on 4:3): the glyphs moved out with their side's words */
+float host_wide_side_x( int side ) ;
+#pragma weak host_wide_side_x
+#define REMATCH_GI_GLYPH	4	/* RD_GI_GLYPH; the glyphs 1 the triangle, 2 the cross, 3 the circle, + 16 lit */
+/* the columns, in the print's units (4 dots; a letter 3): each side's under its player's name (the port's, 44 dots in
+   from its side: render/rd_vgl.c), the left one from it on, the right one to it, the glyphs outside them */
+#define REMATCH_LEFT	11
+#define REMATCH_RIGHT	149
+
+/* one side's answer line: its words (lit when chosen, greyed when the other answer was) and its button's glyph on the
+   outer side, a space from the words: player 1's at their left, player 2's at their right (the words still under the
+   names) */
+static void rematch_line( int side, int y, int chosen, const char *s, int glyph )
+{
+	int n = 0, x ;
+	float gx ;
+
+	while( s[n] ) n ++ ;
+	x = side ? REMATCH_RIGHT - n * 3 : REMATCH_LEFT ;
+	gx = side ? REMATCH_RIGHT * 4.0f + 19.0f : REMATCH_LEFT * 4.0f - 16.0f ;	/* the right words end some dots past their column */
+	if( host_wide_side_x ) gx += host_wide_side_x( side ? 1 : -1 ) ;
+	STrPrint( x, y | MES_Y_SIDE, chosen ? 19 : 21, "%s", s ) ;
+	if( rd_vgl_game_item ) rd_vgl_game_item( REMATCH_GI_GLYPH, glyph | ( chosen ? 16 : 0 ), "", gx, y * 4.0f + 8.0f,
+						13.0f, 1.0f ) ;
+}
 
 /* the mods' REMATCH (ports/MODS.md): a VERSUS match between two players over, each side keeps its team (cross: the
-   menus' L.KICK) or changes it (circle: H.KICK), in 10 seconds; the select then picks each team kept (both kept, the
-   stage is still the players' to choose). Its state is the host's (the game's data keep the disc's layout), kept with a network session's
-   saves: the answers come from the buttons of both, the same on both consoles. 1 while the question is up */
+   menus' L.KICK), changes it (circle: H.KICK) or quits (triangle: H.PUNCH), in 10 seconds; the select then picks each
+   team kept (both kept, the stage is still the players' to choose). A QUIT from either side ends the session as START
+   on the select does (back to the rooms' menu). Its state is the host's (the game's data keep the disc's layout), kept
+   with a network session's saves: the answers come from the buttons of both, the same on both consoles. 1 while the
+   question is up */
 static int rematch_ask( void )
 {
 	extern void host_log( const char *fmt, ... ) ;
 	HOST_REMATCH *rm ;
 	Uint16 sw ;
-	int side, i ;
+	int side, i, n, a ;
 
 	if( !rematch_on() || Sys->home_mode != HOME_VERSUS || Sys->play_side != 3 ) return 0 ;
 	rm = host_rematch() ;
@@ -598,28 +625,34 @@ static int rematch_ask( void )
 		sw = sw_work[side].on ;
 		if( sw & KEY_LK ) rm->answer[side] = 1 ;
 		else if( sw & KEY_HK ) rm->answer[side] = 2 ;
+		else if( sw & KEY_HP ) rm->answer[side] = 3 ;
 		else continue ;
 		na_req( 2 ) ;
 		host_log( "rematch: %dP %s", side + 1, ANSWER_NAME( rm->answer[side] ) ) ;
 	}
+	if( rm->answer[0] == 3 || rm->answer[1] == 3 ){
+		/* QUIT: the session over, as START on the select ends it (select.c): the mode menu, where it ends */
+		rm->asking = 0 ;
+		rm->answer[0] = rm->answer[1] = 0 ;
+		rm->keep = 0 ;
+		na_req( 3 ) ;
+		Sys->quit_flag = 1 ;
+		soft_reset( 0 ) ;
+		Sys->ended_mode = Sys->home_mode ;
+		return 1 ;
+	}
 	if( rm->timer ) rm->timer -- ;
 	STrPrint( 68, 36, 19, "REMATCH?" ) ;
 	for( side = 0 ; side < 2 ; side ++ ){
-		i = side * 80 ;
-		STrPrint( i + 34, 52, 11, "%dP", side + 1 ) ;
-		/* each answer's button glyph after its text (a letter 3 of the print's units, 4 dots each) */
-		if( rm->answer[side] != 2 ){
-			STrPrint( i + 12, 64, rm->answer[side] ? 19 : 21, "KEEP TEAM" ) ;
-			if( rd_vgl_game_item ) rd_vgl_game_item( REMATCH_GI_GLYPH, 2 | ( rm->answer[side] ? 16 : 0 ), "",
-								( i + 12 + 13 * 3 ) * 4.0f + 6.0f, 64 * 4.0f + 8.0f, 13.0f, 1.0f ) ;
-		}
-		if( rm->answer[side] != 1 ){
-			STrPrint( i + 12, 72, rm->answer[side] ? 19 : 21, "CHANGE TEAM" ) ;
-			if( rd_vgl_game_item ) rd_vgl_game_item( REMATCH_GI_GLYPH, 3 | ( rm->answer[side] ? 16 : 0 ), "",
-								( i + 12 + 13 * 3 ) * 4.0f + 6.0f, 72 * 4.0f + 8.0f, 13.0f, 1.0f ) ;
-		}
+		a = rm->answer[side] ;
+		STrPrint( side ? REMATCH_RIGHT - 6 : REMATCH_LEFT, 52 | MES_Y_SIDE, 11, "%dP", side + 1 ) ;
+		if( a != 2 ) rematch_line( side, 64, a == 1, "KEEP TEAM", 2 ) ;
+		if( a != 1 ) rematch_line( side, a ? 64 : 72, a == 2, "CHANGE TEAM", 3 ) ;
+		if( !a ) rematch_line( side, 80, 0, "QUIT", 1 ) ;
 	}
-	STrPrint( 77, 88, 11, "%2d", ( rm->timer + 59 ) / 60 ) ;
+	/* the seconds left, centred (one digit or two) */
+	n = ( rm->timer + 59 ) / 60 ;
+	STrPrint( n >= 10 ? 77 : 78, 96, 11, "%d", n ) ;
 	if( ( !rm->answer[0] || !rm->answer[1] ) && rm->timer ) return 1 ;
 	rm->asking = 0 ;
 	if( !rm->timer ) host_log( "rematch: time out (1P %s, 2P %s)", ANSWER_NAME( rm->answer[0] ), ANSWER_NAME( rm->answer[1] ) ) ;

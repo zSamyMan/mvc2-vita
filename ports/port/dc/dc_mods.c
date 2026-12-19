@@ -810,6 +810,11 @@ HOST_STAGES* host_stages(void) {
     return &stages;
 }
 
+/* rd_vgl's (wide_mirror): the fight is on a stage added (a byte read from the render thread) */
+int host_stage_added_on(void) {
+    return stages.load_stage != 0;
+}
+
 /* the place's picture in the select's (base: the 17 pictures unpacked): its chosen stage's, or the disc's back */
 void host_stage_pic(int place, void* base) {
     uint8_t* at;

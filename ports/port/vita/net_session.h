@@ -19,6 +19,13 @@ void net_session_begin(int host, uint32_t session, uint32_t clock, int unlock, i
 /* before it: the host's netcode (1 rollback) and whether the link is the internet's (the ONLINE boxes apply) */
 void net_session_netcode(int rollback, int online);
 int vita_net_rollback_wanted(void);     /* the ONLINE box's netcode, for the host to send */
+/* the TIME LIMIT box (net_menu.c: the game's round_time_no, 0 to 3), the host's sent with the session's start; the
+   session's set on both (-1: the card's GAME OPTION) */
+void vita_net_set_fight_time(int t);
+int vita_net_fight_time_wanted(void);
+void net_session_fight_time(int t);
+/* a session left by its players (the REMATCH's QUIT, START on the select): the rooms' menu opened again, once */
+void vita_net_rooms_again_done(void);
 void net_session_names(const char* p1, const char* p2);     /* the players' names, the host's first */
 void net_gekko_packet(const void* buf, int len);     /* net_gekko.c */
 /* the session over (the program started again on this console's own card and settings) */

@@ -76,6 +76,13 @@ extern int rd_discard;
    are moved to the game's pixel edges, so that it covers the columns it does at 640 wide and tiles the game puts a
    fraction apart meet as they do there */
 extern int rd_snap_x;
+#ifdef __vita__
+/* set by nl_obj around a model's triangles: they are marked (RD_TRI's stays, bit 1), so the back end's fit of a
+   sprite's corners to whole game pixels leaves them where they are (a model's pieces meet on shared vertices; a
+   level one snapped beside one in perspective, a wall beside a floor, opened a line between them as the camera
+   moved) */
+extern int rd_model_tri;
+#endif
 /* three vertices whose plane covers the screen */
 void rd_background_plane(const RD_VTX* v);
 void rd_background(uint32_t argb);

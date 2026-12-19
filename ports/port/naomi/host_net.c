@@ -14,6 +14,8 @@ int vita_net_fast(void) __attribute__((weak));
 void vita_net_at_menu(void) __attribute__((weak));
 int vita_net_local(void) __attribute__((weak));
 void vita_net_local_done(void) __attribute__((weak));
+int vita_net_rooms_again(void) __attribute__((weak));
+int vita_net_fight_time(void) __attribute__((weak));
 
 int host_net_local(void) {
     return vita_net_local ? vita_net_local() : 0;
@@ -54,4 +56,13 @@ void host_net_session_over(void) {
 
 int host_net_versus(void (*sound)(unsigned char)) {
     return vita_net_rooms ? vita_net_rooms(sound) : 0;
+}
+
+int host_net_rooms_again(void) {
+    return vita_net_rooms_again ? vita_net_rooms_again() : 0;
+}
+
+int host_net_fight_time(int now) {
+    int t = vita_net_fight_time ? vita_net_fight_time() : -1;
+    return t >= 0 && t <= 3 ? t : now;
 }

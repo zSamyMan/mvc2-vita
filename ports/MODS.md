@@ -185,6 +185,7 @@ game's reads only.
    left the objects out with fewer models). src/stage.c now runs a place's objects only when the POL has exactly the
    disc's count, and logs "made for another place" when it has more. Tested at slot 01: 60 fps, no crash.
 3. WIDE check of every modded stage of the pack (pictures at both ends, stage 00 included), fixes where needed.
+   **Done 2026-12-17** (below: "Phase 3").
 4. Online REMATCH checked between two real consoles (guest against guest done in phase 2) (its state is already a rollback region; the fingerprint of phase 2
    makes both sides' `mods_on()` the same).
 
@@ -223,3 +224,55 @@ and their buttons, the text and window modifications, Hold Start to Pause, Ruby 
 Screen, the ratio mod, the select layouts, the music shuffles) is code or the program's own data: refused with
 1ST_READ, it needs to be written again in C, as REMATCH was. Expanded Palettes' files are loaded, but without the
 selection code the game uses only its 6 colours.
+
+## Phase 3: WIDE and seams (2026-12-17)
+
+**Pictures.** `pc-guest/cenarios-mods.sh PASTA [NN:K ...]` pictures each stage added at both ends (both mid-jump)
+in WIDE, by caca/build-a (`MVC2_STAGE`=place, `MVC2_EXTRA`=K, the K-th stage added there in its order; K=0 the disc's).
+Both runs (run-1, run-2) have the Vita3K stages hard-linked into mods/stages. A second picture sometimes misses (the
+other emulator's screen, or late): picture that stage again alone.
+
+**Holes at the ends.** The converted stages' far picture (one quad facing the camera, e.g. Red Thirst's sky 512x256 at
+1/w 0.000323) is made for 4:3: at a wall it ends at x -47 / 675 of the wide screen's -104..744 (the WIDE camera stops
+w sooner, and a far layer moves less than the camera: the margin shows past the picture, the background colour).
+rd_vgl.c `wide_mirror`: on a stage added only (dc_mods `host_stage_added_on`), each layer of the fight stage's models
+facing the camera (corners within 1% of one depth, across half the screen) whose end lies in the wide margin is
+continued past its end by its own edge mirrored about it, on the same depths: rigid with the layer, nothing stretched,
+nearer things still cover it. Only the stage's models (RD_TRI stays bit 2, from `rd_stage_draw`): the HUD's gauges and
+portraits are models too and were mirrored in a first try. MVC2_WIDE_MIRROR=0 turns it off; MVC2_MIRROR_LOG=1 logs
+each list's stage layers every 120th frame (in the pictures' run-1: the line on its own line in env.txt, the file has
+no newline at its end). Round 2 (2026-12-18): the copies are made at the frame's hand-over (`rd_vgl_present`) in the
+frame's own lists, every list: Suzaku Castle's pictures are translucent (list 2, 1024x512, four layers ending at x
+-67/-45/-54/-58 and 707/685/698) over a flat untextured opaque quad of the sky's blue (the "bars": that quad where a
+layer ends). A layer's ends are its picture's, its texture's side columns of one colour (any colour, the art's own
+borders) left out (`texpad_of`, `content_x`). In these replays Suzaku showed no bar with the mirror off either (the
+frames pictured); the 53 pictured again: no new hole, no invalid access. Filled: Red Thirst, Frosty Beach (both ends), Frosty Beach No Boat, Mega Man 8, Training
+Cube, Honda Bath House, Galactus V2, Greedia Red. Galactus and Spencer Estate are dark there in their own art.
+
+**Seams when jumping.** Two causes looked at:
+- The sprites' fit to whole game pixels (rd_vgl.c `sprite_fit`, against lines between a sprite's tiles) took every
+  triangle with its corners at one depth, a stage's wall facing the camera too, beside a floor in perspective left
+  where it was. The fight stage's triangles (RD_TRI stays bit 2) are no longer moved; the HUD's models still are.
+  Compared on 7 stages (MVC2_SEAMS=2 the old way): no stage pixel changed in those frames, so not the main cause.
+- The converted stages' flat layers lie at different depths and meet on the screen only with the camera at rest.
+  Continuing each wide layer's lower edge downward by its mirror was tried: no picture of the 53 showed a gap filled,
+  and Concrete Rooftop's pipe was drawn again on the floor behind it. Taken out. The user's seams still to be
+  pictured where they show (which stages, which moment).
+
+## REMATCH and the rooms, round 2 (2026-12-18)
+
+- The question (src/vs_sys.c `rematch_ask`): REMATCH? and the seconds left centred; each side's answers in a column under
+  its player's name (the port's names, 44 game dots in from a side: the left column from there on, the right one to
+  there, its glyphs outside it, a space from the words), moved out with the names on WIDE (the line's y with MES_Y_SIDE: message.c
+  shifts it as the gauges' row, `host_text_dx`; the glyphs by `host_wide_side_x`). KEEP TEAM (cross, L.KICK), CHANGE
+  TEAM (circle, H.KICK), **QUIT** (triangle, H.PUNCH): either side's QUIT ends the session as START on the select does
+  (`soft_reset`, then the mode menu's `host_net_session_over`).
+- A session left by its players (QUIT, START on the select: not CONNECTION LOST) opens the rooms' menu again at once
+  after the program starts over (`host_net_rooms_again`, home_menu.c), on the link the room had, at its CREATE / JOIN
+  page (net_menu.c `last_wifi`).
+- TIME LIMIT in the rooms' menu (ADHOC and ONLINE, beside the ONLINE boxes): the game's own values, GAME OPTION's
+  30 / 60 / 99 / no limit (99 first); the host's travels in NET_SESSION.fight_time (NET_VERSION 13) and is the session's
+  `Sys->round_time_no` when VERSUS is decided (home_menu_decide). The card's GAME OPTION is left as it was.
+- Tested guest against guest (teste.sh): the question pictured on WIDE; 2P's QUIT ended the session and the rooms'
+  menu opened again; the WAIT answers ran out to CHANGE TEAM. MVC2_GUEST_REMATCH takes QUIT too.
+

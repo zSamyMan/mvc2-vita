@@ -550,8 +550,9 @@ static unsigned select_pad(void) {
 }
 
 /* ---- REMATCH's question (src/vs_sys.c): MVC2_GUEST_REMATCH in the guest's env.txt (pc-guest/convidado.env):
-   KEEP (cross: L.KICK), CHANGE (circle: H.KICK), WAIT (no answer: the 10 s run out, CHANGE TEAM) or RANDOM (the default: one of the three),
-   after half a second to three seconds ---- */
+   KEEP (cross: L.KICK), CHANGE (circle: H.KICK), WAIT (no answer: the 10 s run out, CHANGE TEAM), QUIT (triangle:
+   H.PUNCH, the session over, both back on the rooms' menu) or RANDOM (the default: one of the first three), after half
+   a second to three seconds ---- */
 
 static unsigned rematch_pad(void) {
     static int was, wait;
@@ -563,14 +564,15 @@ static unsigned rematch_pad(void) {
     }
     if (!was) {
         const char* v = getenv("MVC2_GUEST_REMATCH");
-        int k = v == NULL ? 3 : strcasecmp(v, "KEEP") == 0 ? 0 : strcasecmp(v, "CHANGE") == 0 ? 1 : strcasecmp(v, "WAIT") == 0 ? 2 : 3;
+        int k = v == NULL ? 3 : strcasecmp(v, "KEEP") == 0 ? 0 : strcasecmp(v, "CHANGE") == 0 ? 1 : strcasecmp(v, "WAIT") == 0 ? 2
+              : strcasecmp(v, "QUIT") == 0 ? 4 : 3;
         if (k == 3) {
             k = pick(3);
         }
-        answer = k == 0 ? LK : k == 1 ? HK : 0;
+        answer = k == 0 ? LK : k == 1 ? HK : k == 4 ? HP : 0;
         wait = 30 + pick(150);
         was = 1;
-        host_log("guest: REMATCH asked: %s", k == 0 ? "KEEP TEAM" : k == 1 ? "CHANGE TEAM" : "no answer");
+        host_log("guest: REMATCH asked: %s", k == 0 ? "KEEP TEAM" : k == 1 ? "CHANGE TEAM" : k == 4 ? "QUIT" : "no answer");
     }
     if (wait > 0) {
         wait--;

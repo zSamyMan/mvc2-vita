@@ -31,6 +31,9 @@
 
 void sdl_audio_frame(void);     /* sdl_audio.c: the sound's frame, the game's loop's own being held */
 void vita_net_set_netcode(int rollback, int frames_shown, int delay_box, int window);    /* net_session.c: the ONLINE boxes */
+void vita_net_set_fight_time(int t);    /* net_session.c: the TIME LIMIT box */
+int vita_net_rooms_again(void);         /* net_session.c: a session left by its players, the menu opened again */
+void vita_net_rooms_again_done(void);
 
 /* the game's system sounds (its na_req, handed in by the hook): 1 the cursor, 2 a choice, 3 back */
 static void (*se)(unsigned char);
@@ -44,9 +47,9 @@ static void sound(int no) {
 
 enum { PG_LINK, PG_MAIN, PG_LIST, PG_ROOM };
 enum { L_ADHOC, L_ONLINE, L_LOCAL, L_BACK };
-enum { M_CREATE, M_JOIN, M_NETCODE, M_WINDOW, M_DELAY, M_FRAMES, M_BACK };
+enum { M_CREATE, M_JOIN, M_NETCODE, M_WINDOW, M_DELAY, M_FRAMES, M_TIME, M_BACK };
 enum { R_START, R_LEAVE };
-enum { ROWS_MAX = NR_ROOMS + 1 };
+enum { ROWS_MAX = NR_ROOMS + 2 };    /* the rooms and BACK; PG_MAIN's 7 rows at most (ONLINE, ROLLBACK) */
 
 typedef struct {
     int page, row;
@@ -55,6 +58,7 @@ typedef struct {
     int frames_shown;
     int delay_box;      /* with ROLLBACK: the delay, -1 AUTO (the round trip's) or 0 to 3 */
     int window;         /* with ROLLBACK: the frames guessed at most in a fight, 2 to 8 */
+    int fight_time;     /* the TIME LIMIT box (both links; the host's room's): the game's round_time_no, 0 to 3 */
     int fade;           /* black over the menu: 255 to 0 as it opens, back as it closes */
     NR_VIEW view;
 } SHOWN;
@@ -83,6 +87,8 @@ typedef struct {
 
 /* the ONLINE boxes, kept while the game runs */
 static int want_rollback, want_frames = 1, want_window = 2;
+static int want_time = 2;       /* the TIME LIMIT box: the game's GAME OPTION values (30, 60, 99, none), 99 first */
+static int last_wifi = -1;      /* the link of the last session's room: the menu opened on it again after a QUIT */
 
 static int rows_of(const SHOWN* s, ROW* r) {
     static const ROW create = { "CREATE A ROOM", 0, MG_RGBA(170, 255, 205, 255), MG_RGBA(40, 200, 120, 255), M_CREATE };
@@ -130,6 +136,12 @@ static int rows_of(const SHOWN* s, ROW* r) {
                 r[n++] = wn;
             }
             r[n++] = fr;
+        }
+        {
+            static const char* const times[] = { "30", "60", "99", "INFINITE" };
+            ROW tm = { "TIME LIMIT", 0, MG_RGBA(255, 240, 150, 255), MG_RGBA(230, 170, 20, 255), M_TIME,
+                       times[s->fight_time & 3] };
+            r[n++] = tm;
         }
         r[n++] = back;
         break;
@@ -212,6 +224,8 @@ static const char* help_of(const SHOWN* s, const ROW* r, int n) {
                                   "host's is used."
                : id == M_FRAMES ? "Show the ping and the netcode's frames (delay, rollback) between the two hyper gauges "
                                   "in the fight."
+               : id == M_TIME ? "The fights' clock in the room's Versus, as GAME OPTION's TIME LIMIT. The host's choice "
+                                "is used."
                                 : "Return to the main menu.";
     }
     if (s->page == PG_LIST) {
@@ -420,6 +434,8 @@ static void toggle(int id, int step) {
         cur.window = want_window = (cur.window - 2 + step + 7) % 7 + 2;     /* 2 to 8 */
     } else if (id == M_DELAY) {
         cur.delay_box = -1;     /* AUTO only (no box now) */
+    } else if (id == M_TIME) {
+        cur.fight_time = want_time = (cur.fight_time + step + 4) % 4;
     } else {
         cur.frames_shown = want_frames = !cur.frames_shown;
     }
@@ -451,7 +467,7 @@ static int take(const ROW* r, int n) {
         return 0;
     }
     if (cur.page == PG_MAIN && (r[cur.row].id == M_NETCODE || r[cur.row].id == M_WINDOW || r[cur.row].id == M_DELAY ||
-                        r[cur.row].id == M_FRAMES)) {
+                        r[cur.row].id == M_FRAMES || r[cur.row].id == M_TIME)) {
         toggle(r[cur.row].id, 1);
         return 0;
     }
@@ -466,6 +482,8 @@ static int take(const ROW* r, int n) {
                                                              : SE_DECIDE);
     switch (cur.page) {
     case PG_MAIN:
+        vita_net_set_fight_time(cur.fight_time);
+        last_wifi = cur.wifi;
         if (r[cur.row].id == M_CREATE) {
             vita_net_set_netcode(cur.wifi == 2 && cur.rollback, cur.wifi == 2 && cur.frames_shown, cur.delay_box,
                                  cur.window);
@@ -550,6 +568,18 @@ int vita_net_rooms(void (*sound_fn)(unsigned char)) {
     cur.fade = 255;
     cur.rollback = want_rollback, cur.frames_shown = want_frames, cur.delay_box = -1;   /* AUTO */
     cur.window = want_window;
+    cur.fight_time = want_time;
+    if (vita_net_rooms_again() && last_wifi >= 0) {
+        /* a session left by its players: back on its link's page (CREATE A ROOM, JOIN A ROOM), the link opened again */
+        vita_net_rooms_again_done();
+        host_log("net: the rooms' menu again, on %s", last_wifi == 2 ? "ONLINE" : "ADHOC");
+        cur.wifi = last_wifi;
+        cur.page = PG_MAIN, cur.row = 0;
+        cur.view.state = NR_DIALOG;
+        publish();
+        net_room_open(cur.wifi == 2 ? &net_link_online : &net_link_adhoc);
+    }
+    vita_net_rooms_again_done();
     publish();
     publish();
     mg_load();
@@ -633,7 +663,7 @@ int vita_net_rooms(void (*sound_fn)(unsigned char)) {
                 sound(SE_CURSOR);
             } else if ((press & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) && cur.page == PG_MAIN && cur.row < n &&
                        (r[cur.row].id == M_NETCODE || r[cur.row].id == M_WINDOW || r[cur.row].id == M_DELAY ||
-                        r[cur.row].id == M_FRAMES) &&
+                        r[cur.row].id == M_FRAMES || r[cur.row].id == M_TIME) &&
                        cur.view.state != NR_FAILED) {
                 toggle(r[cur.row].id, (press & SCE_CTRL_LEFT) ? -1 : 1);
             } else if (press & SCE_CTRL_CROSS) {

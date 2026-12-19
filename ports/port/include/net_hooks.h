@@ -24,5 +24,11 @@ void host_net_session_over(void);  /* back on the main menu after it */
    title passed over); host_net_at_menu: there */
 int host_net_fast(void);
 void host_net_at_menu(void);
+/* 1 when a session was left by its players (the REMATCH's QUIT, START on the select): the mode menu opens the rooms'
+   menu again at once, on the connection the session had */
+int host_net_rooms_again(void);
+/* a session's TIME LIMIT (the host's room's choice, the same on both): the game's round_time_no (0 to 3: 30, 60, 99, no
+   limit), now when none */
+int host_net_fight_time(int now);
 
 #endif

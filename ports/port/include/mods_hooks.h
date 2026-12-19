@@ -29,7 +29,7 @@ int host_rematch_on(void);
 #define REMATCH_RECENT 8
 typedef struct HOST_REMATCH {
     unsigned char asking;           /* the question on the screen */
-    unsigned char answer[2];        /* each side's: 0 none yet, 1 KEEP TEAM, 2 CHANGE TEAM */
+    unsigned char answer[2];        /* each side's: 0 none yet, 1 KEEP TEAM, 2 CHANGE TEAM, 3 QUIT */
     unsigned char keep;             /* what the select picks by itself: 1 side 1's team, 2 side 2's, 4 the stage */
     unsigned short timer;           /* the frames left to answer: then CHANGE TEAM */
     signed char type[6], color[6], personal[6];  /* by the select's member (pl_work's index: member * 2 + side) */

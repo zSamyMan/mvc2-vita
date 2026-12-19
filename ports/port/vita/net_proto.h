@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define NET_MAGIC 0x4e32564du      /* "MV2N" */
-#define NET_VERSION 12      /* 12: the rooms compare the mods and REMATCH; 11: the session's frames are GekkoNet's */
+#define NET_VERSION 13      /* 13: the session carries the room's TIME LIMIT; 12: the rooms compare the mods and REMATCH; 11: the session's frames are GekkoNet's */
 
 enum {
     P_BEACON = 1, P_JOIN, P_ACCEPT, P_REFUSE, P_PING, P_PONG, P_LEAVE,
@@ -41,6 +41,8 @@ typedef struct {
     uint8_t card;       /* a memory card follows (0: the host has none, a blank one) */
     uint8_t delay;      /* the frames between a control's reading and its frame (from the round trip) */
     uint8_t netcode;    /* the host's ONLINE boxes: bit 0 rollback; bits 4-6 its DELAY box + 1 (0: AUTO, the round trip's) */
+    uint8_t fight_time; /* the host's TIME LIMIT box: the game's round_time_no + 1 (0: the card's GAME OPTION) */
+    uint8_t pad2[3];
 } NET_SESSION;
 
 #define NET_DELAY_MIN 2
