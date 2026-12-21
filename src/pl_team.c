@@ -100,7 +100,8 @@ void pl_work_move( void )
 #endif
 #ifdef HOST_PORT
 	{	/* the port's test hooks (MVC2_TEST, testing builds only): 1 the computer's players at 1 vital, 2 the human's gauge full,
-		   4 a note of the computer's vital each second, 8 the human's vital kept full, 32 a Versus' side 2 knocked out */
+		   4 a note of the computer's vital each second, 8 the human's vital kept full, 32 a Versus' side 2 knocked out,
+		   64 the computer's gauge full, its Abyss played by the host's script */
 		extern int host_test_flags( void ) ;
 		int f = host_test_flags(), side ;
 		PLAYER_WORK *w ;
@@ -123,6 +124,8 @@ void pl_work_move( void )
 						host_log( "test: side %d char %02x vital %d red %d vs_st %d", side, w->pl_type, w->vital_new, w->vital_red, vs_sys_work.vs_st ) ;
 					}
 					if( ( f & 1 ) && w->vital_new > 1 ) w->vital_new = 1 ;
+					if( ( f & 64 ) && *w->gauge_level < 3 ) *w->gauge_level = 3 ;	/* the computer's Abyss scripted (em_play.c): his hypers
+																						   (pl_gauge_add leaves a boss's alone) */
 				} else {
 					if( f & 2 ) pl_gauge_add( w, 144 ) ;
 					if( ( f & 8 ) && w->vital_new > 0 && w->vital_new < 144 ) w->vital_new = 144 ;	/* the human's kept full */

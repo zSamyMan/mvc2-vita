@@ -1,4 +1,4 @@
-/* Abyss's effect 03 (character 18's shot 03): the row of ten dark pillars of pl18_sp_pillar. One
+/* Abyss's effect 03 (character 18's shot 03): the row of ten dark pillars (fourteen in WIDE, PILLARS) of pl18_sp_pillar. One
    effect (type 0) keeps the count and the pace and makes the ten (type 1), which rise one after
    another along the floor in front of him, strike, and sink again. */
 #include "player.h"
@@ -23,6 +23,18 @@ typedef struct SHL18_03_LOCAL_W {
 	Uint16	char_no;	/* 12: Abyss's animation when it began */
 } SHL18_03_LOCAL_W;
 #define SHL18_03_LW( w )	( ( SHL18_03_LOCAL_W * )&( w )->obj_mtx )
+
+/* the row's pillars: ten, and in a wider screen (the PS Vita's ASPECT_RATIO=WIDE) four more past them, drawn only (no
+   hits: the row strikes as far as it did). Ten reach past the 4:3's far side from wherever Abyss stands; with a wall
+   behind him the wider screen shows 207 more on the far side (both its sides' extra, the camera drawn with moved to the
+   wall), and the row's flat end was seen short of it */
+#ifdef HOST_PORT
+#include "net_hooks.h"	/* the port's: a session between two consoles keeps ten (the works the same on both) */
+#define PILLARS		( host_wide_side_x( 1 ) != 0.0f && !host_net_session() ? 14 : 10 )
+#else
+#define PILLARS		10
+#endif
+#define PILLARS_HIT	10
 
 static SHL18_03_LOCAL_W *shl18_03_lw ;
 static SHL18_03_LOCAL_W *shl18_03_c_lw ;
@@ -58,7 +70,7 @@ static void shl18_03_set_all( PLAYER_WORK *pl_w )
 	Uint8 n ;
 
 	n = 0 ;
-	for( i = 0 ; i < 10 ; i ++ ){
+	for( i = 0 ; i < PILLARS ; i ++ ){
 		if( ( ew = work_get( pl_w, W_SHL, LIST_BEHIND ) ) ){
 			ew->work_func = shl18_03_main ;
 			ew->type = 1 ;
@@ -136,7 +148,7 @@ static void shl18_03_part_pos( PLAYER_WORK *ew )
 /*==============================================================*/
 static void shl18_03_tick( PLAYER_WORK *ew )
 {
-	if( shl18_03_lw->pillar_cnt < 10 ){
+	if( shl18_03_lw->pillar_cnt < PILLARS ){
 		if( ( Uint8 )( -- shl18_03_lw->pillar_timer ) <= 0 ){
 			shl18_03_lw->pillar_timer = 1 ;
 			shl18_03_lw->pillar_cnt ++ ;
@@ -393,7 +405,7 @@ static void shl18_03_p_move( PLAYER_WORK *ew )
 		}
 	}
 	if( ew->disp_flag ) shl18_03_anim( ew ) ;
-	if( !shl18_03_c_lw->hit_ng_flag ) hit_work_set( ew ) ;
+	if( !shl18_03_c_lw->hit_ng_flag && shl18_03_lw->pillar_no < PILLARS_HIT ) hit_work_set( ew ) ;
 }
 
 /*--------------------------------------------------------------*/

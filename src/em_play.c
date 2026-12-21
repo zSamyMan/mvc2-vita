@@ -33,6 +33,13 @@ static int em_mode_ex( PLAYER_WORK *pl_w );
 static int em_cmd_run( PLAYER_WORK *pl_w, int no );
 static int em_cmd_end( PLAYER_WORK *pl_w, int no );
 
+#ifdef HOST_PORT
+/* the port's test (MVC2_TEST 64, testing builds only: vita_sys.c): the computer's pad from the host's script, above
+   0xffff a command's number + 1 too, -1 its own play */
+extern int host_test_cpu_pad( int pl_type, int pl_dir, int state ) ;
+#pragma weak host_test_cpu_pad
+#endif
+
 /****************************************************************/
 /*			The computer's turn, each frame it plays			*/
 /****************************************************************/
@@ -46,6 +53,17 @@ void em_play( PLAYER_WORK *pl_w )
 	pl_w->cpu_sp_flag = 0 ;
 	if( Sys->cpu_level_max ) pl_w->cpu_lv = 7 ;
 	pl_w->pad_sw.now = 0 ;
+#ifdef HOST_PORT
+	if( host_test_cpu_pad && ( sw = host_test_cpu_pad( pl_w->pl_type, pl_w->pl_dir,
+			pl_w->act_st | pl_w->routine_1 << 8 | ( pl_w->sp_ng_timer != 0 ) << 16 | ( pl_w->atck_ng_timer != 0 ) << 17 | pl_w->pl_stance << 20 ) ) >= 0 ){
+		pl_w->pad_sw.now = sw & 0xffff ;
+		if( sw >> 16 ){		/* the computer's way to a command: its number (pl_com.c's com_nml_ck) */
+			pl_w->cpu_sp_flag = 1 ;
+			pl_w->cpu_sp_no = ( sw >> 16 ) - 1 ;
+		}
+		return ;
+	}
+#endif
 	if( pl_w->cpu_guard_ng_timer ) pl_w->cpu_guard_ng_timer -- ;
 	if( pl_w->team_no ) return ;
 	if( vs_sys_work.team_hyper_flag & 1 << pl_w->pl_no ) return ;

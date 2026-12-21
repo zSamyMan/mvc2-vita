@@ -353,8 +353,13 @@ void sdl_audio_frame(void) {
     __sync_synchronize();
     sceKernelSignalSema(go_sema, 1);
     if (made_frames >= 600) {
-        host_log("audio: the sound thread %.2f ms a frame; the game's thread waited %.2f ms a frame for it",
-                 made_us / 1000.0 / made_frames, waited_us / 1000.0 / made_frames);
+        /* with the queue's frames run dry (a gap of silence heard) and dropped since the last line */
+        static int dry0, dropped0;
+        host_log("audio: the sound thread %.2f ms a frame; the game's thread waited %.2f ms a frame for it; the queue "
+                 "ran dry %d times, %d frames dropped, %.2f to %.2f frames",
+                 made_us / 1000.0 / made_frames, waited_us / 1000.0 / made_frames, dry - dry0, dropped - dropped0, lo, hi);
+        dry0 = dry, dropped0 = dropped;
+        lo = 99, hi = 0;
         made_us = waited_us = 0;
         made_frames = 0;
     }

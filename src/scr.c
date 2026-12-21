@@ -421,7 +421,7 @@ void scr_wide_stage( int on )
 	/* a stage added with its own models (ports/MODS.md): widened as the disc's that need it are, whatever the place's;
 	   2: half as much more at every depth (rd_list.h's WIDE_STAGE_ADDED: Onslaught's city, 6100 behind, was 18 short) */
 	host_wide_stage( on && host_wide_side_x( 1 ) != 0.0f && st >= 0 && st < 17
-					 ? ( host_stage_own_model && host_stage_own_model() ? 2 : widened[st] ) : 0,
+					 ? ( host_stage_own_model && host_stage_own_model( st ) ? 2 : widened[st] ) : 0,
 					 scr_work.eye[0].x + scr_wide_dx(), scr_work.eye[0].z ) ;
 }
 #endif

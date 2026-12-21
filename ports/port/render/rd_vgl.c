@@ -2200,7 +2200,10 @@ static void cut_thread_start(void) {
     /* core 2, or core 0 while the game's thread (160 there) waits: the sound's frame (150, core 2) took it from its
        early job for milliseconds in heavy translucent frames, and prepare waited (up to 10 ms: 60 fps lost). Just
        under the game's priority, so the game takes core 0 back the moment it runs */
-    th = sceKernelCreateThread("vgl_cut", cut_main, 161, 64 * 1024, 0,
+    /* 149: above the sound thread (150, the same core 2): under a hyper the render thread waited 3.5 to 4.5 ms a frame
+       for its translucent steps (job 5) while the sound's 3 ms ran first, and frames came late (54 fps); the sound
+       has the rest of the frame to finish in (the game waits for it only at the next) */
+    th = sceKernelCreateThread("vgl_cut", cut_main, 149, 64 * 1024, 0,
                                SCE_KERNEL_CPU_MASK_USER_0 | SCE_KERNEL_CPU_MASK_USER_2, NULL);
     if (th < 0 || sceKernelStartThread(th, 0, NULL) < 0) {
         host_log("vgl: no cutting thread (%08X): the cuts on the render thread", th);

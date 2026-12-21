@@ -564,7 +564,8 @@ static int listed_in(const char* name, const char* const* list, int n) {
 }
 
 /* MVC2_TEST=bits (testing only): 1 the computer's players at 1 vital, 2 the human's hyper gauge kept full, 4 a note of
-   the computer's vital each second, 8 the human's vital kept full, 32 a Versus' side 2 knocked out */
+   the computer's vital each second, 8 the human's vital kept full, 32 a Versus' side 2 knocked out, 64 the computer's Abyss played
+   by host_test_cpu_pad's script */
 static int test_flags = -1;
 int vita_net_active(void);
 
@@ -576,6 +577,54 @@ int host_test_flags(void) {
         test_flags = getenv("MVC2_TEST") != NULL ? atoi(getenv("MVC2_TEST")) : 0;
     }
     return test_flags;
+}
+
+/* MVC2_TEST 64: the computer's Abyss (first form) played by this script, his hyper stock kept (pl_team.c): a stand,
+   then over and over a walk (back, forward, a longer one back, a longer forward) and his Erosion Cannon (the row of
+   pillars, shl18_03.c), seen from each place; "test: Abyss's Erosion Cannon n" in the log at each. state: his act,
+   routine_1 << 8, specials held << 16, attacks held << 17, stance << 20 (em_play.c). -1: the computer's own play */
+int host_test_cpu_pad(int pl_type, int pl_dir, int state) {
+    enum { FORWARD = 0x0800, BACK = 0x0400, KICKS = 0x0060, CANNON = -1 };
+    static const struct { int pad, frames; } step[] = {
+        { 0, 300 }, { CANNON, 0 }, { 0, 420 },
+        { BACK, 900 }, { CANNON, 0 }, { 0, 420 },   /* his back to the wall: the row across the whole screen */
+        { BACK, 120 }, { CANNON, 0 }, { 0, 420 },
+        { FORWARD, 300 }, { CANNON, 0 }, { 0, 420 },
+        { BACK, 420 }, { CANNON, 0 }, { 0, 420 },
+        { FORWARD, 200 }, { CANNON, 0 }, { 0, 420 },
+    };
+    /* the computer's commands go by their numbers (pl_com.c): his pillars' (pl18_def.h's pl18_sp_pillar, 3) with the kicks */
+    static const struct { int pad, frames; } cannon[] = { { (3 + 1) << 16 | KICKS, 4 } };
+    static int at, f, k, n;
+    int pad, lr;
+    if (!(host_test_flags() & 64) || pl_type != 0x18) {
+        return -1;
+    }
+    if (step[at].pad == CANNON) {
+        if (k == 0 && f == 0) {
+            say("test: Abyss's Erosion Cannon %d (act %d, routine %d, specials held %d, attacks held %d, stance %d)", ++n,
+                state & 0xff, state >> 8 & 0xff, state >> 16 & 1, state >> 17 & 1, state >> 20 & 0xf);
+        }
+        pad = cannon[k].pad;
+        if (++f >= cannon[k].frames) {
+            f = 0;
+            if (++k == (int)(sizeof cannon / sizeof cannon[0])) {
+                k = 0;
+                at = (at + 1) % (int)(sizeof step / sizeof step[0]);
+            }
+        }
+    } else {
+        pad = step[at].pad;
+        if (++f >= step[at].frames) {
+            f = 0;
+            at = (at + 1) % (int)(sizeof step / sizeof step[0]);
+        }
+    }
+    if (pad >> 16 && f != 1) {
+        pad &= 0xffff;      /* the number on the command's first frame only */
+    }
+    lr = pad & (FORWARD | BACK);
+    return pl_dir && lr ? pad ^ (FORWARD | BACK) : pad;   /* pl_sw_set turns the pad's sides to his own (pl_dir) */
 }
 
 /* the debug menu's switches over them */

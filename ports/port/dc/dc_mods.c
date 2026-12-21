@@ -816,9 +816,9 @@ int host_stage_added_on(void) {
 }
 
 /* scr.c's (scr_wide_stage): the fight is on a stage added with its own models; a texture mod keeps its slot's */
-int host_stage_own_model(void) {
+int host_stage_own_model(int place) {
     int p = stages.load_place;
-    if (stages.load_stage == 0 || p >= STAGE_PLACES || stages.load_stage > place_n[p]) {
+    if (stages.load_stage == 0 || p != place || p >= STAGE_PLACES || stages.load_stage > place_n[p]) {
         return 0;
     }
     return !extras[place_of[p][stages.load_stage - 1]].tex_only;

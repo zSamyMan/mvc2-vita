@@ -64,7 +64,8 @@ void host_stage_pic_put(int place, int c, void* base);
 int host_stage_random(int n);
 /* the fight's stage is an added one with models of its own (not a texture mod on the disc's): widened in WIDE as the
    disc's that need it are (scr.c) */
-int host_stage_own_model(void);
+int host_stage_own_model(int place);   /* place: the fight's stage_no (an arcade's next fight on a disc's stage keeps
+                                         the last stage added's numbers) */
 
 #pragma weak host_mods_on
 #pragma weak host_rematch
