@@ -815,6 +815,15 @@ int host_stage_added_on(void) {
     return stages.load_stage != 0;
 }
 
+/* scr.c's (scr_wide_stage): the fight is on a stage added with its own models; a texture mod keeps its slot's */
+int host_stage_own_model(void) {
+    int p = stages.load_place;
+    if (stages.load_stage == 0 || p >= STAGE_PLACES || stages.load_stage > place_n[p]) {
+        return 0;
+    }
+    return !extras[place_of[p][stages.load_stage - 1]].tex_only;
+}
+
 /* the place's picture in the select's (base: the 17 pictures unpacked): its chosen stage's, or the disc's back */
 void host_stage_pic_put(int place, int c, void* base) {
     uint8_t* at;

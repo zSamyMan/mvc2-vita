@@ -91,6 +91,7 @@ extern int rd_seen;
 #define WIDE_STAGE_D0 60.0f
 #define WIDE_STAGE_D1 7000.0f
 #define WIDE_STAGE_D2 9000.0f
+#define WIDE_STAGE_ADDED 1.5f   /* a stage added's widening, times the disc's (scr.c's host_wide_stage on 2) */
 #define WIDE_STAGE_F 812.3573f  /* 320 / tan(43 / 2 degrees): fov_x's, and the players' plane's distance */
 
 #define RD_GPU_PUTS 128

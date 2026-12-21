@@ -1,6 +1,9 @@
 /* The camera: scr_work's eye and the point it looks at, the projection, the fight camera's modes
    across and up and down, the paths of set keys, the screen quake and the screen's edges. */
 #include "player.h"
+#ifdef HOST_PORT
+#include "mods_hooks.h"
+#endif
 
 /* degrees to an angle */
 #define DEG_ANG( n )	( ( Sint32 )( ( n ) * 65536.0f / 360.0f + 0.5f ) & 0xffff )
@@ -407,7 +410,7 @@ Float scr_wide_screen_dx( void )
 extern void host_wide_stage( int on, Float xe, Float ez ) ;
 extern void host_stage_draw( int on ) ;		/* rd.c: the fight's stage models drawn (the Vita's GPU turns those) */
 /* only the stages whose models end short of the wider screen, each with its other look: the desert (1, 10), the swamp
-   (4, 13), the cave (5, 14) and the clock tower (6, 15). The others keep their shapes (Abyss's, 8: his core, a sphere among the stage's objects,
+   (4, 13), the cave (5, 14) and the clock tower (6, 15), and every stage added. The others keep their shapes (Abyss's, 8: his core, a sphere among the stage's objects,
    was drawn 12% wider, an ellipse) */
 void scr_wide_stage( int on )
 {
@@ -415,7 +418,10 @@ void scr_wide_stage( int on )
 	int st = stage_no ;
 
 	host_stage_draw( on ) ;
-	host_wide_stage( on && host_wide_side_x( 1 ) != 0.0f && st >= 0 && st < 17 && widened[st],
+	/* a stage added with its own models (ports/MODS.md): widened as the disc's that need it are, whatever the place's;
+	   2: half as much more at every depth (rd_list.h's WIDE_STAGE_ADDED: Onslaught's city, 6100 behind, was 18 short) */
+	host_wide_stage( on && host_wide_side_x( 1 ) != 0.0f && st >= 0 && st < 17
+					 ? ( host_stage_own_model && host_stage_own_model() ? 2 : widened[st] ) : 0,
 					 scr_work.eye[0].x + scr_wide_dx(), scr_work.eye[0].z ) ;
 }
 #endif

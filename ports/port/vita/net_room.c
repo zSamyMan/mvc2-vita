@@ -197,6 +197,64 @@ static int room_mac(int i, NET_ADDR* mac, char* name, int n) {
     return found;
 }
 
+#ifdef MVC2_PC_GUEST
+void rd_vgl_display_apply(void);    /* rd_vgl.c: the display's settings read again at the next frame */
+/* the PC guest (VITA/pc-guest) takes a room's settings as its own: a room it would join (pc_rooms.txt's, or any)
+   of the same build. ASPECT_RATIO and REMATCH at once, MODS (read as the game starts) by a restart: written to
+   ux0:data/mvc_2/pc_room_env.txt, which convidado.sh puts after convidado.env in env.txt, and pc_restart.txt asking
+   convidado.sh to start the game again. Different mods files with MODS on both sides can't be taken: said once */
+static void guest_adopt(const HELLO* p) {
+    static char said[32];
+    static int restarting;      /* the restart asked once: the rooms' beacons come 4 times a second till it */
+    HELLO me;
+    char text[160];
+    int changed = 0, restart = 0;
+    if (restarting || strncmp(p->build, BUILD, sizeof p->build) != 0 ||
+        (pc_guest_room_names() != 0 && !pc_guest_room_named(p->name))) {
+        return;
+    }
+    hello(&me, P_BEACON);
+    if (strncmp(me.aspect, p->aspect, sizeof me.aspect) != 0) {
+        char v[16];
+        snprintf(v, sizeof v, "%.15s", p->aspect);
+        setenv("ASPECT_RATIO", v, 1);
+        rd_vgl_display_apply();
+        host_log("guest: ASPECT_RATIO=%s, as the room \"%.31s\" has it", v, p->name);
+        changed = 1;
+    }
+    if (me.rematch != p->rematch) {
+        dc_rematch_set(p->rematch);
+        setenv("REMATCH", p->rematch ? "ON" : "OFF", 1);
+        host_log("guest: REMATCH=%s, as the room \"%.31s\" has it", p->rematch ? "ON" : "OFF", p->name);
+        changed = 1;
+    }
+    if ((me.mods_files != 0) != (p->mods_files != 0)) {
+        setenv("MODS", p->mods_files != 0 ? "ON" : "OFF", 1);
+        host_log("guest: MODS=%s, as the room \"%.31s\" has it: the game started again with it",
+                 p->mods_files != 0 ? "ON" : "OFF", p->name);
+        changed = restart = 1;
+    } else if (me.mods_files != 0 && (me.mods != p->mods || me.mods_files != p->mods_files) &&
+               strncmp(said, p->name, sizeof said) != 0) {
+        snprintf(said, sizeof said, "%.31s", p->name);
+        host_log("guest: the room \"%.31s\" has other mods files (%u there, %u here): convidado.env's "
+                 "GUEST_MODS_FROM is to be the Vita's folder", p->name, p->mods_files, me.mods_files);
+    }
+    if (changed) {
+        const char* m = getenv("MODS");
+        int n = snprintf(text, sizeof text, "ASPECT_RATIO=%s\nREMATCH=%s\nPRESET=%s\n", getenv("ASPECT_RATIO"),
+                         host_rematch_on() ? "ON" : "OFF", getenv("PRESET") != NULL ? getenv("PRESET") : "BALANCED");
+        if (m != NULL && n > 0 && n < (int)sizeof text) {
+            n += snprintf(text + n, sizeof text - (size_t)n, "MODS=%s\n", m);
+        }
+        vita_write_later("ux0:data/mvc_2/pc_room_env.txt", text, strlen(text), 1);
+    }
+    if (restart) {
+        restarting = 1;
+        vita_write_later("ux0:data/mvc_2/pc_restart.txt", "MODS\n", 5, 1);
+    }
+}
+#endif
+
 static void heard_room(const NET_ADDR* from, const HELLO* p, int open, uint64_t t) {
     int i, slot = -1;
     pthread_mutex_lock(&lock);
@@ -213,6 +271,9 @@ static void heard_room(const NET_ADDR* from, const HELLO* p, int open, uint64_t 
         heard[slot].mac = *from;
         heard[slot].heard = t;
         snprintf(heard[slot].room.name, sizeof heard[slot].room.name, "%.31s", p->name);
+#ifdef MVC2_PC_GUEST
+        guest_adopt(p);
+#endif
         mismatch(p, heard[slot].room.why, sizeof heard[slot].room.why);
         if (heard[slot].room.why[0] == 0 && !open) {
             snprintf(heard[slot].room.why, sizeof heard[slot].room.why, "The room is full");

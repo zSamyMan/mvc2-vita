@@ -319,3 +319,25 @@ sessions, no desync): the win screen, its skip, the question, the select after.
   - The test pictures leave the players' sprites out (`host_shot_hide`, `src/disp.c`; MVC2_SHOT_PL=1 keeps them).
   - On the picture frame, the stage's triangles by the sides are logged (`rd_mirror_dump`).
 
+
+## Round 4: WIDE without the mirror, the PC guest set by the room (2026-12-21)
+
+- **WIDE: the stages added are widened as the disc's are.** The mirror of round 3 (`wide_mirror`) is off: a mirrored
+  copy scrolls against the camera, so the stage seemed to move on its own (the lesson of the disc's stages, 2026-11-26).
+  It stays in the code for a comparison (`MVC2_WIDE_MIRROR=1`).
+  - The fix is the disc's way: the camera drawn with stops sooner at a wall (`scr_wide_dx`), and the stage's models
+    are made wider in the world (`scr_wide_stage` -> `host_wide_stage` -> `widen` in `rd.c`, the T&L shader's
+    uWide). Everything scrolls with the camera; nothing slides or stretches as it moves.
+  - A stage added with its own models (`host_stage_own_model`, `dc_mods.c`) is widened whatever its place; a texture
+    mod keeps its place's rule (`widened[]`).
+  - Its widening is the disc's times `WIDE_STAGE_ADDED` (1.5, `rd_list.h`; `host_wide_stage` on 2): 18% in the
+    middle depths. The same at every depth past the floor, so layers built at different depths stay lined up.
+    Onslaught's city (6100 behind) was 18 px short of the left side at 12%.
+  - `rd_mirror_dump` (the test pictures' frame) logs the stage's triangles by the sides whatever the mirror.
+- **The PC guest takes the room's settings** (`net_room.c`'s `guest_adopt`, MVC2_PC_GUEST only): for a room it would
+  join (pc_rooms.txt's names, or any) of the same build, ASPECT_RATIO and REMATCH at once (PRESET as before), and
+  MODS by a restart. It writes `ux0:data/mvc_2/pc_room_env.txt` (put after convidado.env in env.txt by convidado.sh)
+  and `pc_restart.txt` (convidado.sh and teste.sh start its game again). Different mods files with MODS on both
+  sides are only logged. convidado.env changed by hand drops pc_room_env.txt.
+- **teste.sh** accepts its own room ("PC (CPU)"), does the guest's restart for MODS, and puts env.txt, pc_rooms.txt
+  and pc_room_env.txt back at the end.

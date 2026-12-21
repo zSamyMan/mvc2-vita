@@ -233,6 +233,9 @@ static const RD_VTX* widen(const RD_VTX* v, int n, RD_VTX* out) {
             if (d > WIDE_STAGE_D1) {
                 k += d < WIDE_STAGE_D2 ? WIDE_STAGE_FAR / (WIDE_STAGE_D2 - WIDE_STAGE_D1) * (d - WIDE_STAGE_D1) : WIDE_STAGE_FAR;
             }
+            if (wide_stage.on == 2) {
+                k *= WIDE_STAGE_ADDED;  /* a stage added (scr.c): the same at every depth, still the world made wider */
+            }
             out[i].x = v[i].x + k * (v[i].x - s0);
         }
     }
@@ -372,7 +375,7 @@ __attribute__((section(".text.nlhot"))) int rd_gpu_group(int put, const RD_STATE
     rd_frame->seen[st] = 1;
 #endif
 #ifdef __vita__
-    d->wide[0] = wide_stage.on ? 1.0f : 0.0f;
+    d->wide[0] = wide_stage.on == 2 ? WIDE_STAGE_ADDED : wide_stage.on ? 1.0f : 0.0f;    /* the widening's factor */
     d->wide[1] = wide_stage.ez;
     d->wide[2] = wide_stage.xe;
 #endif

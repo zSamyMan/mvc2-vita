@@ -1277,6 +1277,7 @@ static int tl_expand(const RD_FRAME* f, const RD_GPU_DRAW* d, RD_TRI* out, int r
                             kk += dz < WIDE_STAGE_D2 ? WIDE_STAGE_FAR / (WIDE_STAGE_D2 - WIDE_STAGE_D1) * (dz - WIDE_STAGE_D1)
                                                      : WIDE_STAGE_FAR;
                         }
+                        kk *= d->wide[0];   /* 1, or WIDE_STAGE_ADDED for a stage added */
                         v->x = v->x + kk * (v->x - s0);
                     }
                 }
@@ -3421,15 +3422,17 @@ static void wide_mirror(RD_FRAME* f) {
     float need_lo = game_x0 - 1.0f, need_hi = game_x0 + game_w + 1.0f;
     int i, l, m;
     if (mirror_on < 0) {
-        mirror_on = getenv("MVC2_WIDE_MIRROR") == NULL || atoi(getenv("MVC2_WIDE_MIRROR")) != 0;
+        /* off: a mirrored copy scrolls against the camera (the stage seemed to move on its own); the stages added
+           are widened in the world as the disc's are (scr.c's scr_wide_stage). MVC2_WIDE_MIRROR=1 for a comparison */
+        mirror_on = getenv("MVC2_WIDE_MIRROR") != NULL && atoi(getenv("MVC2_WIDE_MIRROR")) != 0;
         mirror_dbg = getenv("MVC2_MIRROR_LOG") != NULL;
+    }
+    if (rd_mirror_dump) {     /* the test pictures' frame (pc_guest.c): the stage's triangles by the sides logged */
+        rd_mirror_dump = 0;
+        mirror_dump(f);
     }
     if (aspect_mode != ASPECT_WIDE || !mirror_on || host_stage_added_on == NULL || !host_stage_added_on()) {
         return;
-    }
-    if (rd_mirror_dump) {
-        rd_mirror_dump = 0;
-        mirror_dump(f);
     }
     for (l = 0; l < RD_LISTS; l++) {
         const RD_TRI* tris = f->tris[l];
@@ -3684,7 +3687,8 @@ static const char* const vs_tl_fmt =
     " float w = dot(uMw, p); float x = dot(uMx, p); float y = dot(uMy, p);"
     /* widen: x + k (x - s0), s0 the world's x 0 on the screen at its depth, all of it times w */
     " float d = w - uWide.y;"
-    " float k = clamp(d * %.9g, 0.0, %.9g) + clamp((d - %.9g) * %.9g, 0.0, %.9g);"
+    /* uWide.x: the widening's factor, 1, or WIDE_STAGE_ADDED for a stage added */
+    " float k = (clamp(d * %.9g, 0.0, %.9g) + clamp((d - %.9g) * %.9g, 0.0, %.9g)) * uWide.x;"
     " if (uWide.x > 0.5 && d > 0.0) x += k * (x - 320.0 * w + uWide.z);"
     " oPos = float4(x * uNdc.x + uNdc.y * w, w - y * 0.004166666667, uNdc.z + uNdc.w * w, w);"
     " float4 c = uFace;"
