@@ -156,7 +156,9 @@ static void set_state(int state, const char* note) {
     pthread_mutex_lock(&lock);
     view.state = state;
     if (note != NULL) {
+        static unsigned notes;      /* never reset: the view's cleared on a link's opening, the menu's seen one kept */
         snprintf(view.note, sizeof view.note, "%s", note);
+        view.note_no = note[0] != 0 ? ++notes : view.note_no;
     }
     if (state != NR_PAIRED && state != NR_SYNC && state != NR_GO) {
         view.peer[0] = 0;

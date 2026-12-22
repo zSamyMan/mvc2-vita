@@ -284,12 +284,14 @@ void home_menu_decide( void )
 	PLAYER_WORK *pl_w ;
 	Sint8 side = 0 ;
 	Sint8 i ;
+	Sint8 rooms = 0 ;	/* decided on the port's rooms' menu (OPTIONS, LOCAL): its sound made, the screen black */
 
 	if( ( sw_work[0].on & KEY_START ) || home_menu_sw_ck( 0 ) ) side = 1 ;
 	if( ( sw_work[1].on & KEY_START ) || home_menu_sw_ck( 1 ) ) side += 2 ;
 	if( host_net_session() == 1 && Sys->home_mode == HOME_VERSUS ) side |= 1 ;	/* an AdHoc session: at once */
 	if( host_net_local() && Sys->home_mode == HOME_VERSUS ) side |= 3 ;	/* the rooms' menu's LOCAL: both sides */
-	if( Sys->home_mode == HOME_OPTION && host_net_options() ) side |= 1 ;	/* the rooms' menu's OPTIONS */
+	if( Sys->home_mode == HOME_OPTION && host_net_options() ) side |= 1, rooms = 1 ;	/* the rooms' menu's OPTIONS */
+	if( host_net_local() && Sys->home_mode == HOME_VERSUS ) rooms = 1 ;
 	if( side != 0 && Sys->home_mode == HOME_VERSUS && host_net_wanted() ){
 		/* the port's AdHoc rooms: the screen faded out first (home_menu_select opens them then) */
 		fade_set( 0xff000000, 15, FADE_OUT ) ;
@@ -372,8 +374,8 @@ void home_menu_decide( void )
 		if( Sys->entry_side & 2 ) pl_work[1].entry_routine_1 = ENTRY_PLAY ;
 		pl_work[0].side_bit = 1 ;
 		pl_work[1].side_bit = 2 ;
-		if( !host_net_fast() ) na_req( 2 ) ;	/* not on the port's fast start: the screen black */
-		fade_set( 0xff000000, 10, FADE_OUT ) ;
+		if( !host_net_fast() && !rooms ) na_req( 2 ) ;	/* not on the port's fast start: the screen black */
+		fade_set( 0xff000000, rooms ? 1 : 10, FADE_OUT ) ;	/* from the rooms' menu: kept black */
 	} else if( ( sw_work[0].on & KEY_HK ) || ( sw_work[1].on & KEY_HK ) ){
 		Sys->scene_no = 2 ;
 		na_req( 3 ) ;

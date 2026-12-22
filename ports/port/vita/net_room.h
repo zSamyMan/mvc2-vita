@@ -29,6 +29,7 @@ typedef struct {
     char note[128];     /* the last thing that went wrong, for the menu to show ("" for none; 64 cut the online
                            lobby's longer ones short) */
     int progress;       /* NR_SYNC: the card's share had, 0 to 100 */
+    unsigned note_no;   /* the note's number, a new one each time one is set (the menu's window shows it once) */
 } NR_VIEW;
 
 void net_room_open(const NET_LINK* link);  /* the link up (AdHoc: the system's dialog), then NR_IDLE (or NR_FAILED) */

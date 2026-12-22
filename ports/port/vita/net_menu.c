@@ -67,6 +67,7 @@ typedef struct {
     int fade;           /* black over the menu: 255 to 0 as it opens, back as it closes */
     int glow;           /* the chosen item's glow's angle (SECRET FACTOR's: 9 degrees a frame, 0 when it moves) */
     int ret;            /* PG_MAIN: the left column's row the rules' boxes were entered from */
+    unsigned note_seen; /* the last note (NR_VIEW's note_no) closed by X or O */
     NR_VIEW view;
 } SHOWN;
 
@@ -131,6 +132,11 @@ static int rules_of(const SHOWN* s, ROW* r) {
     return n;
 }
 
+/* a room's error or news (the room left, refused, lost...): shown alone in the "Save complete." window until X or O */
+static int note_up(const SHOWN* s) {
+    return s->page != PG_LINK && s->view.state == NR_IDLE && s->view.note[0] != 0 && s->view.note_no != s->note_seen;
+}
+
 static int rows_of(const SHOWN* s, ROW* r) {
     static const ROW create = { "CREATE A ROOM", 0, MG_RGBA(170, 255, 205, 255), MG_RGBA(40, 200, 120, 255), M_CREATE };
     static const ROW join = { "JOIN A ROOM", 0, MG_RGBA(150, 222, 255, 255), MG_RGBA(70, 120, 255, 255), M_JOIN };
@@ -153,7 +159,7 @@ static int rows_of(const SHOWN* s, ROW* r) {
         r[n++] = back;
         return n;
     }
-    if (v->state == NR_DIALOG || v->state == NR_OFF) {
+    if (v->state == NR_DIALOG || v->state == NR_OFF || note_up(s)) {
         return 0;
     }
     if (v->state == NR_FAILED) {
@@ -211,7 +217,7 @@ static const char* help_of(const SHOWN* s, const ROW* r, int n) {
     if (v->state == NR_DIALOG || v->state == NR_OFF) {
         return s->wifi == 2 ? "Connecting to the online lobby..." : "Connecting the PS Vita to the consoles nearby...";
     }
-    if (v->state == NR_FAILED) {
+    if (v->state == NR_FAILED || note_up(s)) {
         return v->note;
     }
     if (s->page == PG_MAIN) {
@@ -320,6 +326,7 @@ static float row_word_width(const char* s, float sc) {
 #define LINK_W 307.0f
 #define LINK_H 48.0f
 #define LINK_STEP 70.0f
+#define LINK_CAP 20.0f          /* OPTION MODE's words' capitals */
 #define LENS_RY 17.0f
 #define BACK_Y 439.0f           /* SECRET FACTOR's EXIT */
 #define RULE_STEP 32.0f         /* the rules' lines */
@@ -420,7 +427,6 @@ static void row_box(const SHOWN* s, const ROW* r, int n, int i, float* x0, float
 
 #define INK MG_RGBA(0, 0, 0, 255)                    /* the game's message letters: black, a white edge */
 #define SF_RED MG_RGBA(255, 0, 0, 255)              /* SECRET FACTOR's values in its black capsules */
-#define NOTE_RED MG_RGBA(230, 20, 20, 255)          /* what went wrong: SECRET FACTOR's red words' */
 #define MSG_SCALE 1.25f                             /* the disc's message letters as the game shows them */
 #define MSG_STEP 26.0f
 #define BOX_SHADE MG_RGBA(255, 255, 255, 100)        /* the boxes' middles: 40% over the marble */
@@ -457,7 +463,7 @@ static void sf_word(const char* s, const PLACE* p, unsigned top, unsigned bottom
     if (!chosen) {
         top = dim8(top), bottom = dim8(bottom), edge = dim8(edge);
     }
-    if (mg_word_edge(s, p->cx, p->cy, WORD_CAP * p->sc, MG_CENTRE, top, bottom, edge) == 0.0f) {
+    if (mg_word_edge(s, p->cx, p->cy, WORD_CAP * p->sc, MG_CENTRE, top, bottom, edge, 3) == 0.0f) {
         mg_text(s, p->cx, p->cy - MG_GLYPH * p->sc * 0.5f - 1, p->sc, MG_CENTRE, top, bottom, edge, 2.0f, 1);
     }
 }
@@ -481,7 +487,7 @@ static void draw(void) {
     glow = __builtin_cosf((float)s->glow * 3.14159265f / 180.0f) * 0.5f + 0.5f;
     blink = MG_RGBA(255, 255, 255, (unsigned)(glow * 191.0f + 0.5f));
     mg_wallpaper();
-    if (s->page != PG_LINK && (v->state == NR_DIALOG || v->state == NR_OFF || v->state == NR_FAILED)) {
+    if (s->page != PG_LINK && (v->state == NR_DIALOG || v->state == NR_OFF || v->state == NR_FAILED || note_up(s))) {
         /* connecting, or the link failed: the game's "Save complete." screen, the marble and its window (DM0C's
            model 317) in the middle, the words on it in the disc's message letters, as big */
         mg_model(317, 0, 0, 0, WHITE, 0);
@@ -496,9 +502,14 @@ static void draw(void) {
             PLACE p;
             int back = row_kind(s, &r[i]) == K_BACK;
             place(s, r, n, i, &p);
-            mg_choice_pill(s->row == i, p.x0, p.y0, p.x1, p.y1);
-            row_word(r[i].label, p.cx, p.cy, p.sc, MG_CENTRE, back ? MG_RGBA(255, 120, 100, 255) : r[i].top,
-                     back ? MG_RGBA(225, 20, 30, 255) : r[i].bottom);
+            mg_option_pill(s->row == i, p.cx, p.cy, glow);
+            /* OPTION MODE's words' size and edge (measured on the console: 20 dots of capitals, 1.25 the disc's 16
+               texels, a 2 dot edge) */
+            if (mg_word_edge(r[i].label, p.cx, p.cy, LINK_CAP, MG_CENTRE, back ? MG_RGBA(255, 120, 100, 255) : r[i].top,
+                             back ? MG_RGBA(225, 20, 30, 255) : r[i].bottom, MG_RGBA(0, 0, 0, 255), 2) == 0.0f) {
+                row_word(r[i].label, p.cx, p.cy, p.sc, MG_CENTRE, back ? MG_RGBA(255, 120, 100, 255) : r[i].top,
+                         back ? MG_RGBA(225, 20, 30, 255) : r[i].bottom);
+            }
         }
         mg_fade(s->fade);
         return;
@@ -543,9 +554,6 @@ static void draw(void) {
         if (line[0] != 0) {
             mg_msg(line, x, y, MSG_SCALE, MG_LEFT, INK);
             y += MSG_STEP + 4;
-        }
-        if (v->note[0] != 0 && v->state != NR_FAILED) {
-            y += MSG_STEP * mg_msg_wrapped(v->note, x, y, w, MSG_SCALE, MSG_STEP, MG_LEFT, NOTE_RED);
         }
         if (y < f.help_y1 - 8 - MSG_STEP * 0.5f) {
             mg_msg_wrapped(help_of(s, r, n), x, y, w, MSG_SCALE, MSG_STEP, MG_LEFT, INK);
@@ -874,6 +882,12 @@ int vita_net_rooms(void (*sound_fn)(unsigned char)) {
         cur.glow = cur.row != glow_row || cur.page != glow_page ? 0 : (cur.glow + 9) % 360;
         glow_row = cur.row, glow_page = cur.page;
         if (finished) {
+        } else if (note_up(&cur)) {
+            if (press & (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE)) {
+                cur.note_seen = cur.view.note_no;      /* the window closed: the page under it again */
+                sound(press & SCE_CTRL_CROSS ? SE_DECIDE : SE_CANCEL);
+            }
+            mg_tapped(&tx, &ty);    /* a tap: nothing to take under the window */
         } else if (cur.view.state != NR_DIALOG || cur.page == PG_LINK) {
             if (mg_tapped(&tx, &ty)) {
                 int i;

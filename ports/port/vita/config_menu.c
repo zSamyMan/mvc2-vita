@@ -611,32 +611,47 @@ static int msg_cut(uint8_t* px, const uint8_t* const src[3]) {
         for (cy = top; cy <= bot; cy++) {
             for (cx = g->s - 2; cx <= g->e + 2; cx++) {
                 uint8_t o[4], *d = px + ((size_t)(y + cy - (g->base - 16)) * MSG_W + x + cx - g->s + 2) * 4;
-                int dark, own = 1;
+                int dark, near = 9, far = 9, xx, yy;
                 if (cx < 0 || cy < 0 || cx >= size || cy >= size) {
                     continue;
                 }
                 msg_texel(t, g->src, cx, cy, o);
                 dark = o[3] > 140 && o[0] < 90 && o[1] < 90 && o[2] < 90;
-                if (cx < g->s || cx > g->e) {
-                    /* beside the core: its own edge only, white near its own black */
-                    int xx, yy;
-                    own = 0;
-                    for (yy = cy - 2; yy <= cy + 2 && !own && !dark; yy++) {
-                        for (xx = cx - 2; xx <= cx + 2 && !own; xx++) {
-                            own = xx >= g->s && xx <= g->e && yy >= 0 && yy < size && msg_dark(t, g->src, xx, yy);
-                        }
-                    }
-                }
-                if (!own || o[3] == 0) {
-                    continue;
-                }
-                memcpy(d, o, 4);
-                if (dark) {
-                    /* the core's layer: white, its cover the darkness, for its colour from the vertices */
+                if (dark && cx >= g->s && cx <= g->e) {
+                    /* its own black: the cell's, and the core's layer (white, its cover the darkness, for its colour
+                       from the vertices) */
                     uint8_t* e = d + (size_t)MSG_CORES * MSG_W * 4;
+                    memcpy(d, o, 4);
                     e[0] = e[1] = e[2] = 255;
                     e[3] = (uint8_t)(o[3] * (255 - (o[0] + o[1] + o[2]) / 3) / 255);
                     ok += g->c == 'S';
+                    continue;
+                }
+                /* the rest its edge: within 2 texels of its own black (the neighbours' bits in the sentence, the
+                   lines' above and under, left out); a neighbour's black or its blend there (the sentence's letters
+                   touching) the edge's white, as the disc's edge is, so the edge has no holes */
+                for (yy = cy - 2; yy <= cy + 2; yy++) {
+                    for (xx = cx - 2; xx <= cx + 2; xx++) {
+                        int k = abs(xx - cx) > abs(yy - cy) ? abs(xx - cx) : abs(yy - cy);
+                        if (xx < 0 || yy < 0 || xx >= size || yy >= size || yy < top || yy > bot ||
+                            !msg_dark(t, g->src, xx, yy)) {
+                            continue;
+                        }
+                        if (xx >= g->s && xx <= g->e) {
+                            near = k < near ? k : near;
+                        } else {
+                            far = k < far ? k : far;
+                        }
+                    }
+                }
+                if (near > 2) {
+                    continue;
+                }
+                if (dark || ((o[0] + o[1] + o[2]) / 3 < 230 && far < near)) {
+                    o[0] = o[1] = o[2] = o[3] = 255;
+                }
+                if (o[3] != 0) {
+                    memcpy(d, o, 4);
                 }
             }
         }
@@ -1076,7 +1091,7 @@ typedef struct {
     uint16_t first, n;
 } MGROUP;
 #define MODEL_VTX 1536
-#define MODEL_GROUPS 16
+#define MODEL_GROUPS 20
 static MVTX model_v[MODEL_VTX];
 static MGROUP model_g[MODEL_GROUPS];
 static int model_nv, model_ng;
@@ -1125,7 +1140,7 @@ static void models_load(const uint8_t* pol, size_t pn, const int16_t* want, int 
             } else if ((pcw >> 4 & 3) == 3) {
                 memcpy(face, last, sizeof face);
             }
-            pic = !(pcw & 8) || tex < 0 ? -1 : !dm0f ? (tex == 16 ? T_PLATE : tex == 13 ? T_LOGO : -2) : tex == 9 ? T_SFPLATE : -2;
+            pic = !(pcw & 8) || tex < 0 ? -1 : !dm0f ? (tex == 16 ? T_PLATE : tex == 13 ? T_LOGO : tex == 14 ? T_PILLS : -2) : tex == 9 ? T_SFPLATE : -2;
             part = -1;
             for (k = 0; dm0f && tex == 7 && k < (int)(sizeof sf_parts / sizeof sf_parts[0]); k++) {
                 if (sf_parts[k].model == want[i]) {
@@ -1211,14 +1226,14 @@ static void pics_load(const char* disc, int controls) {
     dm_texture(pol, pn, tex, tn, 13, 0, &pics[T_LOGO]);     /* the MARVEL VS. CAPCOM 2 logo's (DM0C's model 83) */
     dm_texture(pol, pn, tex, tn, 16, 0, &pics[T_PLATE]);   /* the steel of the oval's rim and "Save complete." */
     {
-        static const int16_t dm0c[] = { 81, 82, 83, 127, 128, 317 }, dm0f[] = { 3, 4, 137, 188 };
+        static const int16_t dm0c[] = { 81, 82, 83, 127, 128, 140, 141, 142, 317 }, dm0f[] = { 3, 4, 137, 188 };
         int k;
         size_t fpn = 0, ftn = 0;
         int own_fpol, own_ftex;
         const uint8_t* fpol = disc_file(disc, buckets, "DM0FPOL.BIN", &fpn, &own_fpol);
         const uint8_t* ftex = disc_file(disc, buckets, "DM0FTEX.BIN", &ftn, &own_ftex);
         model_nv = model_ng = 0;
-        models_load(pol, pn, dm0c, 6, 0);
+        models_load(pol, pn, dm0c, 9, 0);
         for (k = 0; k < (int)(sizeof sf_parts / sizeof sf_parts[0]); k++) {
             dm_texture_part(fpol, fpn, ftex, ftn, 7, sf_parts[k].x0, sf_parts[k].y0, sf_parts[k].w, sf_parts[k].h,
                             &pics[sf_parts[k].pic]);
@@ -2594,6 +2609,17 @@ void mg_model(int no, float ox, float oy, float deg, unsigned tint, int wide) {
     model_draw(no, menu_w * 0.5f + ox * 27.8f, 272.0f - oy * 27.8f, 1, 1, deg, tint, wide, 1);
 }
 
+/* OPTION MODE's line (dm0c_option.c): DM0C's model 141, the cursor's green (142) over it at glow's alpha when chosen,
+   the silver rim (140) over both, at cx, cy as the game's (its size) */
+void mg_option_pill(int chosen, float cx, float cy, float glow) {
+    const unsigned white = RGBA(255, 255, 255, 255);
+    model_draw(141, cx, cy, 1, 1, 0, white, 0, 1);
+    if (chosen && glow > 0.0f) {
+        model_draw(142, cx, cy, 1, 1, 0, white, 0, glow);
+    }
+    model_draw(140, cx, cy, 1, 1, 0, white, 0, 1);
+}
+
 /* SECRET FACTOR's item (dm0f_menu.c): its plate (DM0F's model 4, its middle 3) scaled to rx, ry about cx, cy, and
    when chosen the glow over it (188) at glow's alpha (0 to 1: the game's cos, 9 degrees a frame) */
 void mg_sf_lens(float cx, float cy, float rx, float ry, float glow) {
@@ -3212,10 +3238,11 @@ float mg_word(const char* s, float x, float cy, float cap, int align, unsigned t
     return w;
 }
 
-float mg_word_edge(const char* s, float x, float cy, float cap, int align, unsigned top, unsigned bottom, unsigned edge) {
+float mg_word_edge(const char* s, float x, float cy, float cap, int align, unsigned top, unsigned bottom, unsigned edge,
+                   int edge_r) {
     float w;
     df_space = MENU_SPACE;
-    w = disc_text(DF_BOLD, s, x, cy, cap, align, top, bottom, edge, 3);
+    w = disc_text(DF_BOLD, s, x, cy, cap, align, top, bottom, edge, edge_r);
     df_space = 0.0f;
     return w;
 }
