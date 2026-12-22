@@ -18,6 +18,7 @@ enum { NS_OFF, NS_BOOT, NS_VERSUS };    /* none; the game starting, on its way t
 void net_session_begin(int host, uint32_t session, uint32_t clock, int unlock, int delay, const char* card_path);
 /* before it: the host's netcode (1 rollback) and whether the link is the internet's (the ONLINE boxes apply) */
 void net_session_netcode(int rollback, int online);
+void net_session_rooms_again(void);     /* the rooms' menu again once back on the main menu */
 int vita_net_rollback_wanted(void);     /* the ONLINE box's netcode, for the host to send */
 /* the TIME LIMIT box (net_menu.c: the game's round_time_no, 0 to 3), the host's sent with the session's start; the
    session's set on both (-1: the card's GAME OPTION) */

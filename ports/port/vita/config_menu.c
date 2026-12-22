@@ -286,7 +286,7 @@ static struct {
 } strip = { NULL, 0, 0, 0, 0, -1, -1, 0 };
 
 /* T_CTL0 + a scheme's picture: VITA, PS2, GRIP, PSTV, and PS2's on a PS TV (CTL_PS2_TV) */
-enum { T_MARBLE, T_PILLS, T_FONT, T_ICONS, T_KC, T_TITLE, T_CTL0, T_CTL1, T_CTL2, T_CTL3, T_CTL4, PICS };
+enum { T_MARBLE, T_PILLS, T_FONT, T_ICONS, T_KC, T_TITLE, T_LOGO, T_PLATE, T_MSG, T_SFCAP, T_CTL0, T_CTL1, T_CTL2, T_CTL3, T_CTL4, PICS };
 enum { CTL_PS2_TV = 4 };
 /* BUTTON CONFIG's handheld console's picture, kc_vita.rgba (kc_diagram) */
 #define KC_ART_W 533
@@ -439,7 +439,7 @@ static float dcover(const uint8_t* t, int x, int y, int s, int e, int bold) {
 }
 
 /* the fonts cut into px (DF_W by DF_H): 0 if the textures aren't the ones (BOLD's O, THIN's E without white) */
-static int dfonts_cut(uint8_t* px, const uint8_t* const tex[13]) {
+static int dfonts_cut(uint8_t* px, const uint8_t* const tex[16]) {
     int f, ok = 1;
     for (f = 0; f < 2; f++) {
         const DGLYPH* g = dfonts[f].g;
@@ -525,35 +525,160 @@ static int dfonts_cut(uint8_t* px, const uint8_t* const tex[13]) {
     return ok;
 }
 
+
+/* ---- the disc's message letters (the game's "Save complete." and SECRET FACTOR's help: black, a white edge round
+   them, the two drawn in the textures): DM0C's texture 10 (the home menu's descriptions) and DM0F's 5 (SECRET
+   FACTOR's), each letter's core columns cut from a sentence (its line's baseline, its rows), copied as they are with
+   2 columns round of its own edge, into T_MSG: its cell (base - 16 to base + 5), and under it its black alone (to be
+   drawn over its neighbours' edges, as the disc's sentences are: the edges never over a letter). The disc has no
+   message B G H J Q U X nor digits but 2: those drawn in the port's font ---- */
+typedef struct {
+    char c;
+    uint8_t src;                /* 0 DM0C's texture 10, 1 DM0C's 15, 2 DM0F's 5 (512, VQ) */
+    uint16_t s, e, base, y0, y1;    /* its core's columns, its baseline's row, its line's rows (upright) */
+} MGLYPH;
+static const MGLYPH msg_glyphs[] = {
+    { '!', 2, 294, 295, 339, 326, 341 }, { '"', 2, 72, 75, 202, 188, 204 }, { '\'', 2, 216, 218, 247, 233, 249 },
+    { '(', 2, 249, 253, 109, 95, 111 }, { ')', 2, 357, 360, 109, 95, 111 }, { ',', 2, 274, 275, 178, 164, 180 },
+    { '-', 2, 377, 380, 362, 350, 364 }, { '.', 2, 216, 217, 40, 28, 42 }, { '/', 2, 161, 168, 109, 95, 111 },
+    { '2', 0, 170, 178, 61, 48, 62 }, { ':', 2, 493, 494, 63, 51, 65 }, { '?', 2, 436, 444, 86, 72, 86 },
+    { 'A', 2, 193, 204, 86, 72, 86 }, { 'C', 2, 283, 293, 63, 51, 65 }, { 'D', 0, 7, 16, 208, 196, 210 },
+    { 'E', 2, 8, 16, 63, 51, 65 }, { 'F', 2, 69, 77, 155, 143, 157 }, { 'I', 2, 356, 357, 132, 120, 134 },
+    { 'K', 2, 437, 446, 316, 304, 316 }, { 'L', 2, 151, 159, 109, 95, 111 }, { 'M', 2, 259, 270, 63, 51, 65 },
+    { 'N', 2, 488, 498, 86, 72, 86 }, { 'O', 2, 344, 355, 86, 72, 86 }, { 'P', 2, 443, 451, 271, 259, 273 },
+    { 'R', 2, 9, 17, 86, 72, 86 }, { 'S', 2, 228, 236, 40, 28, 42 }, { 'T', 2, 8, 18, 17, 5, 19 },
+    { 'V', 2, 247, 257, 63, 51, 65 }, { 'W', 2, 208, 222, 316, 304, 316 }, { 'Y', 2, 452, 462, 86, 72, 86 },
+    { 'Z', 2, 261, 269, 109, 95, 111 }, { 'a', 2, 238, 246, 17, 5, 19 }, { 'b', 2, 272, 280, 17, 5, 19 },
+    { 'c', 2, 228, 235, 17, 5, 19 }, { 'd', 2, 417, 425, 63, 51, 65 }, { 'e', 2, 327, 334, 17, 5, 19 },
+    { 'f', 2, 92, 97, 40, 28, 42 }, { 'g', 2, 66, 74, 40, 28, 42 }, { 'h', 2, 20, 27, 17, 5, 19 },
+    { 'i', 2, 29, 30, 17, 5, 19 }, { 'j', 0, 30, 33, 145, 133, 147 }, { 'k', 2, 40, 47, 385, 373, 387 },
+    { 'l', 2, 370, 371, 40, 28, 42 }, { 'm', 2, 391, 403, 132, 120, 134 }, { 'n', 2, 248, 255, 17, 5, 19 },
+    { 'o', 2, 204, 211, 17, 5, 19 }, { 'p', 2, 122, 130, 17, 5, 19 }, { 'q', 2, 190, 200, 385, 373, 387 },
+    { 'r', 2, 386, 391, 17, 5, 19 }, { 's', 2, 32, 38, 17, 5, 19 }, { 't', 2, 64, 69, 17, 5, 19 },
+    { 'u', 2, 213, 221, 17, 5, 19 }, { 'v', 2, 409, 417, 40, 28, 42 }, { 'w', 2, 337, 349, 17, 5, 19 },
+    { 'x', 2, 18, 26, 40, 28, 42 }, { 'y', 2, 194, 202, 17, 5, 19 }, { 'z', 0, 134, 140, 82, 70, 84 },
+};
+#define MSG_N ((int)(sizeof msg_glyphs / sizeof msg_glyphs[0]))
+#define MSG_W 512
+#define MSG_H 128
+#define MSG_CELL 22             /* base - 16 to base + 5 */
+#define MSG_CORES 64            /* the cores' layer's rows from the cells' */
+#define MSG_GAP 2.0f            /* the texels from a letter's core to the next's (the disc's sentences') */
+#define MSG_SPACE 6.0f
+static uint16_t msg_x[MSG_N], msg_y[MSG_N];
+
+/* a texel of a message texture, upright x, y: DM0F's 5 a VQ one (its 256 codes of 2 by 2 texels, then a code a 2
+   by 2, twiddled), the rest twiddled 256 squares */
+static void msg_texel(const uint8_t* t, int src, int x, int y, uint8_t* o) {
+    if (src < 2) {
+        dtexel(t, x, y, o);
+    } else {
+        uint32_t ty = 511 - (uint32_t)y, i = 0, k;
+        int b;
+        for (b = 0; b < 8; b++) {
+            i |= (ty >> 1 >> b & 1) << (2 * b) | ((uint32_t)x >> 1 >> b & 1) << (2 * b + 1);
+        }
+        k = (uint32_t)t[2048 + i] * 8 + ((uint32_t)x & 1) * 4 + (ty & 1) * 2;
+        texel((uint16_t)(t[k] | t[k + 1] << 8), 2, o);
+    }
+}
+
+static int msg_dark(const uint8_t* t, int src, int x, int y) {
+    uint8_t o[4];
+    msg_texel(t, src, x, y, o);
+    return o[3] > 140 && o[0] < 90 && o[1] < 90 && o[2] < 90;
+}
+
+/* the letters cut into px (MSG_W by MSG_H): 0 if the textures aren't the ones (S's core missing) */
+static int msg_cut(uint8_t* px, const uint8_t* const src[3]) {
+    int k, x = 0, y = 0, ok = 0;
+    for (k = 0; k < MSG_N; k++) {
+        const MGLYPH* g = &msg_glyphs[k];
+        const uint8_t* t = src[g->src];
+        int w = g->e - g->s + 5, size = g->src == 2 ? 512 : 256, cx, cy, top, bot;
+        if (t == NULL) {
+            continue;
+        }
+        if (x + w > MSG_W) {
+            x = 0, y += MSG_CELL + 1;   /* a texel apart: none of a neighbour's filtered in */
+        }
+        if (y + MSG_CELL > MSG_CORES) {
+            break;
+        }
+        msg_x[k] = (uint16_t)x, msg_y[k] = (uint16_t)y;
+        top = g->base - 16 > g->y0 - 3 ? g->base - 16 : g->y0 - 3;
+        bot = g->base + 5 < g->y1 + 3 ? g->base + 5 : g->y1 + 3;
+        for (cy = top; cy <= bot; cy++) {
+            for (cx = g->s - 2; cx <= g->e + 2; cx++) {
+                uint8_t o[4], *d = px + ((size_t)(y + cy - (g->base - 16)) * MSG_W + x + cx - g->s + 2) * 4;
+                int dark, own = 1;
+                if (cx < 0 || cy < 0 || cx >= size || cy >= size) {
+                    continue;
+                }
+                msg_texel(t, g->src, cx, cy, o);
+                dark = o[3] > 140 && o[0] < 90 && o[1] < 90 && o[2] < 90;
+                if (cx < g->s || cx > g->e) {
+                    /* beside the core: its own edge only, white near its own black */
+                    int xx, yy;
+                    own = 0;
+                    for (yy = cy - 2; yy <= cy + 2 && !own && !dark; yy++) {
+                        for (xx = cx - 2; xx <= cx + 2 && !own; xx++) {
+                            own = xx >= g->s && xx <= g->e && yy >= 0 && yy < size && msg_dark(t, g->src, xx, yy);
+                        }
+                    }
+                }
+                if (!own || o[3] == 0) {
+                    continue;
+                }
+                memcpy(d, o, 4);
+                if (dark) {
+                    /* the core's layer: white, its cover the darkness, for its colour from the vertices */
+                    uint8_t* e = d + (size_t)MSG_CORES * MSG_W * 4;
+                    e[0] = e[1] = e[2] = 255;
+                    e[3] = (uint8_t)(o[3] * (255 - (o[0] + o[1] + o[2]) / 3) / 255);
+                    ok += g->c == 'S';
+                }
+            }
+        }
+        x += w + 1;
+    }
+    return ok > 10;
+}
+
 /* the textures read for them on a thread of their own, begun with the menus' font (or OPTION's menu): from the
    disc's cache in memory, or their 128 KB each from the card, the game never waiting on it */
 #define DF_TEX_LEN (256 * 256 * 2)
 static volatile int title_started;
 static char menu_disc[1024];
 
+#define MSG_F_AT 0x80800       /* DM0FTEX.BIN's texture 5: its codes, then a code a 2 by 2 */
+#define MSG_F_LEN (2048 + 256 * 256)
 static int title_main(SceSize args, void* argp) {
-    static const uint32_t at[13] = { [6] = 0x4d800, [7] = 0x6d800, [9] = 0xad800, [12] = 0xef800 };
-    uint32_t len = 0;
+    static const uint32_t at[16] = { [6] = 0x4d800, [7] = 0x6d800, [9] = 0xad800, [10] = 0xcd800, [12] = 0xef800,
+                                     [15] = 0x14f800 };
+    uint32_t len = 0, flen = 0;
     const uint8_t* d = dc_gd_cached("DM0CTEX.BIN", &len);
-    const uint8_t* tex[13] = { 0 };
-    uint8_t *buf = NULL, *px = calloc(DF_W * DF_H, 4);
+    const uint8_t* f = dc_gd_cached("DM0FTEX.BIN", &flen);
+    const uint8_t* tex[16] = { 0 };
+    const uint8_t* msg[3];
+    uint8_t *buf = NULL, *fbuf = NULL, *px = calloc(DF_W * DF_H, 4), *mpx = calloc(MSG_W * MSG_H, 4);
     uint64_t t0 = sceKernelGetProcessTimeWide();
     int i, got = 0;
+    char path[1400];
     (void)args, (void)argp;
-    if (d != NULL && len >= 0xef800 + DF_TEX_LEN) {
-        for (i = 0; i < 13; i++) {
+    if (d != NULL && len >= 0x14f800 + DF_TEX_LEN) {
+        for (i = 0; i < 16; i++) {
             tex[i] = at[i] ? d + at[i] : NULL;
         }
         got = 1;
-    } else if ((buf = malloc(4 * DF_TEX_LEN)) != NULL) {
-        char path[1400];
+    } else if ((buf = malloc(6 * DF_TEX_LEN)) != NULL) {
         SceUID fd;
         dc_disc_path(path, sizeof path, menu_disc, "DM0CTEX.BIN", dc_disc_buckets(menu_disc));
         fd = sceIoOpen(path, SCE_O_RDONLY, 0);
         if (fd >= 0) {
             int k = 0;
             got = 1;
-            for (i = 0; i < 13; i++) {
+            for (i = 0; i < 16; i++) {
                 if (at[i] == 0) {
                     continue;
                 }
@@ -566,16 +691,42 @@ static int title_main(SceSize args, void* argp) {
             sceIoClose(fd);
         }
     }
+    if (f != NULL && flen >= MSG_F_AT + MSG_F_LEN) {
+        f += MSG_F_AT;
+    } else if ((fbuf = malloc(MSG_F_LEN)) != NULL) {
+        SceUID fd;
+        dc_disc_path(path, sizeof path, menu_disc, "DM0FTEX.BIN", dc_disc_buckets(menu_disc));
+        fd = sceIoOpen(path, SCE_O_RDONLY, 0);
+        f = NULL;
+        if (fd >= 0) {
+            if (sceIoLseek(fd, MSG_F_AT, SCE_SEEK_SET) == MSG_F_AT && sceIoRead(fd, fbuf, MSG_F_LEN) == MSG_F_LEN) {
+                f = fbuf;
+            }
+            sceIoClose(fd);
+        }
+    } else {
+        f = NULL;
+    }
     if (got && px != NULL && dfonts_cut(px, tex)) {
         pics[T_TITLE].w = DF_W, pics[T_TITLE].h = DF_H;
         __sync_synchronize();
         pics[T_TITLE].px = px;
         px = NULL;
     }
+    msg[0] = got ? tex[10] : NULL, msg[1] = got ? tex[15] : NULL, msg[2] = f;
+    if (got && f != NULL && mpx != NULL && msg_cut(mpx, msg)) {
+        pics[T_MSG].w = MSG_W, pics[T_MSG].h = MSG_H;
+        __sync_synchronize();
+        pics[T_MSG].px = mpx;
+        mpx = NULL;
+    }
     free(px);
+    free(mpx);
     free(buf);
-    host_log("menu: the disc's letters from %s in %.1f ms (%s)", d != NULL ? "memory" : "the card",
-             (sceKernelGetProcessTimeWide() - t0) / 1000.0, pics[T_TITLE].px != NULL ? "made" : "none: the port's font");
+    free(fbuf);
+    host_log("menu: the disc's letters from %s in %.1f ms (%s; messages' %s)", d != NULL ? "memory" : "the card",
+             (sceKernelGetProcessTimeWide() - t0) / 1000.0, pics[T_TITLE].px != NULL ? "made" : "none: the port's font",
+             pics[T_MSG].px != NULL ? "made" : "none");
     return sceKernelExitDeleteThread(0);
 }
 
@@ -734,6 +885,52 @@ static int dm_texture(const uint8_t* pol, size_t pn, const uint8_t* tex, size_t 
     return 1;
 }
 
+/* a piece of a DMxxTEX.BIN's square twiddled texture: its columns x0 on, w wide, its rows y0 to y0 + h - 1 (the
+   file's, bottom up), kept upright as dm_texture's (SECRET FACTOR's black capsule, DM0F's texture 7: the texture
+   whole is 1 MB) */
+static int dm_texture_part(const uint8_t* pol, size_t pn, const uint8_t* tex, size_t tn, int idx, int x0, int y0,
+                           int w, int h, PIC* out) {
+    uint32_t built, thd, type, addr, off;
+    const uint8_t* e;
+    int tw, th, kind, fmt, x, y;
+    if (pol == NULL || tex == NULL || pn < 32) {
+        return 0;
+    }
+    built = rd32(pol) - 16;
+    thd = rd32(pol + 8) - built;
+    if (thd + (uint32_t)(idx + 1) * 16 > pn) {
+        return 0;
+    }
+    e = pol + thd + idx * 16;
+    tw = (int16_t)(e[0] | e[1] << 8), th = (int16_t)(e[2] | e[3] << 8);
+    type = rd32(e + 4), addr = rd32(e + 8);
+    kind = type >> 8 & 255, fmt = type & 255;
+    off = addr - 0x0cc00000u;
+    if (tw != th || tw <= 0 || tw > 1024 || (tw & (tw - 1)) != 0 || kind != 1 || fmt > 2 ||
+        off + (uint32_t)tw * th * 2 > tn || x0 + w > tw || y0 + h > th) {
+        host_log("menu: texture %d not one read here (%dx%d, kind %d, format %d)", idx, tw, th, kind, fmt);
+        return 0;
+    }
+    out->px = malloc((size_t)w * h * 4);
+    if (out->px == NULL) {
+        return 0;
+    }
+    out->w = w, out->h = h;
+    for (y = y0; y < y0 + h; y++) {
+        for (x = x0; x < x0 + w; x++) {
+            uint32_t i = 0;
+            int b;
+            const uint8_t* s;
+            for (b = 0; (1 << b) < tw; b++) {
+                i |= (uint32_t)(y >> b & 1) << (2 * b) | (uint32_t)(x >> b & 1) << (2 * b + 1);
+            }
+            s = tex + off + i * 2;
+            texel((uint16_t)(s[0] | s[1] << 8), fmt, out->px + ((size_t)(y0 + h - 1 - y) * w + x - x0) * 4);
+        }
+    }
+    return 1;
+}
+
 /* the font: S24RM04.BIN's glyphs (24 rows of 6 bytes, four 2-bit shades a byte, after 16 bytes of their own, in
    JIS order) for ASCII 32 to 126, 10 to a row of 25-pixel cells, white with their shade as alpha; each one's inked
    columns kept for its width */
@@ -862,6 +1059,136 @@ static void font_load(const char* disc) {
     __sync_lock_release(&font_lock);
 }
 
+
+
+/* ---- DM0C's models drawn as the game's menus do (nl_obj.c's layout: groups of a polygon header, a texture number,
+   face colours, strips or triangles of 32-byte vertices or 8-byte ones pointing back): OPTION MODE's headline (81 the
+   band's light part and the ring under the oval, 82 its dark part, 127 the oval's steel rim, 128 its brushed middle
+   at half, 83 the logo) and the "Save complete." window (317: its middle at half, its bevelled edge). Their
+   triangles kept in the screen's units at pics_load; a group's colour its face's (the header's intensity 1, or the
+   last one's), its alpha the face's when the header blends ---- */
+typedef struct {
+    float x, y, u, v;
+} MVTX;
+typedef struct {
+    int16_t model, pic;         /* pic: T_PLATE (texture 16), T_LOGO (13), -1 none */
+    float a, r, g, b;
+    uint16_t first, n;
+} MGROUP;
+#define MODEL_VTX 1024
+#define MODEL_GROUPS 12
+static MVTX model_v[MODEL_VTX];
+static MGROUP model_g[MODEL_GROUPS];
+static int model_nv, model_ng;
+
+static float rdf(const uint8_t* p) {
+    float f;
+    memcpy(&f, p, 4);
+    return f;
+}
+
+/* SECRET FACTOR's capsule (DM0F's model 137): its texture 7's piece in T_SFCAP, 128 across from 0, rows 80 to 111 */
+#define SFCAP_Y0 80
+#define SFCAP_W 128
+#define SFCAP_H 32
+#define DM0F_MODEL 1000         /* DM0F's models' numbers here: theirs and this */
+
+/* the wanted models of one file (dm0f: DM0F's, their numbers DM0F_MODEL on), after those kept */
+static void models_load(const uint8_t* pol, size_t pn, const int16_t* want, int wants, int dm0f) {
+    uint32_t base;
+    float last[4] = { 1, 1, 1, 1 };
+    int i;
+    if (pol == NULL || pn < 32) {
+        return;
+    }
+    base = rd32(pol) - 16;
+    for (i = 0; i < wants; i++) {
+        uint32_t o, g;
+        if (16 + 4 * (uint32_t)want[i] + 4 > pn) {
+            return;
+        }
+        o = rd32(pol + 16 + 4 * want[i]) - base;
+        for (g = o + 24; g + 80 <= pn && rd32(pol + g) != 0 && model_ng < MODEL_GROUPS;) {
+            const uint8_t* h = pol + g;
+            uint32_t pcw = rd32(h), tsp = rd32(h + 8), q = g + 80, end = q + rd32(h + 76);
+            int tex = (int32_t)rd32(h + 32), k, pic;
+            float face[4] = { 1, 1, 1, 1 };
+            MGROUP* m = &model_g[model_ng];
+            if (end > pn || end <= q) {
+                return;
+            }
+            if ((pcw >> 4 & 3) == 2) {
+                for (k = 0; k < 4; k++) {
+                    face[k] = last[k] = rdf(h + 44 + k * 4);
+                }
+            } else if ((pcw >> 4 & 3) == 3) {
+                memcpy(face, last, sizeof face);
+            }
+            pic = !(pcw & 8) || tex < 0 ? -1 : dm0f ? (tex == 7 ? T_SFCAP : -2) : tex == 16 ? T_PLATE : tex == 13 ? T_LOGO : -2;
+            m->model = (int16_t)(want[i] + (dm0f ? DM0F_MODEL : 0)), m->pic = (int16_t)pic, m->first = (uint16_t)model_nv;
+            m->a = tsp >> 20 & 1 ? face[0] : 1.0f, m->r = face[1], m->g = face[2], m->b = face[3];
+            while (q + 8 <= end) {
+                uint32_t head = rd32(pol + q), n, j;
+                uint32_t rec[96];
+                if ((int32_t)head <= 0) {
+                    break;
+                }
+                n = rd32(pol + q + 4) * (head & 8 ? 3 : 1);
+                q += 8;
+                if (n > 96) {
+                    return;
+                }
+                for (j = 0; j < n; j++) {
+                    if (q + 8 > end) {
+                        return;
+                    }
+                    if (rd32(pol + q) & 1) {
+                        rec[j] = q, q += 32;
+                    } else {
+                        rec[j] = q + 8 + (uint32_t)(int32_t)rd32(pol + q + 4), q += 8;
+                    }
+                    if (rec[j] + 32 > end || rec[j] < g + 80) {
+                        return;
+                    }
+                }
+                for (j = head & 8 ? 0 : 2; j < n; j += head & 8 ? 3 : 1) {
+                    uint32_t t[3];
+                    int c;
+                    if (head & 8) {
+                        if (j + 2 >= n) {
+                            break;
+                        }
+                        t[0] = rec[j], t[1] = rec[j + 1], t[2] = rec[j + 2];
+                    } else {
+                        t[0] = j & 1 ? rec[j - 1] : rec[j - 2], t[1] = j & 1 ? rec[j - 2] : rec[j - 1], t[2] = rec[j];
+                    }
+                    if (model_nv + 3 > MODEL_VTX) {
+                        return;
+                    }
+                    for (c = 0; c < 3; c++) {
+                        const uint8_t* r = pol + t[c];
+                        MVTX* d = &model_v[model_nv++];
+                        d->x = rdf(r), d->y = rdf(r + 4), d->u = rdf(r + 24), d->v = rdf(r + 28);
+                        if (pic == T_SFCAP) {
+                            /* to the piece's coordinates (mg_model's 1 - v its rows from its top) */
+                            d->u *= 512.0f / SFCAP_W;
+                            d->v = 1.0f - ((float)(SFCAP_Y0 + SFCAP_H) - d->v * 512.0f) / SFCAP_H;
+                        }
+                    }
+                }
+            }
+            m->n = (uint16_t)(model_nv - m->first);
+            if (pic != -2 && m->n > 0) {
+                model_ng++;
+            } else {
+                model_nv = m->first;
+            }
+            g = end;
+        }
+    }
+    host_log("menu: %s's models: %d groups, %d vertices in all", dm0f ? "DM0F" : "DM0C", model_ng, model_nv);
+}
+
 static void pics_load(const char* disc, int controls) {
     size_t pn = 0, tn = 0;
     int buckets = dc_disc_buckets(disc), own_pol, own_tex;
@@ -874,6 +1201,21 @@ static void pics_load(const char* disc, int controls) {
     tex = disc_file(disc, buckets, "DM0CTEX.BIN", &tn, &own_tex);
     dm_texture(pol, pn, tex, tn, 5, 0, &pics[T_MARBLE]);
     dm_texture(pol, pn, tex, tn, 14, 0, &pics[T_PILLS]);
+    dm_texture(pol, pn, tex, tn, 13, 0, &pics[T_LOGO]);     /* the MARVEL VS. CAPCOM 2 logo's (DM0C's model 83) */
+    dm_texture(pol, pn, tex, tn, 16, 0, &pics[T_PLATE]);   /* the steel of the oval's rim and "Save complete." */
+    {
+        static const int16_t dm0c[] = { 81, 82, 83, 127, 128, 317 }, dm0f[] = { 137 };
+        size_t fpn = 0, ftn = 0;
+        int own_fpol, own_ftex;
+        const uint8_t* fpol = disc_file(disc, buckets, "DM0FPOL.BIN", &fpn, &own_fpol);
+        const uint8_t* ftex = disc_file(disc, buckets, "DM0FTEX.BIN", &ftn, &own_ftex);
+        model_nv = model_ng = 0;
+        models_load(pol, pn, dm0c, 6, 0);
+        dm_texture_part(fpol, fpn, ftex, ftn, 7, 0, SFCAP_Y0, SFCAP_W, SFCAP_H, &pics[T_SFCAP]);
+        models_load(fpol, fpn, dm0f, 1, 1);
+        if (own_fpol) free((void*)fpol);
+        if (own_ftex) free((void*)ftex);
+    }
     font_load(disc);
     host_log("menu: pictures from %s in %.0f ms", own_tex ? "the card" : "memory",
              (sceKernelGetProcessTimeWide() - t0) / 1000.0);
@@ -1021,6 +1363,10 @@ typedef struct {
 } RECT;
 static const RECT PILL_SLATE = { 102, 68, 94, 33 }, PILL_LIME = { 2, 187, 240, 29 }, GLOW_GREEN = { 9, 112, 102, 18 };
 static const RECT ICON_BOX = { 0, 0, 30, 30 }, ICON_TICK = { 32, 0, 25, 22 };
+/* GAME OPTION's own pieces (the same texture): a line's silver name pill, a value's black box in its magenta and
+   steel frame (EXIT's too), the chosen value's blue mark */
+static const RECT PILL_SILVER = { 8, 138, 120, 20 }, VALUE_BOX = { 2, 1, 192, 34 }, MARK_BLUE = { 9, 45, 102, 18 };
+static const RECT PILL_NAVY = { 10, 164, 116, 16 };   /* SECRET FACTOR's values' capsules (LEVEL's 99) */
 
 /* the chosen pill's blink, as the game's own menus' cursor (dm0c_option.c's): its green over the slate one fading
    out and back by a cosine, 9 degrees a frame (40 frames), from whole each time the cursor moves */
@@ -1133,7 +1479,9 @@ static void text(const char* s, float x, float y, float scale, int align, unsign
     }
 }
 
-/* s in lines no wider than width, from y down; the lines' count */
+/* s in lines no wider than width, from y down; the lines' count. In bold (strokes doubled) for mg_text_wrapped: the
+   game's message letters, black with a white edge, as thick as its */
+static int wrap_bold;
 static int text_wrapped(const char* s, float x, float y, float width, float scale, float step, unsigned c, unsigned edge,
                         float e) {
     char line[160];
@@ -1156,7 +1504,7 @@ static int text_wrapped(const char* s, float x, float y, float width, float scal
         }
         memcpy(line, s, (size_t)n);
         line[n] = 0;
-        text(line, x, y + lines * step, scale, LEFT, c, c, edge, e, 0);
+        text(line, x, y + lines * step, scale, LEFT, c, c, edge, e, wrap_bold);
         lines++;
         s += n;
         while (*s == ' ') {
@@ -2147,6 +2495,35 @@ void mg_cursor_at(unsigned key) {
     cursor_at(key);
 }
 
+/* the darker edges of OPTION MODE's screens (its marble's light, measured on the console): the marble kept whole to
+   a fifth of the way out from the middle, then darker out to 0.57 of it at the edges (by the farther of the two
+   ways, across or down), black over it in a grid of 16 by 10 */
+static void vignette(void) {
+    enum { GX = 16, GY = 10 };
+    RD2D_VTX v[GX * GY * 6];
+    int i, j, n = 0;
+    for (j = 0; j < GY; j++) {
+        for (i = 0; i < GX; i++) {
+            float xs[2] = { menu_w * i / GX, menu_w * (i + 1) / GX }, ys[2] = { 544.0f * j / GY, 544.0f * (j + 1) / GY };
+            unsigned c[2][2];
+            int a, b;
+            for (a = 0; a < 2; a++) {
+                for (b = 0; b < 2; b++) {
+                    float dx = (xs[a] - menu_w * 0.5f) / (menu_w * 0.5f), dy = (ys[b] - 272.0f) / 272.0f, d, f;
+                    dx = dx < 0 ? -dx : dx, dy = dy < 0 ? -dy : dy;
+                    d = dx > dy ? dx : dy;
+                    f = d < 0.2f ? 0.0f : (d - 0.2f) / 0.8f;
+                    c[a][b] = RGBA(0, 0, 0, (unsigned)(f * 0.43f * 255.0f + 0.5f));
+                }
+            }
+            put_vtx(&v[n++], xs[0], ys[0], 0, 0, c[0][0]), put_vtx(&v[n++], xs[1], ys[0], 0, 0, c[1][0]);
+            put_vtx(&v[n++], xs[0], ys[1], 0, 0, c[0][1]), put_vtx(&v[n++], xs[1], ys[0], 0, 0, c[1][0]);
+            put_vtx(&v[n++], xs[1], ys[1], 0, 0, c[1][1]), put_vtx(&v[n++], xs[0], ys[1], 0, 0, c[0][1]);
+        }
+    }
+    draw2d(0, v, n);
+}
+
 /* OPTION's wall paper (dm0c_menu.c's number 1): DM0C's marble in squares of 11.745 units at 15 away (284 pixels high
    on the screen, wider by WIDE's 4:3 to 16:9), one square's middle at the screen's, an edge across its middle,
    tinted (0.97, 0.57, 0.67); scrolled a thousandth of a square a frame each way, over 1000 frames */
@@ -2161,6 +2538,180 @@ void mg_wallpaper(void) {
     }
     quad(T_MARBLE, 0, 0, menu_w, 544, (-half / tw + 0.5f + sc) * w, (-272.0f / th + 1.0f - sc) * h,
          (half / tw + 0.5f + sc) * w, (272.0f / th + 1.0f - sc) * h, tint, tint);
+    vignette();
+}
+
+static unsigned mix(unsigned a, unsigned b, float t) {
+    unsigned o = 0;
+    int k;
+    for (k = 0; k < 32; k += 8) {
+        float x = (float)(a >> k & 255) * (1.0f - t) + (float)(b >> k & 255) * t;
+        o |= (unsigned)(x + 0.5f) << k;
+    }
+    return o;
+}
+
+/* a DM0C model (models_load) as the menus' (dm0c_option.c's labels: 27.8 dots a unit at their depth, about the
+   screen's middle and 272): turned deg about its place, its faces' colours by tint's; wide, its vertices past 4:3's
+   sides pushed out by what the wide screen shows more (OBJ_WIDE_EDGE: the band's ends) */
+void mg_model(int no, float ox, float oy, float deg, unsigned tint, int wide) {
+    const float S = 27.8f, cx = menu_w * 0.5f, cy = 272.0f, ext = menu_w > 720.0f ? (menu_w - 720.0f) * 0.5f : 0.0f;
+    const float r = deg * 3.14159265f / 180.0f, c = __builtin_cosf(r), sn = __builtin_sinf(r);
+    const float tr = (tint & 255) / 255.0f, tg = (tint >> 8 & 255) / 255.0f, tb = (tint >> 16 & 255) / 255.0f;
+    RD2D_VTX v[240];
+    int i;
+    for (i = 0; i < model_ng; i++) {
+        const MGROUP* g = &model_g[i];
+        unsigned col;
+        int k, n = 0;
+        if (g->model != no || (g->pic >= 0 && pics[g->pic].tex == 0)) {
+            continue;
+        }
+        col = RGBA((int)(g->r * tr * 255.0f + 0.5f), (int)(g->g * tg * 255.0f + 0.5f),
+                   (int)(g->b * tb * 255.0f + 0.5f), (int)(g->a * 255.0f + 0.5f));
+        for (k = 0; k < g->n; k++) {
+            const MVTX* m = &model_v[g->first + k];
+            float x = cx + (ox + m->x * c - m->y * sn) * S, y = cy - (oy + m->x * sn + m->y * c) * S;
+            if (wide && ext > 0.0f) {
+                x = x < cx - 360.0f ? x - ext : x > cx + 360.0f ? x + ext : x;
+            }
+            v[n].x = x, v[n].y = y, v[n].u = m->u, v[n].v = 1.0f - m->v, v[n].rgba = col;
+            if (++n == (int)(sizeof v / sizeof v[0])) {
+                draw2d(tex_of(g->pic), v, n);
+                n = 0;
+            }
+        }
+        draw2d(tex_of(g->pic), v, n);
+    }
+}
+
+/* SECRET FACTOR's capsule (DM0F's model 137: black, its silver rim) from x0 to x1 about cy, as tall as the game's
+   (22 dots): its ends as they are, its middle drawn out to the width */
+void mg_sf_capsule(float x0, float x1, float cy) {
+    const float S = 27.8f, half = (x1 - x0) * 0.5f, mx = (x0 + x1) * 0.5f;
+    RD2D_VTX v[240];
+    int i;
+    for (i = 0; i < model_ng; i++) {
+        const MGROUP* g = &model_g[i];
+        int k, n = 0;
+        if (g->model != DM0F_MODEL + 137 || pics[T_SFCAP].tex == 0) {
+            continue;
+        }
+        for (k = 0; k < g->n && n < (int)(sizeof v / sizeof v[0]); k++) {
+            const MVTX* m = &model_v[g->first + k];
+            float in = (1.95f - (m->x < 0 ? -m->x : m->x)) * S;    /* from its end, its ends' all at 1.62 out */
+            v[n].x = mx + (m->x < 0 ? -1.0f : 1.0f) * (half - in), v[n].y = cy - m->y * S;
+            v[n].u = m->u, v[n].v = 1.0f - m->v, v[n].rgba = RGBA(255, 255, 255, 255);
+            n++;
+        }
+        draw2d(pics[T_SFCAP].tex, v, n);
+    }
+}
+
+/* GAME OPTION's headline as OPTION MODE's (dm0c_option.c's headline_label0): the band (81 light, the ring under the
+   oval too, 82 dark) its ends out to the wide screen's, the oval (128's brushed middle at half, 127's steel rim)
+   turned 15 degrees at (-9.14, 6.5); its two lines in the disc's yellow letters where OPTION MODE's are (measured on
+   the console: capitals 18 dots, their middles 17.5 above and 14.4 below the oval's, along its turn) */
+void mg_headline(const char* l1, const char* l2, unsigned light, unsigned dark) {
+    const unsigned white = RGBA(255, 255, 255, 255);
+    const float cx = menu_w * 0.5f - 9.14f * 27.8f - 1.3f, cy = 272.0f - 6.5f * 27.8f;
+    mg_model(82, 0, 0, 0, dark, 1);    /* by depth: 82 the farthest (-13.04), 81's band and stripes over it (-13.03) */
+    mg_model(81, 0, 0, 0, light, 1);
+    mg_model(128, -9.14f, 6.5f, 15, white, 0);
+    mg_model(127, -9.14f, 6.5f, 15, white, 0);
+    turn(-15.0f, cx, cy);
+    {
+        const float room = 104.0f, cap = 18.2f;
+        float w1 = disc_width(DF_BOLD, l1, cap), w2 = disc_width(DF_BOLD, l2, cap);
+        if (w1 > 0.0f && w2 > 0.0f && pics[T_TITLE].px != NULL) {
+            const unsigned yellow = RGBA(255, 255, 0, 255), black = RGBA(0, 0, 0, 255);
+            disc_text(DF_BOLD, l1, cx, cy - 17.5f, w1 > room ? cap * room / w1 : cap, CENTRE, yellow, yellow, black, 3);
+            disc_text(DF_BOLD, l2, cx, cy + 14.4f, w2 > room ? cap * room / w2 : cap, CENTRE, yellow, yellow, black, 3);
+        } else {
+            float s1 = text_width(l1, 1.0f) > room ? room / text_width(l1, 1.0f) : 1.0f;
+            float s2 = text_width(l2, 1.0f) > room ? room / text_width(l2, 1.0f) : 1.0f;
+            text(l1, cx, cy - 17.5f - GLYPH * s1 * 0.5f, s1, CENTRE, RGBA(255, 255, 0, 255), RGBA(255, 255, 0, 255),
+                 RGBA(0, 0, 0, 255), 2.0f, 1);
+            text(l2, cx, cy + 14.4f - GLYPH * s2 * 0.5f, s2, CENTRE, RGBA(255, 255, 0, 255), RGBA(255, 255, 0, 255),
+                 RGBA(0, 0, 0, 255), 2.0f, 1);
+        }
+    }
+    turn(0, 0, 0);
+}
+
+/* GAME OPTION's foot as OPTION MODE's: the band (81) turned over at (11.06, -1.6), its end out to the wide screen's,
+   and the game's logo (83) */
+void mg_footer(unsigned light) {
+    mg_model(81, 11.06f, -1.6f, 180, light, 1);
+    mg_model(83, 0, 0, 0, RGBA(255, 255, 255, 255), 0);
+}
+
+/* SECRET FACTOR's pieces (secret.c's page; their look measured on the console: the disc's are coloured polygons).
+   A choice's lens: pointed at its ends (y by sin |sin|^0.5), the marble seen through its middle under white at 45%, its
+   rim the space to a lens 7 narrower and 1.5 lower: navy (52, 54, 92), so thick at the ends and a line at the top
+   (white) and the bottom (lavender); the cursor's middle the blinking green (blink_c's alpha), dim: greyer */
+static void lens_point(float cx, float cy, float rx, float ry, float a, float* x, float* y) {
+    float sn = __builtin_sinf(a);
+    *x = cx + rx * __builtin_cosf(a), *y = cy + ry * sn * __builtin_sqrtf(sn < 0 ? -sn : sn);
+}
+
+void mg_lens(float cx, float cy, float rx, float ry, unsigned blink_c, int dim) {
+    enum { SIDES = 48 };
+    RD2D_VTX v[SIDES * 9];
+    const unsigned navy = dim ? RGBA(70, 70, 90, 255) : RGBA(52, 54, 92, 255), top = RGBA(255, 255, 255, 255),
+                   bottom = dim ? RGBA(170, 170, 190, 255) : RGBA(180, 184, 247, 255);
+    const unsigned mid = blink_c >> 24 ? (RGBA(206, 231, 89, 0) | (blink_c & 0xff000000u))
+                                       : RGBA(255, 255, 255, dim ? 80 : 115);
+    int i, n = 0;
+    for (i = 0; i < SIDES; i++) {
+        float a0 = i * 6.2831853f / SIDES, a1 = (i + 1) * 6.2831853f / SIDES, s0 = __builtin_sinf(a0),
+              s1 = __builtin_sinf(a1), ox0, oy0, ox1, oy1, ix0, iy0, ix1, iy1;
+        unsigned c0 = mix(navy, s0 < 0 ? top : bottom, s0 * s0 * s0 * s0),
+                 c1 = mix(navy, s1 < 0 ? top : bottom, s1 * s1 * s1 * s1);
+        lens_point(cx, cy, rx, ry, a0, &ox0, &oy0), lens_point(cx, cy, rx, ry, a1, &ox1, &oy1);
+        lens_point(cx, cy, rx - 7, ry - 1.5f, a0, &ix0, &iy0), lens_point(cx, cy, rx - 7, ry - 1.5f, a1, &ix1, &iy1);
+        put_vtx(&v[n++], cx, cy, 0, 0, mid), put_vtx(&v[n++], ix0, iy0, 0, 0, mid), put_vtx(&v[n++], ix1, iy1, 0, 0, mid);
+        put_vtx(&v[n++], ox0, oy0, 0, 0, c0), put_vtx(&v[n++], ox1, oy1, 0, 0, c1), put_vtx(&v[n++], ix0, iy0, 0, 0, c0);
+        put_vtx(&v[n++], ox1, oy1, 0, 0, c1), put_vtx(&v[n++], ix1, iy1, 0, 0, c1), put_vtx(&v[n++], ix0, iy0, 0, 0, c0);
+    }
+    draw2d(0, v, n);
+}
+
+/* SECRET FACTOR's boxes (measured on the console): a frame of brushed steel thick t, the four bars of the one
+   texture and tint (DM0C's texture 16, the steel inside its lens), so no seam shows at the corners; a thin one's
+   dark line inside it; the middle a blue grey at 40% over the marble (shade's alpha: 0 none), lighter at its top */
+static const RECT BRUSHED = { 80, 176, 50, 38 };
+
+static void brushed(float x0, float y0, float x1, float y1, unsigned c) {
+    if (pics[T_PLATE].tex == 0) {
+        fill(x0, y0, x1, y1, c, c);
+        return;
+    }
+    quad(T_PLATE, x0, y0, x1, y1, BRUSHED.x, BRUSHED.y, BRUSHED.x + BRUSHED.w * ((x1 - x0) < 3 * (y1 - y0) ? 0.3f : 1.0f),
+         BRUSHED.y + BRUSHED.h, c, c);
+}
+
+void mg_steel_box(float x0, float y0, float x1, float y1, float t, unsigned shade) {
+    const unsigned steel = RGBA(214, 210, 224, 255);
+    unsigned a = shade >> 24;
+    if (a != 0) {
+        fill(x0 + t, y0 + t, x1 - t, y1 - t, RGBA(200, 206, 238, a), RGBA(190, 198, 232, a * 9 / 10));
+        fill(x0 + t, y0 + t, x1 - t, y0 + t + 12, RGBA(255, 240, 225, a * 6 / 10), RGBA(255, 240, 225, 0));
+    }
+    brushed(x0, y0, x1, y0 + t, steel);
+    brushed(x0, y1 - t, x1, y1, steel);
+    brushed(x0, y0 + t, x0 + t, y1 - t, steel);
+    brushed(x1 - t, y0 + t, x1, y1 - t, steel);
+    if (t < 8) {
+        frame_rect(x0 + t - 1, y0 + t - 1, x1 - t + 1, y1 - t + 1, 1.5f, RGBA(30, 28, 36, 255));
+    }
+}
+
+/* GAME OPTION's pieces: 0 a name's silver pill, 1 a value's box (EXIT's), 2 the chosen value's blue mark, 3 the
+   cursor's green (its blink in c's alpha), 4 SECRET FACTOR's navy capsule */
+void mg_option_piece(int kind, float x0, float y0, float x1, float y1, unsigned c) {
+    pill(kind == 0 ? &PILL_SILVER : kind == 1 ? &VALUE_BOX : kind == 2 ? &MARK_BLUE : kind == 4 ? &PILL_NAVY : &PILL_LIME,
+         x0, y0, x1, y1, c);
 }
 
 void mg_text(const char* s, float x, float y, float scale, int align, unsigned top, unsigned bottom, unsigned edge,
@@ -2687,7 +3238,11 @@ float mg_text_width(const char* s, float scale) {
 
 int mg_text_wrapped(const char* s, float x, float y, float width, float scale, float step, unsigned c, unsigned edge,
                     float e) {
-    return text_wrapped(s, x, y, width, scale, step, c, edge, e);
+    int n;
+    wrap_bold = 1;
+    n = text_wrapped(s, x, y, width, scale, step, c, edge, e);
+    wrap_bold = 0;
+    return n;
 }
 
 void mg_hint(const char* const* parts, int n, float x, float cy) {
@@ -2958,4 +3513,114 @@ float vita_word_width(const char* s, float height) {
 float vita_value_width(const char* s, float height) {
     float scale = height / GLYPH * 0.82f, w = disc_width(DF_THIN, s, height * CAPK);
     return w >= 0.0f ? w : text_width(s, scale) + 2.0f * scale;
+}
+
+/* ---- the disc's message letters drawn (T_MSG: msg_cut): s at x, its capitals' middle at cy, scale the texels' size
+   (the game's "Save complete." 1.25 on the screen); a letter the disc hasn't in the port's font, black with a white
+   edge, as big. Every cell first, then every core in ink over them ---- */
+#define MSG_FB_K (13.0f / 17.0f)    /* the port's font's scale for the disc's capitals' 13 texels */
+
+static int msg_find(int c) {
+    int k;
+    for (k = 0; k < MSG_N; k++) {
+        if (msg_glyphs[k].c == c) {
+            return k;
+        }
+    }
+    return -1;
+}
+
+static float msg_advance(int c, float scale, int* k) {
+    char one[2] = { (char)c, 0 };
+    *k = c == ' ' ? -1 : msg_find(c);
+    if (c == ' ') {
+        return MSG_SPACE * scale;
+    }
+    if (*k < 0 || pics[T_MSG].px == NULL) {
+        return text_width(one, scale * MSG_FB_K);
+    }
+    return (float)(msg_glyphs[*k].e - msg_glyphs[*k].s + 1) * scale;
+}
+
+float mg_msg_width(const char* s, float scale) {
+    float w = 0;
+    int k;
+    for (; *s != 0; s++) {
+        w += msg_advance((unsigned char)*s, scale, &k) + (s[1] != 0 ? MSG_GAP * scale : 0.0f);
+    }
+    return w;
+}
+
+void mg_msg(const char* s, float x, float cy, float scale, int align, unsigned ink) {
+    RD2D_VTX v[6 * 48];
+    const unsigned white = RGBA(255, 255, 255, 255);
+    const char* p;
+    int pass;
+    float w = mg_msg_width(s, scale);
+    if (pics[T_MSG].px != NULL && pics[T_MSG].tex == 0) {
+        pics[T_MSG].tex = rd_vgl_2d_texture(pics[T_MSG].px, pics[T_MSG].w, pics[T_MSG].h, 1);
+    }
+    x -= align == CENTRE ? w * 0.5f : align == RIGHT ? w : 0.0f;
+    x = floorf(x + 0.5f);
+    for (pass = 0; pass < 3; pass++) {
+        float pen = x;
+        int n = 0;
+        for (p = s; *p != 0; p++) {
+            int k;
+            float a = msg_advance((unsigned char)*p, scale, &k);
+            if (pass < 2 && k >= 0 && pics[T_MSG].tex != 0) {
+                const MGLYPH* g = &msg_glyphs[k];
+                float top = cy - 9.5f * scale, sy = (float)msg_y[k] + (pass ? MSG_CORES : 0);
+                if (n + 6 > (int)(sizeof v / sizeof v[0])) {
+                    draw2d(pics[T_MSG].tex, v, n);
+                    n = 0;
+                }
+                n += quad_at(v + n, T_MSG, pen - 2 * scale, top, pen + (float)(g->e - g->s + 3) * scale,
+                             top + MSG_CELL * scale, (float)msg_x[k], sy, (float)msg_x[k] + (float)(g->e - g->s + 5),
+                             sy + MSG_CELL, pass ? ink : white, pass ? ink : white);
+            } else if (pass == 2 && k < 0 && *p != ' ') {
+                char one[2] = { *p, 0 };
+                text(one, pen, cy - GLYPH * scale * MSG_FB_K * 0.5f, scale * MSG_FB_K, LEFT, ink, ink, white, 1.5f, 1);
+            }
+            pen += a + MSG_GAP * scale;
+        }
+        if (n > 0) {
+            draw2d(pics[T_MSG].tex, v, n);
+        }
+    }
+}
+
+/* s in lines no wider than width, the first's capitals' middle at cy, step apart; the lines' count */
+int mg_msg_wrapped(const char* s, float x, float cy, float width, float scale, float step, int align, unsigned ink) {
+    char line[200];
+    int lines = 0;
+    while (*s != 0) {
+        int n = 0, cut = 0;
+        while (s[n] != 0 && n < (int)sizeof line - 1) {
+            memcpy(line, s, (size_t)n + 1);
+            line[n + 1] = 0;
+            if (mg_msg_width(line, scale) > width) {
+                break;
+            }
+            if (s[n] == ' ') {
+                cut = n;
+            }
+            n++;
+        }
+        if (s[n] != 0 && cut > 0) {
+            n = cut;
+        }
+        if (n == 0) {
+            n = 1;
+        }
+        memcpy(line, s, (size_t)n);
+        line[n] = 0;
+        mg_msg(line, x, cy + lines * step, scale, align, ink);
+        lines++;
+        s += n;
+        while (*s == ' ') {
+            s++;
+        }
+    }
+    return lines;
 }

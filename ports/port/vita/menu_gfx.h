@@ -24,6 +24,11 @@ void mg_arrows(float l, float r, float cy);    /* a chosen value's yellow arrows
 void mg_fade(int a);        /* black over everything, alpha 0 to 255 (last) */
 void mg_title(const char* l1, const char* l2);
 void mg_header(const char* s);
+void mg_footer(unsigned light);   /* OPTION MODE's bottom right stripe and the game's logo */
+void mg_lens(float cx, float cy, float rx, float ry, unsigned blink_c, int dim);  /* SECRET FACTOR's choice */
+void mg_steel_box(float x0, float y0, float x1, float y1, float t, unsigned shade); /* and its boxes */
+void mg_headline(const char* l1, const char* l2, unsigned light, unsigned dark);  /* OPTION MODE's band and oval */
+void mg_option_piece(int kind, float x0, float y0, float x1, float y1, unsigned c); /* 0 name pill, 1 value box, 2 blue mark, 3 green, 4 navy */
 void mg_pill(int lime, float x0, float y0, float x1, float y1, unsigned c);
 void mg_text(const char* s, float x, float y, float scale, int align, unsigned top, unsigned bottom, unsigned edge,
              float e, int bold);
@@ -32,6 +37,15 @@ float mg_word(const char* s, float x, float cy, float cap, int align, unsigned t
 float mg_word_width(const char* s, float cap);   /* -1: a letter the disc's hasn't, or not cut yet */
 int mg_text_wrapped(const char* s, float x, float y, float width, float scale, float step, unsigned c, unsigned edge,
                     float e);
+/* the disc's message letters (black, a white edge: "Save complete.", SECRET FACTOR's help), their capitals' middle
+   at cy, scale their texels' size (the game's 1.25); ink the letters' colour */
+void mg_msg(const char* s, float x, float cy, float scale, int align, unsigned ink);
+float mg_msg_width(const char* s, float scale);
+int mg_msg_wrapped(const char* s, float x, float cy, float width, float scale, float step, int align, unsigned ink);
+/* a DM0C model as the game's menus draw it (27.8 dots a unit about the screen's middle): its place, its turn in
+   degrees, its tint (the band's colour), wide: its vertices past 4:3's sides out to the wide screen's */
+void mg_model(int no, float ox, float oy, float deg, unsigned tint, int wide);
+void mg_sf_capsule(float x0, float x1, float cy);   /* SECRET FACTOR's black capsule, 22 dots tall */
 /* words and glyphs: "[START]" a button's, "[X]" and "[O]" the face buttons' */
 void mg_hint(const char* const* parts, int n, float x, float cy);
 float mg_hint_width(const char* const* parts, int n);

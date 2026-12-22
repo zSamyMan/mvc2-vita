@@ -1,12 +1,15 @@
 /*
  * net_menu.c  The rooms' menu (ports/MULTIPLAYER.md): VERSUS opens it (on a PS TV with LOCAL too: the game's own
- * Versus, two pads on one console). Drawn as the settings menu is (menu_gfx.h: the disc's marble, pills and font),
- * over the game, which waits on its thread meanwhile (the sound kept going here, a frame at a time).
+ * Versus, two pads on one console). Laid out as OPTION's VITA CONFIG. (game/vitacfg_glue.c), with the same disc's pieces
+ * (menu_gfx.h): the marble, the headline's band (VS MODE's word's colours on the home menu, green to blue) under the
+ * title's oval (VERSUS MODE, then ONLINE MODE or ADHOC MODE), a box's name in its silver pill and all its values in the
+ * black box beside it (the chosen one on the blue mark), actions in silver pills, BACK in EXIT's box; in WIDE's 960 or
+ * ORIGINAL's 720. Drawn over the game, which waits on its thread meanwhile (the sound kept going here, a frame at a time).
  *
  *   VERSUS MODE    ADHOC / ONLINE / LOCAL (a PS TV's) / BACK (the link: net_link.h)
  *   ADHOC VERSUS   CREATE A ROOM / JOIN A ROOM / BACK
- *   ONLINE VERSUS  the same, and two boxes: the netcode (DELAY or ROLLBACK, the host's used) and the frames shown in
- *                  the fight (between the hyper gauges)
+ *   ONLINE VERSUS  the same, and the boxes: the netcode (DELAY or ROLLBACK, the host's used), SHOW STATS (the ping and
+ *                  the netcode's frames in the fight, between the hyper gauges), TIME LIMIT
  *   the rooms      the rooms nearby, the ones that can't be joined dimmed with why
  *   the room       waiting for a guest, joining, the two in it with their round trip
  *
@@ -31,6 +34,7 @@
 
 void sdl_audio_frame(void);     /* sdl_audio.c: the sound's frame, the game's loop's own being held */
 void vita_net_set_netcode(int rollback, int frames_shown, int delay_box, int window);    /* net_session.c: the ONLINE boxes */
+void net_session_rooms_again(void);     /* net_session.c: the rooms' menu again once back on the main menu */
 void vita_net_set_fight_time(int t);    /* net_session.c: the TIME LIMIT box */
 int vita_net_rooms_again(void);         /* net_session.c: a session left by its players, the menu opened again */
 void vita_net_rooms_again_done(void);
@@ -47,9 +51,9 @@ static void sound(int no) {
 
 enum { PG_LINK, PG_MAIN, PG_LIST, PG_ROOM };
 enum { L_ADHOC, L_ONLINE, L_LOCAL, L_BACK };
-enum { M_CREATE, M_JOIN, M_NETCODE, M_WINDOW, M_DELAY, M_FRAMES, M_TIME, M_BACK };
+enum { M_CREATE, M_JOIN, M_OPTIONS, M_NETCODE, M_WINDOW, M_DELAY, M_FRAMES, M_TIME, M_BACK };
 enum { R_START, R_LEAVE };
-enum { ROWS_MAX = NR_ROOMS + 2 };    /* the rooms and BACK; PG_MAIN's 7 rows at most (ONLINE, ROLLBACK) */
+enum { ROWS_MAX = NR_ROOMS + 2 };    /* the rooms and BACK; PG_MAIN's 8 at most (ONLINE: three, four rules, BACK) */
 
 typedef struct {
     int page, row;
@@ -57,7 +61,8 @@ typedef struct {
     int rollback;       /* the ONLINE boxes: the netcode wanted (ROLLBACK, else DELAY), the frames shown in the fight */
     int frames_shown;
     int delay_box;      /* with ROLLBACK: the delay, -1 AUTO (the round trip's) or 0 to 3 */
-    int window;         /* with ROLLBACK: the frames guessed at most in a fight, 2 to 8 */
+    int window;         /* with ROLLBACK: the frames guessed at most in a fight, 2 to 8, 0 AUTO (from the ping) */
+    int delay_frames;   /* with DELAY: the frames of delay, 2 to 8, 0 AUTO (from the ping) */
     int fight_time;     /* the TIME LIMIT box (both links; the host's room's): the game's round_time_no, 0 to 3 */
     int fade;           /* black over the menu: 255 to 0 as it opens, back as it closes */
     NR_VIEW view;
@@ -82,23 +87,58 @@ typedef struct {
     int off;            /* shown dimmed, not taken */
     unsigned top, bottom;
     int id;             /* the page's L_* / M_*; a room's index on the rooms' page */
-    const char* value;  /* a box's: its value at the right, between arrows when chosen (the settings menu's way) */
+    const char* value;  /* a box's: its value (else an action's row) */
+    const char* const* values;  /* the box's values, all shown as VITA CONFIG.'s ("DELAY / ROLLBACK"), and which */
+    int count, chosen;
 } ROW;
 
 /* the ONLINE boxes, kept while the game runs */
-static int want_rollback, want_frames = 1, want_window = 2;
+static int want_rollback, want_frames = 1, want_window, want_delay;     /* the frames: AUTO (0) first */
 static int want_time = 2;       /* the TIME LIMIT box: the game's GAME OPTION values (30, 60, 99, none), 99 first */
 static int last_wifi = -1;      /* the link of the last session's room: the menu opened on it again after a QUIT */
+
+/* the room's rules (PG_MAIN's boxes, the other pages' box shown as they are): ONLINE's NETCODE, its frames (DELAY's
+   or ROLLBACK's), SHOW STATS; both links' TIME LIMIT */
+static int rules_of(const SHOWN* s, ROW* r) {
+    int n = 0;
+    if (s->wifi == 2) {
+        static const char* const netcodes[] = { "DELAY", "ROLLBACK" };
+        static const char* const offon[] = { "OFF", "ON" };
+        ROW net = { "NETCODE", 0, MG_RGBA(255, 222, 120, 255), MG_RGBA(255, 120, 30, 255), M_NETCODE,
+                    netcodes[s->rollback != 0], netcodes, 2, s->rollback != 0 };
+        ROW fr = { "SHOW STATS", 0, MG_RGBA(235, 190, 255, 255), MG_RGBA(160, 70, 255, 255), M_FRAMES,
+                   offon[s->frames_shown != 0], offon, 2, s->frames_shown != 0 };
+        r[n++] = net;
+        {
+            /* the netcode's frames: ROLLBACK's guessed at most, DELAY's delay; AUTO from the ping (the delay with
+               ROLLBACK always AUTO, the round trip's) */
+            static const char* const frames[] = { "AUTO", "2F", "3F", "4F", "5F", "6F", "7F", "8F" };
+            int at = s->rollback ? (s->window ? s->window - 1 : 0) : (s->delay_frames ? s->delay_frames - 1 : 0);
+            ROW wn = { s->rollback ? "ROLLBACK" : "DELAY", 0, MG_RGBA(255, 190, 150, 255),
+                       MG_RGBA(240, 90, 60, 255), s->rollback ? M_WINDOW : M_DELAY, frames[at], frames, 8, at };
+            r[n++] = wn;
+        }
+        r[n++] = fr;
+    }
+    {
+        static const char* const times[] = { "30", "60", "99", "INFINITE" };
+        ROW tm = { "TIME LIMIT", 0, MG_RGBA(255, 240, 150, 255), MG_RGBA(230, 170, 20, 255), M_TIME,
+                   times[s->fight_time & 3], times, 4, s->fight_time & 3 };
+        r[n++] = tm;
+    }
+    return n;
+}
 
 static int rows_of(const SHOWN* s, ROW* r) {
     static const ROW create = { "CREATE A ROOM", 0, MG_RGBA(170, 255, 205, 255), MG_RGBA(40, 200, 120, 255), M_CREATE };
     static const ROW join = { "JOIN A ROOM", 0, MG_RGBA(150, 222, 255, 255), MG_RGBA(70, 120, 255, 255), M_JOIN };
+    static const ROW options = { "OPTIONS", 0, MG_RGBA(150, 222, 255, 255), MG_RGBA(70, 120, 255, 255), M_OPTIONS };
     static const ROW link_rows[] = {
         { "ADHOC", 0, MG_RGBA(170, 255, 205, 255), MG_RGBA(40, 200, 120, 255), L_ADHOC },
         { "ONLINE", 0, MG_RGBA(255, 222, 120, 255), MG_RGBA(255, 120, 30, 255), L_ONLINE },
         { "LOCAL", 0, MG_RGBA(150, 222, 255, 255), MG_RGBA(70, 120, 255, 255), L_LOCAL },
     };
-    const ROW back = { "BACK", 0, MG_RGBA(255, 130, 105, 255), MG_RGBA(230, 20, 30, 255),
+    const ROW back = { s->page == PG_LINK ? "EXIT" : "BACK", 0, MG_RGBA(255, 130, 105, 255), MG_RGBA(230, 20, 30, 255),
                        s->page == PG_LINK ? L_BACK : M_BACK };
     int n = 0, i;
     const NR_VIEW* v = &s->view;
@@ -122,27 +162,8 @@ static int rows_of(const SHOWN* s, ROW* r) {
     case PG_MAIN:
         r[n++] = create;
         r[n++] = join;
-        if (s->wifi == 2) {
-            ROW net = { "NETCODE", 0, MG_RGBA(255, 222, 120, 255), MG_RGBA(255, 120, 30, 255), M_NETCODE,
-                        s->rollback ? "ROLLBACK" : "DELAY" };
-            ROW fr = { "SHOW FRAMES", 0, MG_RGBA(235, 190, 255, 255), MG_RGBA(160, 70, 255, 255), M_FRAMES,
-                       s->frames_shown ? "ON" : "OFF" };
-            r[n++] = net;
-            if (s->rollback) {
-                /* the delay with ROLLBACK always AUTO (the round trip's): no box for it */
-                static const char* const windows[] = { "2F", "3F", "4F", "5F", "6F", "7F", "8F" };
-                ROW wn = { "ROLLBACK", 0, MG_RGBA(255, 190, 150, 255), MG_RGBA(240, 90, 60, 255), M_WINDOW,
-                           windows[s->window - 2] };
-                r[n++] = wn;
-            }
-            r[n++] = fr;
-        }
-        {
-            static const char* const times[] = { "30", "60", "99", "INFINITE" };
-            ROW tm = { "TIME LIMIT", 0, MG_RGBA(255, 240, 150, 255), MG_RGBA(230, 170, 20, 255), M_TIME,
-                       times[s->fight_time & 3] };
-            r[n++] = tm;
-        }
+        r[n++] = options;
+        n += rules_of(s, r + n);
         r[n++] = back;
         break;
     case PG_LIST:
@@ -169,19 +190,8 @@ static int rows_of(const SHOWN* s, ROW* r) {
     return n;
 }
 
-/* a row's pill (of n): as the settings menu's, wide to the right; closer together when many */
 /* the menu's width: 960, or 720 in ORIGINAL's 4:3 view (mg_area_43, the render thread's; read by the touches too) */
 static volatile float menu_w = 960.0f;
-
-static float rows_left(void) {
-    return menu_w < 900.0f ? 296.0f : 330.0f;
-}
-
-static void row_box(int i, int n, float* x0, float* y0, float* x1, float* y1) {
-    float step = n > 5 ? 290.0f / n : 55.0f, h = n > 5 ? step - 8 : 42.0f;
-    *y0 = 130 + i * step, *y1 = *y0 + h;
-    *x0 = rows_left() - i * 20.0f, *x1 = menu_w - 28 - i * 20.0f;
-}
 
 /* ---- the drawing, on the render thread ---- */
 
@@ -213,19 +223,21 @@ static const char* help_of(const SHOWN* s, const ROW* r, int n) {
                                                   "they come, instead of the game waiting. The host's choice is used."
                                                 : "Delay-based netcode: the controls wait a few frames for the other "
                                                   "console's. The host's choice is used.")
-               : id == M_DELAY ? (s->delay_box < 0 ? "AUTO: the delay from the ping, less the frames that rollback "
-                                                     "covers in a fight. The host's is used."
-                                  : s->delay_box == 0 ? "0: no delay, rollback covering the ROLLBACK frames. Raised by itself "
-                                                        "when the ping asks for more. The host's is used."
-                                                      : "The frames of delay, rollback covering the ROLLBACK frames. Raised by "
-                                                        "itself when the ping asks for more. The host's is used.")
-               : id == M_WINDOW ? "The frames guessed at most in a fight, and put right when the other's controls come: "
-                                  "the delay is as much shorter. Past 4, a correction may cost the Vita a frame. The "
-                                  "host's is used."
+               : id == M_DELAY ? (s->delay_frames == 0 ? "Auto: the frames the controls wait, from the ping. The "
+                                                         "host's choice is used."
+                                                       : "The frames the controls wait for the other console's: fewer "
+                                                         "feel quicker, more stand a slow link better. The host's "
+                                                         "choice is used.")
+               : id == M_WINDOW ? (s->window == 0 ? "Auto: the frames guessed at most in a fight, from the ping: the "
+                                                    "delay is as much shorter. The host's choice is used."
+                                                  : "The frames guessed at most in a fight, and put right when the "
+                                                    "other's controls come: the delay is as much shorter. Past four, a "
+                                                    "correction may cost the Vita a frame. The host's choice is used.")
                : id == M_FRAMES ? "Show the ping and the netcode's frames (delay, rollback) between the two hyper gauges "
                                   "in the fight."
-               : id == M_TIME ? "The fights' clock in the room's Versus, as GAME OPTION's TIME LIMIT. The host's choice "
-                                "is used."
+               : id == M_OPTIONS ? "Open OPTION MODE to change your settings, then come back to this menu."
+               : id == M_TIME ? "The fights' clock in the room's Versus, as the time limit in the options. The host's "
+                                "choice is used."
                                 : "Return to the main menu.";
     }
     if (s->page == PG_LIST) {
@@ -233,13 +245,13 @@ static const char* help_of(const SHOWN* s, const ROW* r, int n) {
             if (v->room[s->row].why[0] != 0) {
                 snprintf(line, sizeof line, "Can't be joined. %s.", v->room[s->row].why);
             } else {
-                snprintf(line, sizeof line, "Join %s's room.", v->room[s->row].name);
+                snprintf(line, sizeof line, "Enter %s's room.", v->room[s->row].name);
             }
             return line;
         }
         return v->rooms == 0 ? (s->wifi == 2 ? "No rooms online yet: ask the other player to create one."
                                              : "No rooms nearby yet: ask the other player to create one.")
-                             : s->wifi == 2 ? "Back to ONLINE VERSUS." : "Back to ADHOC VERSUS.";
+                             : s->wifi == 2 ? "Return to the online menu." : "Return to the Adhoc menu.";
     }
     if (v->state == NR_PAIRED && v->host && id == R_START) {
         return "Start the Versus: both consoles start the game again with your memory card, then go to the fight.";
@@ -249,7 +261,7 @@ static const char* help_of(const SHOWN* s, const ROW* r, int n) {
     case NR_GO:
         return "Synchronising the two consoles: the host's characters, extras and options to the guest.";
     case NR_HOSTING:
-        snprintf(line, sizeof line, "Your room is open as %s. The other PS Vita joins it from JOIN A ROOM.", v->self);
+        snprintf(line, sizeof line, "Your room is open as %s. The other PS Vita finds it in the list of rooms.", v->self);
         return line;
     case NR_JOINING:
         return "Waiting for the host's answer.";
@@ -268,7 +280,7 @@ static void status_text(const SHOWN* s, char* big, int n) {
         if (v->state == NR_HOSTING) {
             snprintf(big, n, "Waiting for a guest...");
         } else if (v->state == NR_JOINING) {
-            snprintf(big, n, "Joining the room...");
+            snprintf(big, n, "Entering the room...");
         } else if (v->state == NR_PAIRED && v->host) {
             snprintf(big, n, "%.24s joined your room.", v->peer);
         } else if (v->state == NR_PAIRED) {
@@ -295,98 +307,244 @@ static float row_word_width(const char* s, float sc) {
     return w >= 0.0f ? w : mg_text_width(s, sc);
 }
 
+/* ---- the pages' places. The first (ADHOC, ONLINE, LOCAL, EXIT) as OPTION MODE's: wide slate pills down a slant, 70
+   apart each way, the cursor's blinking green, centred on the screen's middle (OPTION MODE's five's middle at 486,
+   294), OPTION MODE's foot under them. The others (CREATE A ROOM / JOIN A ROOM with the room's rules, the rooms, the
+   room) as SECRET FACTOR's: the choices in lenses down the left (BACK low, as its EXIT), right of them a steel box of
+   the rules (a name and its value in a navy capsule each line), a smaller one with the rooms heard or the ping, and the
+   big one under them with what the cursor's choice does. Places as the console's SECRET FACTOR (960 wide), ORIGINAL's
+   720 the same about the middle ---- */
+
+#define LINK_W 307.0f
+#define LINK_H 48.0f
+#define LINK_STEP 70.0f
+#define LENS_RY 17.0f
+#define BACK_Y 439.0f           /* SECRET FACTOR's EXIT */
+#define RULE_STEP 32.0f         /* the rules' lines */
+
+enum { K_ACTION, K_BOX, K_BACK };
+
+typedef struct {
+    int kind;
+    float x0, y0, x1, y1;       /* its whole place (a tap's) */
+    float cx, cy, rx, sc;       /* a lens's middle, half width and words' size; a rule's line's middle */
+} PLACE;
+
+typedef struct {
+    float W, ox, col_x, col_rx, sc;     /* the left column: its middle, its lenses' half width, the words' size */
+    float rx0, rx1;                     /* the boxes at the right */
+    float rules_y0, rules_y1, info_y0, info_y1, help_y0, help_y1;
+    int rules;                          /* the rules' lines */
+} FRAME;
+
+static int row_kind(const SHOWN* s, const ROW* r) {
+    if (r->value != NULL) {
+        return K_BOX;
+    }
+    if (strcmp(r->label, "BACK") == 0 || strcmp(r->label, "EXIT") == 0 || (s->page == PG_ROOM && r->id == R_LEAVE)) {
+        return K_BACK;
+    }
+    return K_ACTION;
+}
+
+/* the pages' boxes, the same size on all (SECRET FACTOR's: fixed): the rules' four lines, the rooms or the ping, what
+   the choice does; the lenses 200 wide, their words made smaller to fit */
+static void frame_of(const SHOWN* s, const ROW* r, int n, FRAME* f) {
+    (void)s, (void)r, (void)n;
+    f->W = menu_w, f->ox = (menu_w - 960.0f) * 0.5f;
+    f->sc = menu_w < 900.0f ? 0.7f : 0.78f;
+    f->col_rx = 100;
+    f->rules = 4;
+    f->col_x = 236 + f->ox;
+    if (f->col_x - f->col_rx < 14) {
+        f->col_x = f->col_rx + 14;
+    }
+    f->rx0 = f->col_x + f->col_rx + 22;
+    f->rx1 = 803 + f->ox + (menu_w > 900.0f ? 40 : 0);
+    if (f->rx1 > menu_w - 14) {
+        f->rx1 = menu_w - 14;
+    }
+    f->rules_y0 = 118, f->rules_y1 = f->rules_y0 + 16 + 4 * RULE_STEP;
+    f->info_y0 = f->rules_y1 + 12, f->info_y1 = f->info_y0 + 46;
+    f->help_y0 = f->info_y1 + 14, f->help_y1 = 506;
+}
+
+static void place(const SHOWN* s, const ROW* r, int n, int i, PLACE* p) {
+    const float W = menu_w;
+    FRAME f;
+    int k, left = 0, rule = 0;
+    p->kind = row_kind(s, &r[i]);
+    if (s->page == PG_LINK) {
+        float mid = (n - 1) * 0.5f, cx = W * 0.5f + 6 + (mid - i) * LINK_STEP;
+        p->cy = 294 + (i - mid) * LINK_STEP, p->y0 = p->cy - LINK_H * 0.5f, p->y1 = p->cy + LINK_H * 0.5f;
+        p->x0 = cx - LINK_W * 0.5f, p->x1 = cx + LINK_W * 0.5f, p->cx = cx, p->sc = 1.15f;
+        return;
+    }
+    frame_of(s, r, n, &f);
+    for (k = 0; k < i; k++) {
+        if (row_kind(s, &r[k]) == K_BOX) {
+            rule++;
+        } else if (row_kind(s, &r[k]) == K_ACTION) {
+            left++;
+        }
+    }
+    if (p->kind == K_BOX) {
+        p->cy = f.rules_y0 + 8 + rule * RULE_STEP + RULE_STEP * 0.5f;
+        p->x0 = f.rx0 + 8, p->x1 = f.rx1 - 8, p->y0 = p->cy - RULE_STEP * 0.5f, p->y1 = p->cy + RULE_STEP * 0.5f;
+        p->sc = f.sc * 0.92f;
+        return;
+    }
+    p->cx = f.col_x, p->sc = f.sc;
+    if (p->kind == K_BACK) {
+        p->cy = BACK_Y, p->rx = 62;
+    } else {
+        p->cy = (s->page == PG_LIST ? 190.0f + left * 40.0f : 197.0f + left * 50.0f), p->rx = f.col_rx;
+    }
+    {
+        float w = row_word_width(r[i].label, p->sc), room = p->rx * 2 - 34;
+        if (w > room) {
+            p->sc *= room / w;      /* fixed lenses: a long name smaller */
+        }
+    }
+    p->x0 = p->cx - p->rx, p->x1 = p->cx + p->rx, p->y0 = p->cy - LENS_RY - 4, p->y1 = p->cy + LENS_RY + 4;
+}
+
+/* the row's whole place, for a tap */
+static void row_box(const SHOWN* s, const ROW* r, int n, int i, float* x0, float* y0, float* x1, float* y1) {
+    PLACE p;
+    place(s, r, n, i, &p);
+    *x0 = p.x0, *x1 = p.x1, *y0 = p.y0, *y1 = p.y1;
+}
+
+#define INK MG_RGBA(0, 0, 0, 255)                    /* the game's message letters: black, a white edge */
+#define SF_RED MG_RGBA(255, 0, 0, 255)              /* SECRET FACTOR's values in its black capsules */
+#define NOTE_RED MG_RGBA(230, 20, 20, 255)          /* what went wrong: SECRET FACTOR's red words' */
+#define MSG_SCALE 1.25f                             /* the disc's message letters as the game shows them */
+#define MSG_STEP 26.0f
+#define BOX_SHADE MG_RGBA(255, 255, 255, 100)        /* the boxes' middles: 40% over the marble */
+
+/* a navy capsule with its words in the middle (SECRET FACTOR's LEVEL 99) */
+static void capsule(const char* v, float x0, float x1, float cy, float sc, unsigned top, unsigned bottom) {
+    mg_sf_capsule(x0, x1, cy);     /* SECRET FACTOR's: black, its silver rim */
+    row_word(v, (x0 + x1) * 0.5f, cy, sc, MG_CENTRE, top, bottom);
+}
+
+/* a rule's line in its box: its name, its value in the capsule (when chosen the green under its name, the yellow
+   arrows by the value) */
+static void rule_line(const FRAME* f, const ROW* r, float cy, float sc, int chosen, unsigned blink) {
+    float c0 = f->rx0 + (f->rx1 - 35 - f->rx0) * 0.5f, c1 = f->rx1 - 35 - 24;
+    if (chosen) {
+        mg_option_piece(3, f->rx0 + 12, cy - 13, c0 - 10, cy + 13, blink);
+    }
+    row_word(r->label, f->rx0 + 24, cy, sc, MG_LEFT, r->top, r->bottom);
+    capsule(r->value, c0 + 22, c1 - 22, cy, sc, SF_RED, SF_RED);
+    if (chosen) {
+        mg_arrows(c0 + 2, c1 - 2, cy);
+    }
+}
+
 static void draw(void) {
-    static const char* const keys[] = { "[X]", "Choose", "[O]", "Back" };
+    /* the band's colours: VS MODE's word's on the home menu's ring (its green to blue's middle), the dark part's 23
+       less each, as OPTION MODE's */
+    const unsigned band_l = MG_RGBA(10, 226, 196, 255), band_d = MG_RGBA(0, 203, 173, 255);
     const SHOWN* s = &shown[shown_at];
     const NR_VIEW* v = &s->view;
     ROW r[ROWS_MAX];
     char line[96];
     int n = rows_of(s, r), i;
-    float bx;
-    float W;
+    FRAME f;
+    unsigned blink;
     mg_begin();
-    W = menu_w = mg_area_43();
+    menu_w = mg_area_43();
     mg_cursor_at((unsigned)(s->page * 100 + s->row));
+    blink = (mg_blink() & 0x00ffffffu) | ((mg_blink() >> 24) * 3 / 4) << 24;
     mg_wallpaper();
-    mg_title(s->page == PG_LINK ? "VERSUS" : s->wifi == 2 ? "ONLINE" : "ADHOC",
-             s->page == PG_LINK ? "MODE" : "VERSUS");
-    mg_header(s->page == PG_LINK ? "Choose the connection mode" : s->page == PG_LIST ? "Pick a room to join."
-              : s->page == PG_ROOM ? "Your room." : "Create a room or pick one.");
-    /* the round trip once two are in a room; the rooms heard otherwise */
+    if (s->page != PG_LINK && (v->state == NR_DIALOG || v->state == NR_OFF)) {
+        /* connecting: the game's "Save complete." screen, the marble and its window (DM0C's model 317) in the
+           middle, the words on it in the disc's message letters, as big */
+        mg_model(317, 0, 0, 0, WHITE, 0);
+        mg_msg_wrapped(help_of(s, r, n), menu_w * 0.5f, 272, 500, MSG_SCALE, MSG_STEP, MG_CENTRE, INK);
+        mg_fade(s->fade);
+        return;
+    }
+    mg_headline(s->page == PG_LINK ? "VS" : s->wifi == 2 ? "ONLINE" : "ADHOC", "MODE", band_l, band_d);
+    if (s->page == PG_LINK) {
+        mg_footer(band_l);
+        for (i = 0; i < n; i++) {
+            PLACE p;
+            int back = row_kind(s, &r[i]) == K_BACK;
+            place(s, r, n, i, &p);
+            mg_choice_pill(s->row == i, p.x0, p.y0, p.x1, p.y1);
+            row_word(r[i].label, p.cx, p.cy, p.sc, MG_CENTRE, back ? MG_RGBA(255, 120, 100, 255) : r[i].top,
+                     back ? MG_RGBA(225, 20, 30, 255) : r[i].bottom);
+        }
+        mg_fade(s->fade);
+        return;
+    }
+    frame_of(s, r, n, &f);
+    /* the boxes, fixed: the room's rules (PG_MAIN's to change, the other pages' as they are), the rooms heard or the
+       ping, what the choice does */
+    mg_steel_box(f.rx0, f.rules_y0, f.rx1 - 35, f.rules_y1, 6, BOX_SHADE);
+    if (s->page != PG_MAIN) {
+        ROW rr[4];
+        int k, m = rules_of(s, rr);
+        for (k = 0; k < m; k++) {
+            rule_line(&f, &rr[k], f.rules_y0 + 8 + k * RULE_STEP + RULE_STEP * 0.5f, f.sc * 0.92f, 0, 0);
+        }
+    }
+    mg_steel_box(f.rx0 + 35, f.info_y0, f.rx1, f.info_y1, 5, BOX_SHADE);
     if (v->state == NR_PAIRED) {
         if (v->ping_ms >= 0) {
-            snprintf(line, sizeof line, "Ping: %d ms (slow ones %d)", v->ping_ms, v->ping_worst_ms);
+            snprintf(line, sizeof line, "%d ms", v->ping_ms);
         } else {
-            snprintf(line, sizeof line, "Ping: ...");
+            snprintf(line, sizeof line, "...");
         }
-    } else if (s->page != PG_LINK && v->state != NR_DIALOG && v->state != NR_FAILED && v->state != NR_OFF) {
-        snprintf(line, sizeof line, s->wifi == 2 ? "Rooms online: %d" : "Rooms nearby: %d", v->rooms);
+        row_word("PING", f.rx0 + 60, (f.info_y0 + f.info_y1) * 0.5f, f.sc, MG_LEFT, MG_RGBA(120, 140, 255, 255),
+                 MG_RGBA(20, 30, 200, 255));
+    } else if (v->state != NR_DIALOG && v->state != NR_FAILED && v->state != NR_OFF) {
+        snprintf(line, sizeof line, "%d", v->rooms);
+        row_word(s->wifi == 2 ? "ROOMS ONLINE" : "ROOMS NEARBY", f.rx0 + 60, (f.info_y0 + f.info_y1) * 0.5f, f.sc,
+                 MG_LEFT, MG_RGBA(120, 140, 255, 255), MG_RGBA(20, 30, 200, 255));
     } else {
         line[0] = 0;
+        row_word("CONNECTING", f.rx0 + 60, (f.info_y0 + f.info_y1) * 0.5f, f.sc, MG_LEFT, MG_RGBA(120, 140, 255, 255),
+                 MG_RGBA(20, 30, 200, 255));
     }
-    mg_text(line, W - 18, 62, 0.72f, MG_RIGHT, WHITE, WHITE, MG_RGBA(10, 10, 30, 255), 1.5f, 0);
-    bx = W - 18 - mg_hint_width(keys, 4);
-    mg_hint(keys, 4, bx, 98);
-    status_text(s, line, sizeof line);
     if (line[0] != 0) {
-        /* under the rows; with none (connecting, no rooms yet), in the screen's middle */
-        mg_text(line, n > 0 ? rows_left() : W * 0.5f, n > 0 ? 146 + n * 55.0f : 250, 0.95f, n > 0 ? MG_LEFT : MG_CENTRE, WHITE,
-                MG_RGBA(200, 205, 225, 255), EDGE, 2.0f, 1);
+        capsule(line, f.rx1 - 200, f.rx1 - 40, (f.info_y0 + f.info_y1) * 0.5f, f.sc, SF_RED, SF_RED);
+    }
+    mg_steel_box(f.rx0 - 10, f.help_y0, f.rx1, f.help_y1, 12, BOX_SHADE);
+    {
+        /* the state, what went wrong last (yellow), what the cursor's choice does */
+        float x = f.rx0 + 18, y = f.help_y0 + 30, w = f.rx1 - f.rx0 - 36;
+        status_text(s, line, sizeof line);
+        if (line[0] != 0) {
+            mg_msg(line, x, y, MSG_SCALE, MG_LEFT, INK);
+            y += MSG_STEP + 4;
+        }
+        if (v->note[0] != 0 && v->state != NR_FAILED) {
+            y += MSG_STEP * mg_msg_wrapped(v->note, x, y, w, MSG_SCALE, MSG_STEP, MG_LEFT, NOTE_RED);
+        }
+        if (y < f.help_y1 - 8 - MSG_STEP * 0.5f) {
+            mg_msg_wrapped(help_of(s, r, n), x, y, w, MSG_SCALE, MSG_STEP, MG_LEFT, INK);
+        }
     }
     for (i = 0; i < n; i++) {
-        float x0, y0, x1, y1, cy, sc = 1.0f;
+        PLACE p;
         int chosen = s->row == i;
-        row_box(i, n, &x0, &y0, &x1, &y1);
-        cy = (y0 + y1) * 0.5f;
-        if (y1 - y0 < 40) {
-            sc = (y1 - y0) / 42.0f;
-        }
-        if (row_word_width(r[i].label, sc) > x1 - x0 - 60) {
-            sc = (x1 - x0 - 60) / row_word_width(r[i].label, 1.0f);
-        }
-        if (r[i].off) {
-            const unsigned dim = MG_RGBA(150, 155, 170, 255);
-            mg_pill(0, x0, y0, x1, y1, MG_RGBA(120, 125, 140, 150));
-            if (chosen) {
-                mg_pill(1, x0, y0, x1, y1, (mg_blink() & 0x00ffffffu) | ((mg_blink() >> 24) * 3 / 5) << 24);
-            }
-            row_word(r[i].label, (x0 + x1) * 0.5f, cy, sc, MG_CENTRE, dim, dim);
+        place(s, r, n, i, &p);
+        if (p.kind == K_BOX) {
+            rule_line(&f, &r[i], p.cy, p.sc, chosen, blink);
             continue;
         }
-        mg_choice_pill(chosen, x0, y0, x1, y1);
-        if (r[i].value != NULL) {
-            /* a box, as the settings menu's rows: its name at the left, its value at the right (kept in place),
-               the yellow arrows 26 pixels either side of the value when chosen */
-            float vs = sc, right = x1 - 30, vx = right - 26, left = vx - row_word_width(r[i].value, vs) - 26;
-            row_word(r[i].label, x0 + 34, cy, sc, MG_LEFT, r[i].top, r[i].bottom);
-            row_word(r[i].value, vx, cy, vs, MG_RIGHT, WHITE, MG_RGBA(200, 205, 225, 255));
-            if (chosen) {
-                mg_arrows(left, right, cy);
-            }
-            continue;
-        }
-        /* the cursor is the pill's blink: the text keeps its colours */
-        row_word(r[i].label, (x0 + x1) * 0.5f, cy, sc, MG_CENTRE, r[i].top, r[i].bottom);
-    }
-    /* what the chosen row does, and the last thing that went wrong */
-    mg_fill(22, 440, W - 22, 530, MG_RGBA(8, 18, 85, 225), MG_RGBA(8, 14, 70, 235));
-    mg_frame_rect(22, 440, W - 22, 530, 2, MG_RGBA(80, 120, 255, 255));
-    if (v->note[0] != 0 && v->state != NR_FAILED && s->page != PG_LINK) {
-        int k = mg_text_wrapped(v->note, 42, 448, W - 84, 0.75f, 21, MG_RGBA(255, 230, 90, 255), 0, 0);
-        if (k < 3) {
-            mg_text_wrapped(help_of(s, r, n), 42, 450 + k * 21, W - 84, 0.75f, 21, WHITE, 0, 0);
-        }
-    } else {
-        /* ORIGINAL's narrower box: a size smaller, three lines fit in it */
-        int k = mg_text_wrapped(help_of(s, r, n), 42, 452, W - 84, W < 900.0f ? 0.74f : 0.85f, W < 900.0f ? 23 : 26, WHITE,
-                                0, 0);
-        if (k < 2) {
-            /* under the help's one line, wrapped within the box (one line, two at most, to its bottom) */
-            mg_text_wrapped(s->page == PG_LINK ? "Both consoles need the same version of the game, PRESET and ASPECT RATIO."
-                            : s->wifi == 2 ? "Lobby: both consoles need the same version, PRESET and ASPECT RATIO."
-                                           : "Lobby: AdHoc, the PS Vita consoles nearby. Both need the same PRESET and "
-                                        "ASPECT RATIO.",
-                            42, 484, W - 84, 0.7f, 20, MG_RGBA(170, 190, 255, 255), 0, 0);
+        mg_lens(p.cx, p.cy, p.rx, LENS_RY, chosen ? blink : 0, r[i].off);
+        if (p.kind == K_BACK) {
+            row_word(r[i].label, p.cx, p.cy, p.sc, MG_CENTRE, MG_RGBA(255, 120, 100, 255), MG_RGBA(225, 20, 30, 255));
+        } else if (r[i].off) {
+            row_word(r[i].label, p.cx, p.cy, p.sc, MG_CENTRE, MG_RGBA(140, 140, 155, 255), MG_RGBA(100, 100, 115, 255));
+        } else {
+            /* SECRET FACTOR's words: white to blue */
+            row_word(r[i].label, p.cx, p.cy, p.sc, MG_CENTRE, MG_RGBA(210, 240, 255, 255), MG_RGBA(40, 110, 255, 255));
         }
     }
     mg_fade(s->fade);
@@ -430,10 +588,12 @@ static void toggle(int id, int step) {
     sound(SE_CURSOR);
     if (id == M_NETCODE) {
         cur.rollback = want_rollback = !cur.rollback;
-    } else if (id == M_WINDOW) {
-        cur.window = want_window = (cur.window - 2 + step + 7) % 7 + 2;     /* 2 to 8 */
-    } else if (id == M_DELAY) {
-        cur.delay_box = -1;     /* AUTO only (no box now) */
+    } else if (id == M_WINDOW || id == M_DELAY) {
+        /* AUTO, 2F to 8F (0, 2 to 8) */
+        int* f = id == M_WINDOW ? &cur.window : &cur.delay_frames;
+        int at = ((*f ? *f - 1 : 0) + step + 8) % 8;
+        *f = at ? at + 1 : 0;
+        want_window = cur.window, want_delay = cur.delay_frames;
     } else if (id == M_TIME) {
         cur.fight_time = want_time = (cur.fight_time + step + 4) % 4;
     } else {
@@ -485,12 +645,14 @@ static int take(const ROW* r, int n) {
         vita_net_set_fight_time(cur.fight_time);
         last_wifi = cur.wifi;
         if (r[cur.row].id == M_CREATE) {
-            vita_net_set_netcode(cur.wifi == 2 && cur.rollback, cur.wifi == 2 && cur.frames_shown, cur.delay_box,
-                                 cur.window);
+            vita_net_set_netcode(cur.wifi == 2 && cur.rollback, cur.wifi == 2 && cur.frames_shown,
+                                 cur.rollback ? cur.delay_box : cur.delay_frames ? cur.delay_frames : -1, cur.window);
             net_room_host();
+        } else if (r[cur.row].id == M_OPTIONS) {
+            return 4;       /* OPTION MODE, last_wifi's page again after it */
         } else if (r[cur.row].id == M_JOIN) {
-            vita_net_set_netcode(cur.wifi == 2 && cur.rollback, cur.wifi == 2 && cur.frames_shown, cur.delay_box,
-                                 cur.window);
+            vita_net_set_netcode(cur.wifi == 2 && cur.rollback, cur.wifi == 2 && cur.frames_shown,
+                                 cur.rollback ? cur.delay_box : cur.delay_frames ? cur.delay_frames : -1, cur.window);
             cur.page = PG_LIST, cur.row = 0;
         } else {
             to_links();
@@ -538,6 +700,13 @@ static int back(void) {
 
 /* LOCAL taken (a PS TV's): the game's own Versus next, its menu not opened again for it (host_net.c) */
 static int local_chosen;
+static int options_chosen;      /* OPTIONS taken: OPTION MODE next, decided without its buttons (host_net.c) */
+
+int vita_net_options(void) {
+    int was = options_chosen;
+    options_chosen = 0;
+    return was;
+}
 
 int vita_net_local(void) {
     return local_chosen;
@@ -567,7 +736,7 @@ int vita_net_rooms(void (*sound_fn)(unsigned char)) {
     cur.page = PG_LINK;
     cur.fade = 255;
     cur.rollback = want_rollback, cur.frames_shown = want_frames, cur.delay_box = -1;   /* AUTO */
-    cur.window = want_window;
+    cur.window = want_window, cur.delay_frames = want_delay;
     cur.fight_time = want_time;
     if (vita_net_rooms_again() && last_wifi >= 0) {
         /* a session left by its players: back on its link's page (CREATE A ROOM, JOIN A ROOM), the link opened again */
@@ -642,7 +811,7 @@ int vita_net_rooms(void (*sound_fn)(unsigned char)) {
                 tx -= (960.0f - menu_w) * 0.5f;     /* ORIGINAL's 4:3 view: its left edge the menu's 0 */
                 for (i = 0; i < n; i++) {
                     float x0, y0, x1, y1;
-                    row_box(i, n, &x0, &y0, &x1, &y1);
+                    row_box(&cur, r, n, i, &x0, &y0, &x1, &y1);
                     if (tx >= x0 && tx < x1 && ty >= y0 - 4 && ty < y1 + 4) {
                         if (cur.row == i) {
                             finished = take(r, n);
@@ -688,6 +857,11 @@ int vita_net_rooms(void (*sound_fn)(unsigned char)) {
     if (finished == 3) {
         local_chosen = 1;
     }
-    host_log("net: the rooms' menu closed%s", finished == 2 ? ": the session begins" : finished == 3 ? ": LOCAL" : "");
-    return finished == 2 || finished == 3 ? finished : 1;
+    if (finished == 4) {
+        options_chosen = 1;
+        net_session_rooms_again();      /* this page again when OPTION MODE is left */
+    }
+    host_log("net: the rooms' menu closed%s", finished == 2 ? ": the session begins" : finished == 3 ? ": LOCAL"
+                                              : finished == 4 ? ": OPTIONS" : "");
+    return finished >= 2 && finished <= 4 ? finished : 1;
 }

@@ -13,12 +13,17 @@ void vita_net_session_over(void) __attribute__((weak));
 int vita_net_fast(void) __attribute__((weak));
 void vita_net_at_menu(void) __attribute__((weak));
 int vita_net_local(void) __attribute__((weak));
+int vita_net_options(void) __attribute__((weak));
 void vita_net_local_done(void) __attribute__((weak));
 int vita_net_rooms_again(void) __attribute__((weak));
 int vita_net_fight_time(void) __attribute__((weak));
 
 int host_net_local(void) {
     return vita_net_local ? vita_net_local() : 0;
+}
+
+int host_net_options(void) {
+    return vita_net_options ? vita_net_options() : 0;
 }
 
 int host_net_fast(void) {

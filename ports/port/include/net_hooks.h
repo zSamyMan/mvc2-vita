@@ -15,6 +15,8 @@ int host_net_wanted(void);
 int host_net_versus(void (*sound)(unsigned char));
 /* 1 from the rooms' menu's LOCAL to the Versus decided (both sides in, without their buttons) */
 int host_net_local(void);
+/* 1 once, from the rooms' menu's OPTIONS (it returned 4) to OPTION MODE decided (side 1, without its buttons) */
+int host_net_options(void);
 /* a session between two consoles (the same on both, frame by frame): 0 none, 1 on the way to VERSUS (the main menu
    takes it at once), 2 the Versus begun (back on the main menu, the session is over) */
 int host_net_session(void);

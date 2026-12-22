@@ -67,7 +67,7 @@ static int conn_lost;                   /* the session ended by the other consol
 
 /* the netcode: the ONLINE boxes (net_menu.c) and the session's (the host's choice) */
 static int want_rollback, want_frames, want_delay = -1;     /* want_delay: the DELAY box, -1 AUTO */
-static int want_window = 2;                                 /* the ROLLBACK box: the frames guessed at most */
+static int want_window;                                     /* the ROLLBACK box: the frames guessed at most, 0 AUTO */
 static char names[2][32];                                   /* player 1's (the host's) and 2's */
 static int frames_shown;
 static int session_netcode;                /* as vita_net_rollback_wanted gives it: the host's */
@@ -76,8 +76,8 @@ static int session_fight_time = -1;        /* the session's, the host's box (-1:
 static int rooms_again;                    /* the session left by its players: the rooms' menu again */
 
 void vita_net_set_netcode(int rb, int shown, int delay_box, int window) {
-    want_rollback = rb, want_frames = shown, want_delay = delay_box;
-    want_window = window < 2 ? 2 : window > 8 ? 8 : window;
+    want_rollback = rb, want_frames = shown, want_delay = delay_box > 8 ? 8 : delay_box;
+    want_window = window <= 0 ? 0 : window < 2 ? 2 : window > 8 ? 8 : window;
 }
 
 /* the rooms', as the session starts: the two players' names (the host's first) */
@@ -86,10 +86,11 @@ void net_session_names(const char* p1, const char* p2) {
     snprintf(names[1], sizeof names[1], "%s", p2 != NULL ? p2 : "");
 }
 
-/* the host's NET_SESSION.netcode: bit 0 rollback, bits 1-3 the ROLLBACK box's frames - 2, bits 4-6 the DELAY box + 1
-   (0 AUTO) */
+/* the host's NET_SESSION.netcode: bit 0 rollback, bits 1-3 the ROLLBACK box's frames - 2 (7 AUTO), bits 4-7 the
+   delay's box + 1 (0 AUTO): with ROLLBACK the delay under it, with DELAY the whole delay */
 int vita_net_rollback_wanted(void) {
-    return want_rollback ? 1 | (want_window - 2) << 1 | (want_delay >= 0 ? (want_delay + 1) << 4 : 0) : 0;
+    int box = want_delay >= 0 ? (want_delay + 1) << 4 : 0;
+    return want_rollback ? 1 | (want_window ? want_window - 2 : 7) << 1 | box : box;
 }
 
 void vita_net_set_fight_time(int t) {
@@ -485,6 +486,11 @@ void vita_net_at_menu(void) {
         fast = 0;
         host_log("net: the mode menu reached at frame %u", (unsigned)host_frame());
     }
+}
+
+/* the rooms' menu's OPTIONS: its page again once OPTION MODE is left (home_menu.c's rooms_again) */
+void net_session_rooms_again(void) {
+    rooms_again = 1;
 }
 
 void vita_net_session_over(void) {

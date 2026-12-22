@@ -827,7 +827,7 @@ static void ng_rb_off(void) {
 /* the main loop's thread, as the program starts again for a session (net_session.c); delay is the whole one, the
    round trip's; box the DELAY box's frames with the rollback (-1: AUTO) */
 void net_gekko_open(int host, uint32_t session, int delay, int netcode) {
-    int rollback = netcode & 1, box = (netcode >> 4 & 7) - 1;
+    int rollback = netcode & 1, box = (netcode >> 4 & 15) - 1, win = netcode >> 1 & 7;
     GekkoConfig c;
     GekkoNetAddress a;
     net_gekko_close();
@@ -835,8 +835,14 @@ void net_gekko_open(int host, uint32_t session, int delay, int netcode) {
     ng_sum = 0, ng_debt = 0, ng_holds_told = 0;
     ng_last_frame = -1, ng_state_at = -1;
     memset(ng_part_was, 0, sizeof ng_part_was);
+    if (!rollback && box >= 0) {
+        /* DELAY's box: the whole delay, the round trip's put aside */
+        delay = box < NET_DELAY_MIN ? NET_DELAY_MIN : box > NET_DELAY_MAX ? NET_DELAY_MAX : box;
+        box = -1;
+    }
     ng_rb = rollback, ng_box = box;
-    ng_window = rollback ? 2 + (netcode >> 1 & 7) : 0;
+    /* ROLLBACK's box, AUTO (7): the round trip's delay but a frame, 2 at least */
+    ng_window = !rollback ? 0 : win != 7 ? 2 + win : delay - 1 < 2 ? 2 : delay - 1;
     ng_window = ng_window > RB_MOST ? RB_MOST : ng_window;
     ng_hud_n = 0, ng_hud_at = 0;
     rb_state = RB_NONE, rb_gone = RB_GONE, rb_calm = 0, rb_grow = 0, rb_late = 0;
