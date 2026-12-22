@@ -25,7 +25,6 @@ void mg_fade(int a);        /* black over everything, alpha 0 to 255 (last) */
 void mg_title(const char* l1, const char* l2);
 void mg_header(const char* s);
 void mg_footer(unsigned light);   /* OPTION MODE's bottom right stripe and the game's logo */
-void mg_lens(float cx, float cy, float rx, float ry, unsigned blink_c, int dim);  /* SECRET FACTOR's choice */
 void mg_steel_box(float x0, float y0, float x1, float y1, float t, unsigned shade); /* and its boxes */
 void mg_headline(const char* l1, const char* l2, unsigned light, unsigned dark);  /* OPTION MODE's band and oval */
 void mg_option_piece(int kind, float x0, float y0, float x1, float y1, unsigned c); /* 0 name pill, 1 value box, 2 blue mark, 3 green, 4 navy */
@@ -45,6 +44,8 @@ int mg_msg_wrapped(const char* s, float x, float cy, float width, float scale, f
 /* a DM0C model as the game's menus draw it (27.8 dots a unit about the screen's middle): its place, its turn in
    degrees, its tint (the band's colour), wide: its vertices past 4:3's sides out to the wide screen's */
 void mg_model(int no, float ox, float oy, float deg, unsigned tint, int wide);
+void mg_sf_lens(float cx, float cy, float rx, float ry, float glow);  /* SECRET FACTOR's item, glow 0 to 1 */
+float mg_word_edge(const char* s, float x, float cy, float cap, int align, unsigned top, unsigned bottom, unsigned edge);
 void mg_sf_capsule(float x0, float x1, float cy);   /* SECRET FACTOR's black capsule, 22 dots tall */
 /* words and glyphs: "[START]" a button's, "[X]" and "[O]" the face buttons' */
 void mg_hint(const char* const* parts, int n, float x, float cy);

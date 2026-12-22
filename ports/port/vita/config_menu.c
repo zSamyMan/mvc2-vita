@@ -286,7 +286,7 @@ static struct {
 } strip = { NULL, 0, 0, 0, 0, -1, -1, 0 };
 
 /* T_CTL0 + a scheme's picture: VITA, PS2, GRIP, PSTV, and PS2's on a PS TV (CTL_PS2_TV) */
-enum { T_MARBLE, T_PILLS, T_FONT, T_ICONS, T_KC, T_TITLE, T_LOGO, T_PLATE, T_MSG, T_SFCAP, T_CTL0, T_CTL1, T_CTL2, T_CTL3, T_CTL4, PICS };
+enum { T_MARBLE, T_PILLS, T_FONT, T_ICONS, T_KC, T_TITLE, T_LOGO, T_PLATE, T_MSG, T_SFCAP, T_SFPLATE, T_SFGLOW, T_CTL0, T_CTL1, T_CTL2, T_CTL3, T_CTL4, PICS };
 enum { CTL_PS2_TV = 4 };
 /* BUTTON CONFIG's handheld console's picture, kc_vita.rgba (kc_diagram) */
 #define KC_ART_W 533
@@ -1075,8 +1075,8 @@ typedef struct {
     float a, r, g, b;
     uint16_t first, n;
 } MGROUP;
-#define MODEL_VTX 1024
-#define MODEL_GROUPS 12
+#define MODEL_VTX 1536
+#define MODEL_GROUPS 16
 static MVTX model_v[MODEL_VTX];
 static MGROUP model_g[MODEL_GROUPS];
 static int model_nv, model_ng;
@@ -1087,10 +1087,11 @@ static float rdf(const uint8_t* p) {
     return f;
 }
 
-/* SECRET FACTOR's capsule (DM0F's model 137): its texture 7's piece in T_SFCAP, 128 across from 0, rows 80 to 111 */
-#define SFCAP_Y0 80
-#define SFCAP_W 128
-#define SFCAP_H 32
+/* SECRET FACTOR's pieces of DM0F's texture 7 (512 square: the whole is 1 MB) by the model using them: the capsule's
+   (137) in T_SFCAP, the cursor's glow's strip (188) in T_SFGLOW; the lens's plate (3, 4) DM0F's texture 9 whole */
+static const struct {
+    int16_t model, pic, x0, y0, w, h;
+} sf_parts[] = { { 137, T_SFCAP, 0, 80, 128, 32 }, { 188, T_SFGLOW, 256, 320, 128, 16 } };
 #define DM0F_MODEL 1000         /* DM0F's models' numbers here: theirs and this */
 
 /* the wanted models of one file (dm0f: DM0F's, their numbers DM0F_MODEL on), after those kept */
@@ -1111,7 +1112,7 @@ static void models_load(const uint8_t* pol, size_t pn, const int16_t* want, int 
         for (g = o + 24; g + 80 <= pn && rd32(pol + g) != 0 && model_ng < MODEL_GROUPS;) {
             const uint8_t* h = pol + g;
             uint32_t pcw = rd32(h), tsp = rd32(h + 8), q = g + 80, end = q + rd32(h + 76);
-            int tex = (int32_t)rd32(h + 32), k, pic;
+            int tex = (int32_t)rd32(h + 32), k, pic, part;
             float face[4] = { 1, 1, 1, 1 };
             MGROUP* m = &model_g[model_ng];
             if (end > pn || end <= q) {
@@ -1124,7 +1125,13 @@ static void models_load(const uint8_t* pol, size_t pn, const int16_t* want, int 
             } else if ((pcw >> 4 & 3) == 3) {
                 memcpy(face, last, sizeof face);
             }
-            pic = !(pcw & 8) || tex < 0 ? -1 : dm0f ? (tex == 7 ? T_SFCAP : -2) : tex == 16 ? T_PLATE : tex == 13 ? T_LOGO : -2;
+            pic = !(pcw & 8) || tex < 0 ? -1 : !dm0f ? (tex == 16 ? T_PLATE : tex == 13 ? T_LOGO : -2) : tex == 9 ? T_SFPLATE : -2;
+            part = -1;
+            for (k = 0; dm0f && tex == 7 && k < (int)(sizeof sf_parts / sizeof sf_parts[0]); k++) {
+                if (sf_parts[k].model == want[i]) {
+                    part = k, pic = sf_parts[k].pic;
+                }
+            }
             m->model = (int16_t)(want[i] + (dm0f ? DM0F_MODEL : 0)), m->pic = (int16_t)pic, m->first = (uint16_t)model_nv;
             m->a = tsp >> 20 & 1 ? face[0] : 1.0f, m->r = face[1], m->g = face[2], m->b = face[3];
             while (q + 8 <= end) {
@@ -1169,10 +1176,10 @@ static void models_load(const uint8_t* pol, size_t pn, const int16_t* want, int 
                         const uint8_t* r = pol + t[c];
                         MVTX* d = &model_v[model_nv++];
                         d->x = rdf(r), d->y = rdf(r + 4), d->u = rdf(r + 24), d->v = rdf(r + 28);
-                        if (pic == T_SFCAP) {
+                        if (part >= 0) {
                             /* to the piece's coordinates (mg_model's 1 - v its rows from its top) */
-                            d->u *= 512.0f / SFCAP_W;
-                            d->v = 1.0f - ((float)(SFCAP_Y0 + SFCAP_H) - d->v * 512.0f) / SFCAP_H;
+                            d->u = (d->u * 512.0f - sf_parts[part].x0) / sf_parts[part].w;
+                            d->v = 1.0f - ((float)(sf_parts[part].y0 + sf_parts[part].h) - d->v * 512.0f) / sf_parts[part].h;
                         }
                     }
                 }
@@ -1204,15 +1211,20 @@ static void pics_load(const char* disc, int controls) {
     dm_texture(pol, pn, tex, tn, 13, 0, &pics[T_LOGO]);     /* the MARVEL VS. CAPCOM 2 logo's (DM0C's model 83) */
     dm_texture(pol, pn, tex, tn, 16, 0, &pics[T_PLATE]);   /* the steel of the oval's rim and "Save complete." */
     {
-        static const int16_t dm0c[] = { 81, 82, 83, 127, 128, 317 }, dm0f[] = { 137 };
+        static const int16_t dm0c[] = { 81, 82, 83, 127, 128, 317 }, dm0f[] = { 3, 4, 137, 188 };
+        int k;
         size_t fpn = 0, ftn = 0;
         int own_fpol, own_ftex;
         const uint8_t* fpol = disc_file(disc, buckets, "DM0FPOL.BIN", &fpn, &own_fpol);
         const uint8_t* ftex = disc_file(disc, buckets, "DM0FTEX.BIN", &ftn, &own_ftex);
         model_nv = model_ng = 0;
         models_load(pol, pn, dm0c, 6, 0);
-        dm_texture_part(fpol, fpn, ftex, ftn, 7, 0, SFCAP_Y0, SFCAP_W, SFCAP_H, &pics[T_SFCAP]);
-        models_load(fpol, fpn, dm0f, 1, 1);
+        for (k = 0; k < (int)(sizeof sf_parts / sizeof sf_parts[0]); k++) {
+            dm_texture_part(fpol, fpn, ftex, ftn, 7, sf_parts[k].x0, sf_parts[k].y0, sf_parts[k].w, sf_parts[k].h,
+                            &pics[sf_parts[k].pic]);
+        }
+        dm_texture(fpol, fpn, ftex, ftn, 9, 0, &pics[T_SFPLATE]);     /* the lens's plate: the headline's oval's */
+        models_load(fpol, fpn, dm0f, 4, 1);
         if (own_fpol) free((void*)fpol);
         if (own_ftex) free((void*)ftex);
     }
@@ -2541,21 +2553,13 @@ void mg_wallpaper(void) {
     vignette();
 }
 
-static unsigned mix(unsigned a, unsigned b, float t) {
-    unsigned o = 0;
-    int k;
-    for (k = 0; k < 32; k += 8) {
-        float x = (float)(a >> k & 255) * (1.0f - t) + (float)(b >> k & 255) * t;
-        o |= (unsigned)(x + 0.5f) << k;
-    }
-    return o;
-}
-
 /* a DM0C model (models_load) as the menus' (dm0c_option.c's labels: 27.8 dots a unit at their depth, about the
    screen's middle and 272): turned deg about its place, its faces' colours by tint's; wide, its vertices past 4:3's
    sides pushed out by what the wide screen shows more (OBJ_WIDE_EDGE: the band's ends) */
-void mg_model(int no, float ox, float oy, float deg, unsigned tint, int wide) {
-    const float S = 27.8f, cx = menu_w * 0.5f, cy = 272.0f, ext = menu_w > 720.0f ? (menu_w - 720.0f) * 0.5f : 0.0f;
+/* a model's groups at px, py on the screen (S dots a unit), scaled sx, sy, turned deg; its colours by tint's, its
+   alpha by amul's (the game's fade.trnsl) */
+static void model_draw(int no, float px, float py, float sx, float sy, float deg, unsigned tint, int wide, float amul) {
+    const float S = 27.8f, cx = menu_w * 0.5f, ext = menu_w > 720.0f ? (menu_w - 720.0f) * 0.5f : 0.0f;
     const float r = deg * 3.14159265f / 180.0f, c = __builtin_cosf(r), sn = __builtin_sinf(r);
     const float tr = (tint & 255) / 255.0f, tg = (tint >> 8 & 255) / 255.0f, tb = (tint >> 16 & 255) / 255.0f;
     RD2D_VTX v[240];
@@ -2568,10 +2572,11 @@ void mg_model(int no, float ox, float oy, float deg, unsigned tint, int wide) {
             continue;
         }
         col = RGBA((int)(g->r * tr * 255.0f + 0.5f), (int)(g->g * tg * 255.0f + 0.5f),
-                   (int)(g->b * tb * 255.0f + 0.5f), (int)(g->a * 255.0f + 0.5f));
+                   (int)(g->b * tb * 255.0f + 0.5f), (int)(g->a * amul * 255.0f + 0.5f));
         for (k = 0; k < g->n; k++) {
             const MVTX* m = &model_v[g->first + k];
-            float x = cx + (ox + m->x * c - m->y * sn) * S, y = cy - (oy + m->x * sn + m->y * c) * S;
+            float mx = m->x * sx, my = m->y * sy;
+            float x = px + (mx * c - my * sn) * S, y = py - (mx * sn + my * c) * S;
             if (wide && ext > 0.0f) {
                 x = x < cx - 360.0f ? x - ext : x > cx + 360.0f ? x + ext : x;
             }
@@ -2582,6 +2587,22 @@ void mg_model(int no, float ox, float oy, float deg, unsigned tint, int wide) {
             }
         }
         draw2d(tex_of(g->pic), v, n);
+    }
+}
+
+void mg_model(int no, float ox, float oy, float deg, unsigned tint, int wide) {
+    model_draw(no, menu_w * 0.5f + ox * 27.8f, 272.0f - oy * 27.8f, 1, 1, deg, tint, wide, 1);
+}
+
+/* SECRET FACTOR's item (dm0f_menu.c): its plate (DM0F's model 4, its middle 3) scaled to rx, ry about cx, cy, and
+   when chosen the glow over it (188) at glow's alpha (0 to 1: the game's cos, 9 degrees a frame) */
+void mg_sf_lens(float cx, float cy, float rx, float ry, float glow) {
+    const float sx = rx / (2.79f * 27.8f), sy = ry / (2.07f * 27.8f);
+    const unsigned white = RGBA(255, 255, 255, 255);
+    model_draw(DM0F_MODEL + 3, cx, cy, sx, sy, 0, white, 0, 1);
+    model_draw(DM0F_MODEL + 4, cx, cy, sx, sy, 0, white, 0, 1);
+    if (glow > 0.0f) {
+        model_draw(DM0F_MODEL + 188, cx, cy, sx, sy, 0, white, 0, glow > 0.99f ? 0.99f : glow);
     }
 }
 
@@ -2644,37 +2665,6 @@ void mg_headline(const char* l1, const char* l2, unsigned light, unsigned dark) 
 void mg_footer(unsigned light) {
     mg_model(81, 11.06f, -1.6f, 180, light, 1);
     mg_model(83, 0, 0, 0, RGBA(255, 255, 255, 255), 0);
-}
-
-/* SECRET FACTOR's pieces (secret.c's page; their look measured on the console: the disc's are coloured polygons).
-   A choice's lens: pointed at its ends (y by sin |sin|^0.5), the marble seen through its middle under white at 45%, its
-   rim the space to a lens 7 narrower and 1.5 lower: navy (52, 54, 92), so thick at the ends and a line at the top
-   (white) and the bottom (lavender); the cursor's middle the blinking green (blink_c's alpha), dim: greyer */
-static void lens_point(float cx, float cy, float rx, float ry, float a, float* x, float* y) {
-    float sn = __builtin_sinf(a);
-    *x = cx + rx * __builtin_cosf(a), *y = cy + ry * sn * __builtin_sqrtf(sn < 0 ? -sn : sn);
-}
-
-void mg_lens(float cx, float cy, float rx, float ry, unsigned blink_c, int dim) {
-    enum { SIDES = 48 };
-    RD2D_VTX v[SIDES * 9];
-    const unsigned navy = dim ? RGBA(70, 70, 90, 255) : RGBA(52, 54, 92, 255), top = RGBA(255, 255, 255, 255),
-                   bottom = dim ? RGBA(170, 170, 190, 255) : RGBA(180, 184, 247, 255);
-    const unsigned mid = blink_c >> 24 ? (RGBA(206, 231, 89, 0) | (blink_c & 0xff000000u))
-                                       : RGBA(255, 255, 255, dim ? 80 : 115);
-    int i, n = 0;
-    for (i = 0; i < SIDES; i++) {
-        float a0 = i * 6.2831853f / SIDES, a1 = (i + 1) * 6.2831853f / SIDES, s0 = __builtin_sinf(a0),
-              s1 = __builtin_sinf(a1), ox0, oy0, ox1, oy1, ix0, iy0, ix1, iy1;
-        unsigned c0 = mix(navy, s0 < 0 ? top : bottom, s0 * s0 * s0 * s0),
-                 c1 = mix(navy, s1 < 0 ? top : bottom, s1 * s1 * s1 * s1);
-        lens_point(cx, cy, rx, ry, a0, &ox0, &oy0), lens_point(cx, cy, rx, ry, a1, &ox1, &oy1);
-        lens_point(cx, cy, rx - 7, ry - 1.5f, a0, &ix0, &iy0), lens_point(cx, cy, rx - 7, ry - 1.5f, a1, &ix1, &iy1);
-        put_vtx(&v[n++], cx, cy, 0, 0, mid), put_vtx(&v[n++], ix0, iy0, 0, 0, mid), put_vtx(&v[n++], ix1, iy1, 0, 0, mid);
-        put_vtx(&v[n++], ox0, oy0, 0, 0, c0), put_vtx(&v[n++], ox1, oy1, 0, 0, c1), put_vtx(&v[n++], ix0, iy0, 0, 0, c0);
-        put_vtx(&v[n++], ox1, oy1, 0, 0, c1), put_vtx(&v[n++], ix1, iy1, 0, 0, c1), put_vtx(&v[n++], ix0, iy0, 0, 0, c0);
-    }
-    draw2d(0, v, n);
 }
 
 /* SECRET FACTOR's boxes (measured on the console): a frame of brushed steel thick t, the four bars of the one
@@ -3218,6 +3208,14 @@ float mg_word(const char* s, float x, float cy, float cap, int align, unsigned t
     float w;
     df_space = MENU_SPACE;
     w = disc_text(DF_BOLD, s, x, cy, cap, align, top, bottom, RGBA(0, 0, 0, 255), 3);
+    df_space = 0.0f;
+    return w;
+}
+
+float mg_word_edge(const char* s, float x, float cy, float cap, int align, unsigned top, unsigned bottom, unsigned edge) {
+    float w;
+    df_space = MENU_SPACE;
+    w = disc_text(DF_BOLD, s, x, cy, cap, align, top, bottom, edge, 3);
     df_space = 0.0f;
     return w;
 }

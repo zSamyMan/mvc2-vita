@@ -65,6 +65,8 @@ typedef struct {
     int delay_frames;   /* with DELAY: the frames of delay, 2 to 8, 0 AUTO (from the ping) */
     int fight_time;     /* the TIME LIMIT box (both links; the host's room's): the game's round_time_no, 0 to 3 */
     int fade;           /* black over the menu: 255 to 0 as it opens, back as it closes */
+    int glow;           /* the chosen item's glow's angle (SECRET FACTOR's: 9 degrees a frame, 0 when it moves) */
+    int ret;            /* PG_MAIN: the left column's row the rules' boxes were entered from */
     NR_VIEW view;
 } SHOWN;
 
@@ -443,6 +445,23 @@ static void rule_line(const FRAME* f, const ROW* r, float cy, float sc, int chos
     }
 }
 
+#define SF_CYAN MG_RGBA(153, 255, 238, 255)    /* SECRET FACTOR's items' words (SHOP's), and their edge */
+#define SF_BLUE MG_RGBA(18, 52, 255, 255)
+
+static unsigned dim8(unsigned c) {
+    return MG_RGBA((c & 255) * 4 / 5, (c >> 8 & 255) * 4 / 5, (c >> 16 & 255) * 4 / 5, c >> 24);
+}
+
+/* a lens's word in the disc's letters, its edge coloured; not chosen, all at 0.8 */
+static void sf_word(const char* s, const PLACE* p, unsigned top, unsigned bottom, unsigned edge, int chosen) {
+    if (!chosen) {
+        top = dim8(top), bottom = dim8(bottom), edge = dim8(edge);
+    }
+    if (mg_word_edge(s, p->cx, p->cy, WORD_CAP * p->sc, MG_CENTRE, top, bottom, edge) == 0.0f) {
+        mg_text(s, p->cx, p->cy - MG_GLYPH * p->sc * 0.5f - 1, p->sc, MG_CENTRE, top, bottom, edge, 2.0f, 1);
+    }
+}
+
 static void draw(void) {
     /* the band's colours: VS MODE's word's on the home menu's ring (its green to blue's middle), the dark part's 23
        less each, as OPTION MODE's */
@@ -454,14 +473,17 @@ static void draw(void) {
     int n = rows_of(s, r), i;
     FRAME f;
     unsigned blink;
+    float glow;
     mg_begin();
     menu_w = mg_area_43();
     mg_cursor_at((unsigned)(s->page * 100 + s->row));
-    blink = (mg_blink() & 0x00ffffffu) | ((mg_blink() >> 24) * 3 / 4) << 24;
+    /* the chosen item's glow: the game's cos, its angle stepped a frame on the game's thread (SECRET FACTOR's) */
+    glow = __builtin_cosf((float)s->glow * 3.14159265f / 180.0f) * 0.5f + 0.5f;
+    blink = MG_RGBA(255, 255, 255, (unsigned)(glow * 191.0f + 0.5f));
     mg_wallpaper();
-    if (s->page != PG_LINK && (v->state == NR_DIALOG || v->state == NR_OFF)) {
-        /* connecting: the game's "Save complete." screen, the marble and its window (DM0C's model 317) in the
-           middle, the words on it in the disc's message letters, as big */
+    if (s->page != PG_LINK && (v->state == NR_DIALOG || v->state == NR_OFF || v->state == NR_FAILED)) {
+        /* connecting, or the link failed: the game's "Save complete." screen, the marble and its window (DM0C's
+           model 317) in the middle, the words on it in the disc's message letters, as big */
         mg_model(317, 0, 0, 0, WHITE, 0);
         mg_msg_wrapped(help_of(s, r, n), menu_w * 0.5f, 272, 500, MSG_SCALE, MSG_STEP, MG_CENTRE, INK);
         mg_fade(s->fade);
@@ -537,14 +559,15 @@ static void draw(void) {
             rule_line(&f, &r[i], p.cy, p.sc, chosen, blink);
             continue;
         }
-        mg_lens(p.cx, p.cy, p.rx, LENS_RY, chosen ? blink : 0, r[i].off);
+        /* SECRET FACTOR's item: its plate, the glow over the chosen one; its word at full when chosen, else 0.8 (as
+           dm0f_menu_move); the words SECRET FACTOR's (measured on the console: cyan, a blue edge), BACK's red */
+        mg_sf_lens(p.cx, p.cy, p.rx, LENS_RY, chosen ? glow : 0.0f);
         if (p.kind == K_BACK) {
-            row_word(r[i].label, p.cx, p.cy, p.sc, MG_CENTRE, MG_RGBA(255, 120, 100, 255), MG_RGBA(225, 20, 30, 255));
+            sf_word(r[i].label, &p, MG_RGBA(255, 120, 100, 255), MG_RGBA(225, 20, 30, 255), MG_RGBA(60, 0, 0, 255), chosen);
         } else if (r[i].off) {
-            row_word(r[i].label, p.cx, p.cy, p.sc, MG_CENTRE, MG_RGBA(140, 140, 155, 255), MG_RGBA(100, 100, 115, 255));
+            sf_word(r[i].label, &p, MG_RGBA(140, 140, 155, 255), MG_RGBA(140, 140, 155, 255), MG_RGBA(50, 50, 60, 255), 0);
         } else {
-            /* SECRET FACTOR's words: white to blue */
-            row_word(r[i].label, p.cx, p.cy, p.sc, MG_CENTRE, MG_RGBA(210, 240, 255, 255), MG_RGBA(40, 110, 255, 255));
+            sf_word(r[i].label, &p, SF_CYAN, SF_CYAN, SF_BLUE, chosen);
         }
     }
     mg_fade(s->fade);
@@ -698,6 +721,49 @@ static int back(void) {
     return 0;
 }
 
+/* PG_MAIN's cursor (SECRET FACTOR's way): UP and DOWN along the left column (CREATE A ROOM, JOIN A ROOM, OPTIONS,
+   BACK), RIGHT into the rules' boxes (back to where it came from by O, or UP or DOWN past their ends; LEFT and RIGHT
+   there change a value). 1 when the press was taken */
+static int main_move(const ROW* r, int n, uint32_t press) {
+    int box = r[cur.row].value != NULL, k, first = -1, last = -1;
+    for (k = 0; k < n; k++) {
+        if (r[k].value != NULL) {
+            first = first < 0 ? k : first;
+            last = k;
+        }
+    }
+    if (!box) {
+        if (press & (SCE_CTRL_UP | SCE_CTRL_DOWN)) {
+            int step = press & SCE_CTRL_UP ? n - 1 : 1;
+            k = cur.row;
+            do {
+                k = (k + step) % n;
+            } while (r[k].value != NULL && k != cur.row);
+            cur.row = k;
+            sound(SE_CURSOR);
+            return 1;
+        }
+        if ((press & SCE_CTRL_RIGHT) && first >= 0) {
+            cur.ret = cur.row, cur.row = first;
+            sound(SE_CURSOR);
+            return 1;
+        }
+        return 0;
+    }
+    if ((press & SCE_CTRL_CIRCLE) || ((press & SCE_CTRL_UP) && cur.row == first) ||
+        ((press & SCE_CTRL_DOWN) && cur.row == last)) {
+        cur.row = cur.ret < n && r[cur.ret].value == NULL ? cur.ret : 0;
+        sound(press & SCE_CTRL_CIRCLE ? SE_CANCEL : SE_CURSOR);
+        return 1;
+    }
+    if (press & (SCE_CTRL_UP | SCE_CTRL_DOWN)) {
+        cur.row += press & SCE_CTRL_UP ? -1 : 1;
+        sound(SE_CURSOR);
+        return 1;
+    }
+    return 0;   /* RIGHT on a value: the value's change */
+}
+
 /* LOCAL taken (a PS TV's): the game's own Versus next, its menu not opened again for it (host_net.c) */
 static int local_chosen;
 static int options_chosen;      /* OPTIONS taken: OPTION MODE next, decided without its buttons (host_net.c) */
@@ -726,7 +792,7 @@ int vita_net_wanted(void) {
 int vita_net_rooms(void (*sound_fn)(unsigned char)) {
     uint32_t prev, repeat_at = 0;
     unsigned frames = 0, held_told = 0;
-    int finished = 0, was_room = 0;
+    int finished = 0, was_room = 0, glow_row = -1, glow_page = -1;
     uint64_t t_top = 0, t_vbl = 0, t_snd = 0;
     se = sound_fn;
     host_log("net: the rooms' menu");
@@ -804,6 +870,9 @@ int vita_net_rooms(void (*sound_fn)(unsigned char)) {
         if (cur.row >= n) {
             cur.row = n > 0 ? n - 1 : 0;
         }
+        /* the glow: from whole again when the cursor moves, else 9 degrees on (dm0f_menu_glow) */
+        cur.glow = cur.row != glow_row || cur.page != glow_page ? 0 : (cur.glow + 9) % 360;
+        glow_row = cur.row, glow_page = cur.page;
         if (finished) {
         } else if (cur.view.state != NR_DIALOG || cur.page == PG_LINK) {
             if (mg_tapped(&tx, &ty)) {
@@ -824,6 +893,10 @@ int vita_net_rooms(void (*sound_fn)(unsigned char)) {
                 }
             }
             if (finished) {
+            } else if (cur.page == PG_MAIN && cur.view.state != NR_FAILED && n > 1 &&
+                       (press & (SCE_CTRL_UP | SCE_CTRL_DOWN | SCE_CTRL_RIGHT | SCE_CTRL_CIRCLE)) &&
+                       main_move(r, n, press)) {
+                /* the left column (CREATE A ROOM, JOIN A ROOM, OPTIONS, BACK) and, RIGHT from it, the rules */
             } else if ((press & SCE_CTRL_UP) && n > 1) {
                 cur.row = (cur.row + n - 1) % n;
                 sound(SE_CURSOR);
