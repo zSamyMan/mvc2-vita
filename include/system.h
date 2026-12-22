@@ -367,7 +367,8 @@ typedef struct PAUSE_WORK {
 	Sint8	config_on;	/* 019: the button config is up */
 	Sint8	config_open;	/* 01a: and its window is open */
 	Sint8	stop_keep;	/* 01b: vs_sys_work's game_stop, kept while the training menu is up */
-	Uint8	unk_1c[0x20 - 0x1c];
+	Uint8	hold_cnt[2];	/* 01c: the port's: each side's frames of start held (pl_sw.c's Hold Start to Pause); the disc's spare */
+	Uint8	unk_1e[0x20 - 0x1e];
 } PAUSE_WORK;
 extern void pause_ck( void );	/* a side's start button, or its pad pulled out, holds the fight */
 extern void pause_main( void );	/* the pause's menus, each frame the fight is held */

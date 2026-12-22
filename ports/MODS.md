@@ -358,11 +358,15 @@ The two packs in `Downloads/STAGE_MUSIC` (1ST_READs patched by the tool) read wo
   (`ports/port/game/training_glue.c`): H the damage taken, T the combo's, D the stun count, "UK P" the other's
   jump attack counts, FS when flying. y from the port's damage line (+26). START+LK on side 1 sets the other's
   jump_atk_cnt to 0xFF, as the mod.
-- **Glitch fixes**, each its own line on VITA CONFIG.'s second page (GUILE HYPER, GAMBIT STRIKE, JUGGERNAUT GLOW; env
+- **Glitch fixes**, each its own line on VITA CONFIG.'s second page (GUILE HYPER, GAMBIT STRIKE, JUGGERNAUT FLASHING, descriptions the user's words; env
   `GLITCH_GUILE`, `GLITCH_GAMBIT`, `GLITCH_JUGGERNAUT`, ON unless OFF, an older `GLITCH_MODS` read for the three;
   always ON in a net session so both play the same; `glitch_mod(GLITCH_*)` in mods_hooks.h). The page's arrow row
   (PAGE 2 / PAGE 1, X or LEFT/RIGHT) under the lines; the first page's five keep its scale (heights() from them only).
-  A piece's `type` is a Uint8: the rows' own pieces are 0x80 | row. Guile's unison keeps no `atck_level = 1` (s_pl02.c), Gambit's strike_wall reads the computer's
+  A piece's `type` is a Uint8: the rows' own pieces are 0x80 | row. R goes to page 2 and L to page 1 (the console's
+  own shoulders, `vita_setup_shoulder`; the test scripts' `M ms 0200`/`0100`). Page 2 shows the card window's box
+  (DM0C model 317, as OPTION's "Saving"/"Save complete", at depth 0: its points hold their own) right of the lines with
+  the cursor's line's description in the Dreamcast's letters (S24RM04, GI_CAPTION with a width: arg >> 8, 8 dots).
+  MODS changed: "Restart needed!" right of its values. Guile's unison keeps no `atck_level = 1` (s_pl02.c), Gambit's strike_wall reads the computer's
   switches for a human too (s_pl28.c), Juggernaut's power-up that a hit cancelled comes back (`pw_lost`, s_pl29.c,
   its flag in `LW->unk_03` per player, the mod's one global byte).
 - **B.Wolverine's face and select pictures**: data only, `ux0:data/mvc_2/always/` (`PLxx_FAC.BIN`, `SELTEX.BIN`),
@@ -381,4 +385,8 @@ The two packs in `Downloads/STAGE_MUSIC` (1ST_READs patched by the tool) read wo
   - the fight parts' comparison (trophies) stops at a looks' part put after them, so the pack counts as looks only.
 - The console's PL16_DAT.BIN (the disc's with one byte of part 3 changed) merged with the pack's palettes before it was
   replaced (its old copy in Downloads/PSVITA/mods-backup).
+- **Hold Start to Pause** (the MOD TOOL's, `MVC2_MODS_2026-12-21 (1).zip`: a jump from pause_sw_ck at 0x8C036D78 to
+  new code at 0x8C140780): always in a session between two consoles, never offline. `hold_start()` in pl_sw.c: START
+  held alone (no button) more than 40 frames pauses, a tap doesn't; START pressed in one's own pause ends it at once.
+  Its count per side in PAUSE_WORK's spare bytes (`hold_cnt`, 0x1C: the game's memory, so rollbacks keep it).
 - Left out: the 12-18 pack's Custom Ratio.

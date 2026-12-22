@@ -2620,10 +2620,11 @@ void mg_game_item(const RD_GAME_ITEM* it, float x, float y, float h) {
                   with_alpha(RGBA(0, 0, 0, 255), a), 0);
         break;
     }
-    case RD_GI_CAPTION: {   /* VITA CONFIG.'s line's help (arg: its line << 4 | its value), wrapped from x (its left) in
-                               410 of the game's dots (clear of the logo), from y (its top) down, h a line */
-        const char* help = vita_setup_help(it->arg >> 4, it->arg & 15);
-        float sc = h / GLYPH, width = 410.0f * h / it->h;
+    case RD_GI_CAPTION: {   /* VITA CONFIG.'s line's help (arg: its width in 8 game dots << 8 (0: 410, clear of the
+                               logo) | its line << 4 | its value), wrapped from x (its left), from y (its top) down, h a
+                               line; the Dreamcast's own letters (S24RM04), as the card window's messages */
+        const char* help = vita_setup_help(it->arg >> 4 & 15, it->arg & 15);
+        float sc = h / GLYPH, width = (it->arg >> 8 ? (float)(it->arg >> 8) * 8.0f : 410.0f) * h / it->h;
         text_wrapped(help, (float)(int)x, (float)(int)y, width, sc, (float)(int)(h * 1.15f + 0.5f),
                      with_alpha(RGBA(255, 255, 255, 255), a), with_alpha(RGBA(20, 0, 30, 230), a), 1.0f);
         break;
@@ -2780,7 +2781,7 @@ void vita_display_save(void) {
 
 enum { S_SECRET, S_PRESET, S_DEBUG, S_MODS, S_REMATCH, S_GUILE, S_GAMBIT, S_JUGGERNAUT, SETUP_LINES };
 static const char* const setup_label[SETUP_LINES] = { "SECRET FACTOR", "PRESET", "DEBUG OPTIONS", "MODS", "REMATCH",
-                                                      "GUILE HYPER", "GAMBIT STRIKE", "JUGGERNAUT GLOW" };
+                                                      "GUILE HYPER", "GAMBIT STRIKE", "JUGGERNAUT FLASHING" };
 static const int setup_option[SETUP_LINES] = { O_SECRET, O_PRESET, O_DEBUG, -1, -1, -1, -1, -1 };
 static const char* const mods_names[2] = { "OFF", "ON" };
 static const char* const mods_help[2] = {
@@ -2789,11 +2790,11 @@ static const char* const mods_help[2] = {
 static const char* const rematch_help[2] = {
     "VERSUS as on the disc: back to the select after each match, the loser's wins back to 0.",
     "After a VERSUS match each side picks KEEP TEAM or CHANGE TEAM, and the wins add up. Online too, when both have it." };
-static const char* const glitch_help[GLITCHES][2] = {
-    { "Guile's team hyper as on the disc.", "Guile's team hyper glitch as in the arcade. Always on online." },
-    { "Gambit's Cajun Strike as on the disc, its glitch kept.", "Gambit's Cajun Strike glitch gone. Always on online." },
-    { "Juggernaut's power-up glow as on the disc.",
-      "Juggernaut's power-up glow fixed: a hit no longer takes it away. Always on online." } };
+/* what each glitch mod does (the second page's box, whatever its value) */
+static const char* const glitch_help[GLITCHES] = {
+    "Restores the arcade's Guile glitch, his team hyper keeps the strength of the attack it came from.",
+    "Fixes Cajun Strike glitch, off the wall, the strike reads the stick and buttons as they are.",
+    "Fixes a bug where the power-up flashing would turn off even if it was still on, also works with the glitch" };
 static int setup_mods, setup_rematch, setup_glitch[GLITCHES], setup_scheme_was, setup_stick_was, setup_changed;
 
 /* a glitch mod's line: its GLITCH_* (-1 none) */
@@ -2841,8 +2842,11 @@ int vita_setup_fixed(int line) {
 
 /* the help under the page: the cursor's line's value's (5 DEFAULT SETTINGS, 6 EXIT) */
 const char* vita_setup_help(int line, int value) {
-    if (line == 15) {   /* the notice under EXIT: MODS changed */
-        return "MODS take effect the next time the game is started.";
+    if (line == 15) {   /* the notice by MODS' values: MODS changed */
+        return "Restart needed!";
+    }
+    if (line == 14) {   /* the arrow's row */
+        return "The other page: X here, or L and R anywhere on the page.";
     }
     if (line == SETUP_LINES) {
         return "SECRET FACTOR, PRESET, DEBUG OPTIONS, MODS, REMATCH and the glitch mods back to how they first were.";
@@ -2855,7 +2859,7 @@ const char* vita_setup_help(int line, int value) {
     }
     return line == S_MODS      ? mods_help[value]
            : line == S_REMATCH ? rematch_help[value]
-           : glitch_line(line) >= 0 ? glitch_help[glitch_line(line)][value]
+           : glitch_line(line) >= 0 ? glitch_help[glitch_line(line)]
                                : options[setup_option[line]].help[value];
 }
 
@@ -2873,6 +2877,18 @@ void vita_setup_set(int line, int value) {
         m.value[setup_option[line]] = value;
     }
     setup_changed = 1;
+}
+
+/* the shoulder buttons pressed since the last frame: -1 L (the first page), 1 R (the second), 0 neither; the console's
+   own (the game's L and R may be its assists) */
+int vita_setup_shoulder(void) {
+    static uint32_t held;
+    uint32_t now = buttons(), on = now & ~held;
+    held = now;
+    if (on & (SCE_CTRL_LTRIGGER | SCE_CTRL_L1)) {
+        return -1;
+    }
+    return on & (SCE_CTRL_RTRIGGER | SCE_CTRL_R1) ? 1 : 0;
 }
 
 /* the page opened: the settings as env.txt has them (font for the words' widths loaded by OPTION's menu) */

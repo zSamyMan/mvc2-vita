@@ -8,8 +8,10 @@
  * the disc's font and colours, as large as GAME OPTION's; drawn on the game's frame, so under the DISPLAY FILTERS as
  * the game is.
  *
- * Two pages: the first GAME SETUP's five, the second the MOD TOOL's glitch mods, each its line; under the lines an
- * arrow to the other page (X, LEFT or RIGHT on it), then DEFAULT SETTINGS and EXIT on both.
+ * Two pages: the first GAME SETUP's five, the second the MOD TOOL's glitch mods, each its line, and right of them the
+ * card window's box (the disc's, as its "Saving" message) saying what the cursor's line does; under the lines an arrow
+ * to the other page (X, LEFT or RIGHT on it; R the second page and L the first from anywhere), then DEFAULT SETTINGS and
+ * EXIT on both. MODS changed: "Restart needed!" by its values.
  *
  * UP and DOWN choose a line, LEFT and RIGHT its value; X on DEFAULT SETTINGS sets them as a first start has them; X on
  * EXIT, or O, back to OPTION's menu, what changed set at once and env.txt written (config_menu.c's vita_setup_*).
@@ -42,6 +44,7 @@ void vita_setup_default( void ) ;
 void vita_setup_close( void ) ;
 float vita_word_width( const char *s, float height ) ;
 float vita_value_width( const char *s, float height ) ;
+int vita_setup_shoulder( void ) ;
 #include "mods_hooks.h"	/* MODS as the game started */
 #pragma weak rd_vgl_game_item
 #pragma weak vita_setup_lines
@@ -56,6 +59,7 @@ float vita_value_width( const char *s, float height ) ;
 #pragma weak vita_setup_close
 #pragma weak vita_word_width
 #pragma weak vita_value_width
+#pragma weak vita_setup_shoulder
 
 extern int decide_ck( void ) ;							/* src/dc/home_menu.c */
 extern int cancel_ck( void ) ;
@@ -84,9 +88,18 @@ extern PLAYER_WORK *headline_sub_set( int no ) ;
 #define BOX_RIGHT	11.6f		/* the boxes' last cap clear of a 4:3 screen's right edge (13) */
 #define ARROW_X		3.3f		/* the page's arrow from its pill's middle */
 #define ARROW_H		0.9f		/* its height */
+#define NOTE_OBJ	317			/* the second page's box: the card window's (dm0c_vm_win.c's), its words the Dreamcast's */
+#define NOTE_X0		3.9f		/* its left, right, top and bottom (the page's units) */
+#define NOTE_X1		13.1f
+#define NOTE_Y0		4.3f
+#define NOTE_Y1		-2.2f
+#define NOTE_W		19.0f		/* the model's own width and height at scale 1 */
+#define NOTE_H		8.4f
+#define NOTE_TEXT	0.55f		/* its words' line */
+#define HELP_ARROW	14			/* GI_CAPTION's line for the arrow's row (vita_setup_help's) */
 
 /* a piece's kind (the work's sub_no) */
-enum { V_CTRL, V_PILL, V_BOX, V_MARK, V_CURSOR, V_ITEM } ;
+enum { V_CTRL, V_PILL, V_BOX, V_MARK, V_CURSOR, V_ITEM, V_NOTE } ;
 /* the page's steps (Sys->routine_2) */
 enum { P_START, P_FADE_IN, P_SELECT, P_LEAVE } ;
 
@@ -284,6 +297,9 @@ static void v_move( PLAYER_WORK *w )
 		/* the disc's: the cursor's line bright, the others 0.7; a greyed line darker */
 		tint( w, w->type < ITEM && fixed( w->type ) ? 0.45f : on ? 1.0f : 0.7f ) ;
 		break ;
+	case V_NOTE :
+		tint( w, 1.0f ) ;
+		break ;
 	case V_MARK :
 		/* under the chosen value: blinking on the cursor's line, else 0.7 */
 		line_at( w->type, &l ) ;
@@ -374,8 +390,21 @@ static void v_ctrl( void )
 		item( GI_ARROW, lit_on( ITEM | L_ARROW ) | ( cur_page() ? 0 : 2 ) | 16 << 2, "", line_x( L_ARROW ) + ARROW_X,
 			  line_y( L_ARROW ), ARROW_H, a ) ;
 	}
-	/* MODS changed: it takes effect at the next start, said under EXIT, left of the logo */
-	if( vita_setup_get( S_MODS ) != mods_on() ) item( GI_CAPTION, NOTICE << 4, "", PILL_LEFT, line_y( L_EXIT ) - 1.0f, 0.62f, a ) ;
+	/* MODS changed: it takes effect at the next start, said by its values */
+	if( !cur_page() && vita_setup_get( S_MODS ) != mods_on() ){
+		LINE_AT l ;
+
+		line_at( S_MODS, &l ) ;
+		item( GI_CAPTION, 40 << 8 | NOTICE << 4, "", l.x1 + 0.5f, line_y( line_row( S_MODS ) ) + 0.36f, 0.62f, a ) ;
+	}
+	/* the second page's box: what the cursor's line does (or its row's: the arrow, DEFAULT SETTINGS, EXIT) */
+	if( cur_page() ){
+		int row = cur_row(), help = row < L_ARROW ? row_line( 1, row ) : row == L_ARROW ? HELP_ARROW : LINES + row - L_DEFAULT ;
+		int width = ( int )( ( NOTE_X1 - NOTE_X0 - 1.4f ) * DOTS / 8.0f ) ;
+
+		if( help >= 0 ) item( GI_CAPTION, width << 8 | help << 4 | ( help < LINES ? vita_setup_get( help ) : 0 ), "",
+							   NOTE_X0 + 0.7f, NOTE_Y0 - 0.6f, NOTE_TEXT, a ) ;
+	}
 }
 
 /****************************************************************/
@@ -432,6 +461,10 @@ static void page_set( void )
 		box_set( line, l.x0, l.x1, y, Z_PAGE ) ;
 		v_work( V_MARK, line, 120, l.wx[0], y, Z_PAGE + 0.01f, 1.0f, 1.0f ) ;
 	}
+	/* the second page's box (a work of its first line's, shown with it); the model's own depth in its points, as the
+	   card window's (put at 0) */
+	v_work( V_NOTE, PAGE_LINES, NOTE_OBJ, ( NOTE_X0 + NOTE_X1 ) * 0.5f, ( NOTE_Y0 + NOTE_Y1 ) * 0.5f, 0.0f,
+			( NOTE_X1 - NOTE_X0 ) / NOTE_W, ( NOTE_Y0 - NOTE_Y1 ) / NOTE_H ) ;
 	/* the row to the other page: a pill as a line's (its arrow the port's, v_ctrl) */
 	v_work( V_ITEM, ITEM | L_ARROW, 87, line_x( L_ARROW ), line_y( L_ARROW ), Z_PAGE - 0.01f, 1.0f, 1.0f ) ;
 	v_work( V_ITEM, ITEM | L_ARROW, 86, line_x( L_ARROW ), line_y( L_ARROW ), Z_PAGE, 1.0f, 1.0f ) ;
@@ -475,6 +508,19 @@ void host_vitacfg_move( OPTION_WORK *ow )
 		if( !fade_cnt() ) Sys->routine_2 ++ ;
 		break ;
 	case P_SELECT :
+		/* R the second page, L the first, the cursor on the same row (a line the page hasn't: its last) */
+		{
+			int sh = vita_setup_shoulder ? vita_setup_shoulder() : 0, page = sh > 0 ;
+
+			if( sh && page != cur_page() ){
+				int row = cur_row() ;
+
+				while( row < L_ARROW && row > 0 && row_line( page, row ) < 0 ) row -- ;
+				na_req( 2 ) ;
+				Sys->timer0 = page << 4 | row ;
+				break ;
+			}
+		}
 		if( cancel_ck() ){
 			leave() ;
 		} else if( ( sw & KEY_LEVER ) == KEY_UP || ( sw & KEY_LEVER ) == KEY_DOWN ){

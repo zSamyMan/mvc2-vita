@@ -2,6 +2,7 @@
    pause, the button config and the training mode's menu. */
 #include "player.h"
 #include "touch_hooks.h"	/* the port's: the touch screen's taps on the menus */
+#include "net_hooks.h"	/* the port's: Hold Start to Pause in a session between two consoles */
 #ifdef TARGET_DC
 #include "shinobi.h"
 #include "adx.h"
@@ -200,6 +201,36 @@ void adx_pause( int flag )
 	ADXT_Pause( adxt, flag ) ;
 }
 
+#ifdef HOST_PORT
+/*==============================================================*/
+/*			The MOD TOOL's Hold Start to Pause (paxtez), as		*/
+/*			its patch of pause_sw_ck: start held alone more		*/
+/*			than 40 frames pauses, a tap no longer does; a		*/
+/*			press ends the side's own pause at once. Its		*/
+/*			count each side's frames, in the pause's spare		*/
+/*			bytes (the game's memory: a rollback keeps it)		*/
+/*==============================================================*/
+static void hold_start( PAUSE_WORK *w, int side, SW_WORK *sw )
+{
+	Uint8 *cnt = &w->hold_cnt[side] ;
+
+	if( sw->now & KEY_START ){
+		if( w->pause_flag & ( side + 1 ) ){
+			if( w->config_flag ) return ;
+			if( sw->on & KEY_START ){
+				w->req[side] = 0 ;
+				return ;
+			}
+		}
+		if( w->req[1 - side] == 2 ) return ;
+		if( !( sw->now & KEY_BUTTON ) && ++ *cnt <= 40 ) return ;
+	}
+	/* let go, a button with it, or held long enough */
+	if( *cnt > 40 ) w->req[side] = 2 ;
+	*cnt = 0 ;
+}
+#endif
+
 /*==============================================================*/
 /*			What a side asks of the pause: its start button		*/
 /*			opens and ends it, and so does its pad pulled out	*/
@@ -220,6 +251,13 @@ static void pause_sw_ck( PAUSE_WORK *w, int side )
 		} else {
 			sw = &sw_work[side] ;
 			if( ( sw->now & ( KEY_START | KEY_ATCK ) ) == ( KEY_START | KEY_ATCK ) ) return ;	/* the reset keys */
+#ifdef HOST_PORT
+			/* a session between two consoles: Hold Start to Pause, always */
+			if( host_net_session() ){
+				hold_start( w, side, sw ) ;
+				return ;
+			}
+#endif
 			if( sw->on & KEY_START ){
 				if( w->pause_flag & ( side + 1 ) ){
 					if( w->config_flag ) return ;
