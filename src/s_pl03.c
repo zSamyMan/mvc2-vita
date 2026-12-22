@@ -3,6 +3,7 @@
 #include "player.h"
 #include "pl_char.h"
 #include "pl_color.h"
+#include "pal16.h"	/* the port's: the MOD TOOL's expanded palettes */
 #include "pl03_def.h"
 
 void pl03_main( PLAYER_WORK *pl_w );
@@ -1156,7 +1157,7 @@ static void appear_init( PLAYER_WORK *pl_w )
 	pl_w->routine_2 ++ ;
 	pl_w->disp_flag = 1 ;
 	pls03_03_set( pl_w, 0 ) ;
-	ef_color_set( pl_w, 2, appear_color[pl_w->pl_color], 1 ) ;
+	ef_color_set( pl_w, 2, ( PAL16 ? pl_w->pl_color * 9 + 96 : appear_color[pl_w->pl_color] ), 1 ) ;
 	pl_char_set( pl_w, Char_Appear, 0 ) ;
 }
 
@@ -1178,9 +1179,9 @@ static void appear_change( PLAYER_WORK *pl_w )
 	pl_char_move( pl_w ) ;
 	if( pl_w->cg_prm ){
 		pl_w->cg_prm = 0 ;
-		ef_color_set( pl_w, 0, appear_color[pl_w->pl_color] + pl_w->cg_flag1, 1 ) ;
+		ef_color_set( pl_w, 0, ( PAL16 ? pl_w->pl_color * 9 + 96 : appear_color[pl_w->pl_color] ) + pl_w->cg_flag1, 1 ) ;
 		if( !pl_w->timer0-- ){
-			ef_color_set( pl_w, 0, appear_color[pl_w->pl_color] + 4, 1 ) ;
+			ef_color_set( pl_w, 0, ( PAL16 ? pl_w->pl_color * 9 + 96 : appear_color[pl_w->pl_color] ) + 4, 1 ) ;
 			pl_w->routine_2 ++ ;
 			pl_char_set( pl_w, Char_Appear, 2 ) ;
 		}
@@ -1197,7 +1198,7 @@ static void appear_end( PLAYER_WORK *pl_w )
 	}
 	if( pl_w->cg_prm ){
 		if( pl_w->cg_prm == 96 ) pl_color_set( pl_w, PC_DEFAULT ) ;
-		else ef_color_set( pl_w, 0, appear_color[pl_w->pl_color] + pl_w->cg_prm, 1 ) ;
+		else ef_color_set( pl_w, 0, ( PAL16 ? pl_w->pl_color * 9 + 96 : appear_color[pl_w->pl_color] ) + pl_w->cg_prm, 1 ) ;
 		pl_w->cg_prm = 0 ;
 	}
 }
@@ -1338,7 +1339,7 @@ static void win_change_move( PLAYER_WORK *pl_w )
 	pl_w->win_wait = 0xff ;
 	pl_win_end_ck( pl_w ) ;
 	pl_char_move( pl_w ) ;
-	if( pl_w->cg_type ) ef_color_set( pl_w, 0, win_color[pl_w->pl_color], 1 ) ;
+	if( pl_w->cg_type ) ef_color_set( pl_w, 0, ( PAL16 ? pl_w->pl_color + 240 : win_color[pl_w->pl_color] ), 1 ) ;
 }
 
 /*==============================================================*/
@@ -1898,7 +1899,7 @@ static void shower_pose( PLAYER_WORK *pl_w )
 	pl_w->hyper_bg_tm = 5 ;
 	lw->col_timer = 6 ;
 	pl_char_move( pl_w ) ;
-	if( pl_w->cg_flag1 ) ef_color_set( pl_w, 2, sp_color[pl_w->pl_color] + pl_w->cg_prm, 1 ) ;
+	if( pl_w->cg_flag1 ) ef_color_set( pl_w, 2, ( PAL16 ? pl_w->pl_color * 3 + 48 : sp_color[pl_w->pl_color] ) + pl_w->cg_prm, 1 ) ;
 	if( pl_w->timer0 ){
 		pl_w->timer0 -- ;
 		return ;
@@ -1991,7 +1992,7 @@ static void chouhatsu_init( PLAYER_WORK *pl_w )
 	pl_w->acc.y = 0.0f ;
 	pl_w->spd.y = 2.142857f ;
 	pl_w->acc.y = -0.06696428f ;
-	ef_color_set( pl_w, 0, win_color[pl_w->pl_color], 1 ) ;
+	ef_color_set( pl_w, 0, ( PAL16 ? pl_w->pl_color + 240 : win_color[pl_w->pl_color] ), 1 ) ;
 	pl_char_set( pl_w, Char_Extra, 5 ) ;
 }
 

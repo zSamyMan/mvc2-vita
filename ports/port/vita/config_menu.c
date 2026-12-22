@@ -28,6 +28,7 @@
 #include <psp2/io/fcntl.h>
 
 #include "naomi_host.h"
+#include "mods_hooks.h"   /* the glitch mods' GLITCH_* */
 #include "rd_vgl.h"
 #include "vita_sys.h"
 
@@ -182,7 +183,8 @@ static void from_env(void) {
 static const char* const managed[] = { "ASPECT_RATIO", "BORDERS", "CONTROL_SCHEME", "RIGHT_STICK",
                                        "SECRET_FACTOR", "PRESET", "DEBUG_OPTIONS", "CONFIG_MENU",
                                        "CRT_FILTER", "CONTROL_SCHEME2", "BUTTON_MAP", "BUTTON_MAP2", "MODS",
-                                       "REMATCH" };
+                                       "REMATCH", "GLITCH_GUILE", "GLITCH_GAMBIT", "GLITCH_JUGGERNAUT",
+                                       "GLITCH_MODS" };   /* the last an older env.txt's: the three's from then */
 #define WRITTEN ((int)(sizeof managed / sizeof managed[0]))
 
 /* the other lines read once (only this writes the file), the new text written on the card writer's thread: the
@@ -195,7 +197,7 @@ void vita_env_rewrite(void) {
     static char text[32 * 160 + WRITTEN * 48];
     int i;
     size_t used = 0;
-    char told[320];
+    char told[480];
     if (nkept < 0) {
         /* the test runs' MVC2_ lines, as env.txt had them at the start (vita_sys.c): not read again from the card, on
            the game's thread (a slow card held it there as the page closed) */
@@ -2773,11 +2775,13 @@ void vita_display_save(void) {
 
 /* ---- OPTION's VITA CONFIG. page (game/vitacfg_glue.c): GAME SETUP's settings that no other page of the game has,
    in GAME OPTION's look: SECRET FACTOR, PRESET, DEBUG OPTIONS, MODS (ux0:data/mvc_2/mods, read from the next start:
-   dc_mods.c) and REMATCH (VERSUS', at once). Chosen on the page, set all at once as it closes, env.txt written then */
+   dc_mods.c), REMATCH (VERSUS', at once) and, on its second page, the MOD TOOL's glitch mods each on its line (at
+   once). Chosen on the page, set all at once as it closes, env.txt written then */
 
-enum { S_SECRET, S_PRESET, S_DEBUG, S_MODS, S_REMATCH, SETUP_LINES };
-static const char* const setup_label[SETUP_LINES] = { "SECRET FACTOR", "PRESET", "DEBUG OPTIONS", "MODS", "REMATCH" };
-static const int setup_option[SETUP_LINES] = { O_SECRET, O_PRESET, O_DEBUG, -1, -1 };
+enum { S_SECRET, S_PRESET, S_DEBUG, S_MODS, S_REMATCH, S_GUILE, S_GAMBIT, S_JUGGERNAUT, SETUP_LINES };
+static const char* const setup_label[SETUP_LINES] = { "SECRET FACTOR", "PRESET", "DEBUG OPTIONS", "MODS", "REMATCH",
+                                                      "GUILE HYPER", "GAMBIT STRIKE", "JUGGERNAUT GLOW" };
+static const int setup_option[SETUP_LINES] = { O_SECRET, O_PRESET, O_DEBUG, -1, -1, -1, -1, -1 };
 static const char* const mods_names[2] = { "OFF", "ON" };
 static const char* const mods_help[2] = {
     "The game as it is on the disc: nothing read from ux0:/data/mvc_2/mods.",
@@ -2785,11 +2789,21 @@ static const char* const mods_help[2] = {
 static const char* const rematch_help[2] = {
     "VERSUS as on the disc: back to the select after each match, the loser's wins back to 0.",
     "After a VERSUS match each side picks KEEP TEAM or CHANGE TEAM, and the wins add up. Online too, when both have it." };
-static int setup_mods, setup_rematch, setup_scheme_was, setup_stick_was, setup_changed;
+static const char* const glitch_help[GLITCHES][2] = {
+    { "Guile's team hyper as on the disc.", "Guile's team hyper glitch as in the arcade. Always on online." },
+    { "Gambit's Cajun Strike as on the disc, its glitch kept.", "Gambit's Cajun Strike glitch gone. Always on online." },
+    { "Juggernaut's power-up glow as on the disc.",
+      "Juggernaut's power-up glow fixed: a hit no longer takes it away. Always on online." } };
+static int setup_mods, setup_rematch, setup_glitch[GLITCHES], setup_scheme_was, setup_stick_was, setup_changed;
 
-/* MODS and REMATCH: an ON / OFF of the port's own */
+/* a glitch mod's line: its GLITCH_* (-1 none) */
+static int glitch_line(int line) {
+    return line >= S_GUILE && line <= S_JUGGERNAUT ? line - S_GUILE : -1;
+}
+
+/* MODS, REMATCH and the glitch mods: an ON / OFF of the port's own */
 static int own_line(int line) {
-    return line == S_MODS || line == S_REMATCH;
+    return line == S_MODS || line == S_REMATCH || glitch_line(line) >= 0;
 }
 
 int vita_setup_lines(void) {
@@ -2807,6 +2821,7 @@ int vita_setup_count(int line) {
 int vita_setup_get(int line) {
     return line == S_MODS      ? setup_mods
            : line == S_REMATCH ? setup_rematch
+           : glitch_line(line) >= 0 ? setup_glitch[glitch_line(line)]
            : line >= 0 && line < SETUP_LINES ? m.value[setup_option[line]]
                                              : 0;
 }
@@ -2830,7 +2845,7 @@ const char* vita_setup_help(int line, int value) {
         return "MODS take effect the next time the game is started.";
     }
     if (line == SETUP_LINES) {
-        return "SECRET FACTOR, PRESET, DEBUG OPTIONS, MODS and REMATCH back to how they first were.";
+        return "SECRET FACTOR, PRESET, DEBUG OPTIONS, MODS, REMATCH and the glitch mods back to how they first were.";
     }
     if (line > SETUP_LINES) {
         return "Back to OPTION MODE: these settings set and kept in env.txt.";
@@ -2840,6 +2855,7 @@ const char* vita_setup_help(int line, int value) {
     }
     return line == S_MODS      ? mods_help[value]
            : line == S_REMATCH ? rematch_help[value]
+           : glitch_line(line) >= 0 ? glitch_help[glitch_line(line)][value]
                                : options[setup_option[line]].help[value];
 }
 
@@ -2851,6 +2867,8 @@ void vita_setup_set(int line, int value) {
         setup_mods = value;
     } else if (line == S_REMATCH) {
         setup_rematch = value;
+    } else if (glitch_line(line) >= 0) {
+        setup_glitch[glitch_line(line)] = value;
     } else {
         m.value[setup_option[line]] = value;
     }
@@ -2864,6 +2882,9 @@ void vita_setup_open(void) {
     setup_mods = v != NULL && strcasecmp(v, "ON") == 0;
     v = getenv("REMATCH");
     setup_rematch = v == NULL || strcasecmp(v, "OFF") != 0;    /* ON by default */
+    for (int i = 0; i < GLITCHES; i++) {
+        setup_glitch[i] = dc_glitch_env(i);     /* ON by default */
+    }
     setup_scheme_was = m.scheme, setup_stick_was = m.value[O_STICK];
     setup_changed = 0;
     title_load_start();     /* the headline's letters (begun with OPTION's menu: ready by now) */
@@ -2877,6 +2898,9 @@ void vita_setup_default(void) {
     vita_setup_set(S_DEBUG, 0);
     vita_setup_set(S_MODS, 0);
     vita_setup_set(S_REMATCH, 1);
+    vita_setup_set(S_GUILE, 1);
+    vita_setup_set(S_GAMBIT, 1);
+    vita_setup_set(S_JUGGERNAUT, 1);
 }
 
 /* the page closed: what changed set at once, as the settings menu's START does, and env.txt written */
@@ -2890,6 +2914,11 @@ void vita_setup_close(void) {
     setenv("MODS", setup_mods ? "ON" : "OFF", 1);
     setenv("REMATCH", setup_rematch ? "ON" : "OFF", 1);
     dc_rematch_set(setup_rematch);
+    for (int i = 0; i < GLITCHES; i++) {
+        setenv(dc_glitch_name(i), setup_glitch[i] ? "ON" : "OFF", 1);
+        dc_glitch_set(i, setup_glitch[i]);
+    }
+    unsetenv("GLITCH_MODS");
     controls_after(setup_scheme_was, setup_stick_was);
     vita_clocks_apply();
     vita_debug_set(m.value[O_DEBUG]);
@@ -2897,8 +2926,10 @@ void vita_setup_close(void) {
     if (host_unlock) {
         vita_trophy_off();
     }
-    host_log("menu: VITA CONFIG. closed: SECRET_FACTOR=%s PRESET=%s DEBUG_OPTIONS=%s MODS=%s REMATCH=%s",
-             getenv("SECRET_FACTOR"), getenv("PRESET"), getenv("DEBUG_OPTIONS"), getenv("MODS"), getenv("REMATCH"));
+    host_log("menu: VITA CONFIG. closed: SECRET_FACTOR=%s PRESET=%s DEBUG_OPTIONS=%s MODS=%s REMATCH=%s GLITCH_GUILE=%s "
+             "GLITCH_GAMBIT=%s GLITCH_JUGGERNAUT=%s", getenv("SECRET_FACTOR"), getenv("PRESET"), getenv("DEBUG_OPTIONS"),
+             getenv("MODS"), getenv("REMATCH"), getenv("GLITCH_GUILE"), getenv("GLITCH_GAMBIT"),
+             getenv("GLITCH_JUGGERNAUT"));
     vita_env_rewrite();
 }
 

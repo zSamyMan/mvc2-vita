@@ -3,6 +3,7 @@
 #include "player.h"
 #include "pl_char.h"
 #include "pl_color.h"
+#include "pal16.h"	/* the port's: the MOD TOOL's expanded palettes */
 #include "pl37_def.h"
 
 void pl37_main( PLAYER_WORK *pl_w );
@@ -1866,7 +1867,7 @@ static void dynamite_flash( PLAYER_WORK *pl_w, PL37_LOCAL_W *lw )
 {
 	if( !lw->burning_flag && !lw->col_timer -- ){
 		lw->col_timer = 4 ;
-		ef_color_set( pl_w, 0, pl_w->pl_color * 6 + lw->col_step + 36, 1 ) ;
+		ef_color_set( pl_w, 0, pl_w->pl_color * 6 + lw->col_step + ( PAL16 ? 96 : 36 ), 1 ) ;
 		if( lw->col_step < 4 ) lw->col_step ++ ;
 	}
 }
@@ -1874,7 +1875,7 @@ static void dynamite_flash( PLAYER_WORK *pl_w, PL37_LOCAL_W *lw )
 /*==============================================================*/
 static void dynamite_color( PLAYER_WORK *pl_w, PL37_LOCAL_W *lw )
 {
-	if( !lw->burning_flag ) ef_color_set( pl_w, 0, pl_w->pl_color * 6 + 41, 1 ) ;
+	if( !lw->burning_flag ) ef_color_set( pl_w, 0, pl_w->pl_color * 6 + ( PAL16 ? 101 : 41 ), 1 ) ;
 }
 
 static void vulcan_start( PLAYER_WORK *pl_w, PL37_LOCAL_W *lw );
@@ -2079,7 +2080,7 @@ static void vulcan_burn_init( PLAYER_WORK *pl_w, PL37_LOCAL_W *lw )
 	shl37_01_set2( pl_w, 6, 1 ) ;
 	shl37_01_set2( pl_w, 8, 0 ) ;
 	shl37_01_set2( pl_w, 8, 1 ) ;
-	ef_color_set( pl_w, 0, pl_w->pl_color * 3 + 72, 3 ) ;
+	ef_color_set( pl_w, 0, pl_w->pl_color * 3 + ( PAL16 ? 192 : 72 ), 3 ) ;
 	pl_w->timer0 = 96 ;
 	pl_w->routine_3 ++ ;
 }
@@ -2815,7 +2816,7 @@ static void chouhatsu_color( PLAYER_WORK *pl_w, PL37_LOCAL_W *lw )
 	if( !lw->burning_flag && lw->charge_level ){
 		pl_w->timer1 ++ ;
 		col = chouhatsu_color_tbl[lw->charge_level * 4 + ( pl_w->timer1 & 3 )] ;
-		ef_color_set( pl_w, 0, pl_w->pl_color * 6 + col + 90, 1 ) ;
+		ef_color_set( pl_w, 0, pl_w->pl_color * 6 + col + ( PAL16 ? 240 : 90 ), 1 ) ;
 	}
 }
 

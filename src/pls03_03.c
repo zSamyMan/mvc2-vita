@@ -4,6 +4,7 @@
 #include "player.h"
 #include "pl_char.h"
 #include "pl03_def.h"
+#include "pal16.h"	/* the port's: the MOD TOOL's expanded palettes */
 
 static void pls03_03_main( PLAYER_WORK *ew );
 
@@ -162,7 +163,7 @@ static void pls03_03_appear_off( PLAYER_WORK *ew, PLAYER_WORK *pl_w )
 	pl_char_move( ew ) ;
 	if( ew->cg_prm ){
 		ew->cg_prm = 0 ;
-		ef_color_set( pl_w, 1, pls03_03_col[pl_w->pl_color] + ew->cg_flag1, 1 ) ;
+		ef_color_set( pl_w, 1, ( PAL16 ? pl_w->pl_color * 9 + 0x60 : pls03_03_col[pl_w->pl_color] ) + ew->cg_flag1, 1 ) ;
 		if( !( -- ew->timer0 ) ) ew->routine_0 ++ ;
 		ew->pos.x += ew->spd.x ;
 		ew->spd.x += ew->acc.x ;

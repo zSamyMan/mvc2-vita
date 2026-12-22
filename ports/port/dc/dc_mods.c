@@ -50,10 +50,14 @@ typedef struct {
     char name[NAME_MOST];   /* the disc's name, upper case */
     char* path;
     uint32_t size;
+    uint8_t look;           /* outside the count and the fingerprint: a stage's song, or a file of the always folder */
 } MOD_FILE;
 
 static MOD_FILE* mods;
 static int nmods, mods_state = -1;
+static int nlooks;          /* the files that change only the look or the sound (MOD_FILE's look): left out of the count
+                               and the fingerprint */
+static int adding_look;     /* the files added now are such */
 static char mods_dir[1024];
 static HOST_REMATCH rematch;
 
@@ -74,6 +78,7 @@ typedef struct {
                                a texture mod's (the disc's POL) its TEX's, then kept as its sum[1] */
     uint8_t tex_only;       /* a texture mod: no POL of its own, its slot's disc POL with its own textures */
     char* folder;           /* the last tie-break only */
+    char* bgm;              /* its song (bgm.adx in its folder: a 4-bit ADX), or NULL: the place's own then */
 } EXTRA;
 static EXTRA extras[EXTRAS_MOST];
 static int nextras;
@@ -143,6 +148,8 @@ static int add_as(const char* n, const char* path, uint32_t size) {
     memcpy(mods[nmods].path, path, plen);
     snprintf(mods[nmods].name, sizeof mods[0].name, "%s", n);
     mods[nmods].size = size;
+    mods[nmods].look = (uint8_t)adding_look;
+    nlooks += adding_look;
     nmods++;
     return 1;
 }
@@ -218,8 +225,8 @@ static int stage_file(const char* e, int* place) {
 
 /* a stage added: its folder (dir/folder) holding its two files and its picture */
 static void stage_folder(const char* dir, const char* folder) {
-    char path[1100], pol[1200] = "", tex[1200] = "", thumb[1200] = "", n[16], name[28];
-    uint32_t pol_size = 0, tex_size = 0;
+    char path[1100], pol[1200] = "", tex[1200] = "", thumb[1200] = "", bgm[1200] = "", n[16], name[28];
+    uint32_t pol_size = 0, tex_size = 0, bgm_size = 0;
     int place = -1, slot = -1, k, at = 0, tex_only = 0;
     const char* why = NULL;
     EXTRA* x;
@@ -241,6 +248,9 @@ static void stage_folder(const char* dir, const char* folder) {
                 }
             } else if (strcasecmp(ent.d_name, "thumb.png") == 0) {
                 snprintf(thumb, sizeof thumb, "%s/%s", path, ent.d_name);
+            } else if (strcasecmp(ent.d_name, "bgm.adx") == 0 && !SCE_S_ISDIR(ent.d_stat.st_mode)) {
+                snprintf(bgm, sizeof bgm, "%s/%s", path, ent.d_name);
+                bgm_size = (uint32_t)ent.d_stat.st_size;
             } else if (!SCE_S_ISDIR(ent.d_stat.st_mode) && slot_txt(ent.d_name) >= 0) {
                 slot = slot_txt(ent.d_name);
             }
@@ -270,6 +280,9 @@ static void stage_folder(const char* dir, const char* folder) {
                 }
             } else if (strcasecmp(e->d_name, "thumb.png") == 0) {
                 snprintf(thumb, sizeof thumb, "%s", f);
+            } else if (strcasecmp(e->d_name, "bgm.adx") == 0) {
+                snprintf(bgm, sizeof bgm, "%s", f);
+                bgm_size = (uint32_t)st.st_size;
             } else if (slot_txt(e->d_name) >= 0) {
                 slot = slot_txt(e->d_name);
             }
@@ -345,8 +358,18 @@ static void stage_folder(const char* dir, const char* folder) {
     add_as(n, pol, pol_size);
     snprintf(n, sizeof n, "V%02XT%02X.BIN", place, nextras + 1);
     add_as(n, tex, tex_size);
-    host_log("mods: stage %s beside STG%02X%s%s", x->name, place, x->tex_only ? " (a texture mod, the slot's model)" : "",
-             x->thumb ? "" : ", no thumb.png");
+    /* its song: read in place of the place's (dc_mods_stage_file), as the disc's are (gdFsOpen, dc_adx.c's reader) */
+    x->bgm = NULL;
+    if (bgm[0] != 0 && bgm_size > 0x800) {
+        snprintf(n, sizeof n, "V%02XM%02X.BIN", place, nextras + 1);
+        adding_look = 1;
+        if (add_as(n, bgm, bgm_size)) {
+            x->bgm = strdup(bgm);
+        }
+        adding_look = 0;
+    }
+    host_log("mods: stage %s beside STG%02X%s%s%s", x->name, place, x->tex_only ? " (a texture mod, the slot's model)" : "",
+             x->thumb ? "" : ", no thumb.png", x->bgm ? ", its own song" : "");
     nextras++;
 }
 
@@ -455,7 +478,60 @@ static void list(const char* dir, int depth) {
 #endif
 }
 
-/* the disc is opened (dc_gd_open): MODS read as the game starts, the folder listed if ON */
+/* the always folder's (ux0:data/mvc_2/always, read whatever MODS is: the MOD TOOL's B.Wolverine, always on in the
+   port): only files that change no fight, a character's face (PLxx_FAC.BIN) and the select's pictures (SELTEX.BIN) */
+static int look_file(const char* e) {
+    size_t len = strlen(e);
+    return strcasecmp(e, "SELTEX.BIN") == 0 ||
+           (len == 12 && strncasecmp(e, "PL", 2) == 0 && strcasecmp(e + 4, "_FAC.BIN") == 0);
+}
+
+static void always_list(const char* dir) {
+#ifdef __vita__
+    SceIoDirent ent;
+    SceUID d = sceIoDopen(dir);
+    if (d < 0) {
+        return;
+    }
+    while (sceIoDread(d, &ent) > 0) {
+        if (!SCE_S_ISDIR(ent.d_stat.st_mode)) {
+            if (look_file(ent.d_name)) {
+                add(dir, ent.d_name, (uint32_t)ent.d_stat.st_size);
+            } else {
+                host_log("mods: %s/%s not taken: only faces (PLxx_FAC.BIN) and SELTEX.BIN go in the always folder", dir,
+                         ent.d_name);
+            }
+        }
+    }
+    sceIoDclose(d);
+#else
+    DIR* d = opendir(dir);
+    struct dirent* e;
+    if (d == NULL) {
+        return;
+    }
+    while ((e = readdir(d)) != NULL) {
+        char p[1100];
+        struct stat st;
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        if (e->d_name[0] != '.' && stat(p, &st) == 0 && !S_ISDIR(st.st_mode)) {
+            if (look_file(e->d_name)) {
+                add(dir, e->d_name, (uint32_t)st.st_size);
+            } else {
+                host_log("mods: %s/%s not taken: only faces (PLxx_FAC.BIN) and SELTEX.BIN go in the always folder", dir,
+                         e->d_name);
+            }
+        }
+    }
+    closedir(d);
+#endif
+}
+
+static void pal16_find(void);
+static FILE* open_read(const char* path);
+
+/* the disc is opened (dc_gd_open): MODS read as the game starts, the folder listed if ON; the always folder whatever
+   MODS is (a file of the mods' folder by the same name taken first) */
 void dc_mods_start(const char* disc_root) {
     const char* v = getenv("MODS");
     const char* dir = getenv("MVC2_MODS_DIR");
@@ -466,23 +542,41 @@ void dc_mods_start(const char* disc_root) {
         return;
     }
     mods_state = v != NULL && strcasecmp(v, "ON") == 0;
+    {
+        /* beside the disc's folder: ux0:data/mvc_2/disc -> ux0:data/mvc_2/mods, ux0:data/mvc_2/always */
+        const char* slash = strrchr(disc_root, '/');
+        int keep = slash != NULL ? (int)(slash - disc_root) : 0;
+        char always[1100], was[sizeof mods_dir];
+        int before;
+        if (dir != NULL) {
+            snprintf(mods_dir, sizeof mods_dir, "%s", dir);
+        } else {
+            snprintf(mods_dir, sizeof mods_dir, "%.*s%smods", keep, disc_root, keep ? "/" : "");
+        }
+        if ((mods = calloc(MODS_MOST, sizeof *mods)) == NULL) {
+            return;
+        }
+        if (mods_state) {
+            list(mods_dir, 0);
+        }
+        snprintf(always, sizeof always, "%.*s%salways", keep, disc_root, keep ? "/" : "");
+        snprintf(was, sizeof was, "%s", mods_dir);
+        mods_dir[0] = 0;        /* add's messages: the always folder's whole path */
+        before = nmods;
+        adding_look = 1;
+        always_list(always);
+        adding_look = 0;
+        snprintf(mods_dir, sizeof mods_dir, "%s", was);
+        if (nmods > before) {
+            host_log("mods: %d files from %s (faces and the select's pictures, whatever MODS is)", nmods - before, always);
+        }
+    }
+    qsort(mods, (size_t)nmods, sizeof *mods, by_name);
     if (!mods_state) {
         return;
     }
-    if (dir != NULL) {
-        snprintf(mods_dir, sizeof mods_dir, "%s", dir);
-    } else {
-        /* beside the disc's folder: ux0:data/mvc_2/disc -> ux0:data/mvc_2/mods */
-        const char* slash = strrchr(disc_root, '/');
-        int keep = slash != NULL ? (int)(slash - disc_root) : 0;
-        snprintf(mods_dir, sizeof mods_dir, "%.*s%smods", keep, disc_root, keep ? "/" : "");
-    }
-    if ((mods = calloc(MODS_MOST, sizeof *mods)) == NULL) {
-        return;
-    }
-    list(mods_dir, 0);
-    qsort(mods, (size_t)nmods, sizeof *mods, by_name);
     host_log("mods: ON, %d files from %s (%d stages added)", nmods, mods_dir, nextras);
+    pal16_find();
     line[0] = 0;
     for (i = 0; i < nmods; i++) {
         char one[48];
@@ -532,7 +626,7 @@ int host_mods_on(void) {
 }
 
 int host_mods_files(void) {
-    return mods_state > 0 ? nmods : 0;
+    return mods_state > 0 ? nmods - nlooks : 0;
 }
 
 /* REMATCH: env.txt's as the game started (OFF when it has none: the disc's VERSUS), then VITA CONFIG.'s as it closes */
@@ -548,6 +642,83 @@ int host_rematch_on(void) {
 
 void dc_rematch_set(int on) {
     rematch_state = on != 0;
+}
+
+/* the MOD TOOL's Expanded Palettes: every fighter's data (PL00_DAT.BIN to PL3A_DAT.BIN) in the mods' folder, PL00's
+   palettes (its part 2) put after its last part, as the mod's tool writes them, 16 colours long (one header read) */
+#define FIGHTERS 0x3B
+static int pal16_state;
+
+static void pal16_find(void) {
+    char n[16];
+    uint32_t h[14], size;
+    const char* path;
+    FILE* f;
+    int k, last = 0;
+    for (k = 0; k < FIGHTERS; k++) {
+        snprintf(n, sizeof n, "PL%02X_DAT.BIN", k);
+        if (dc_mods_path(n, NULL) == NULL) {
+            if (k > 0) {
+                host_log("mods: expanded palettes off: %d fighters' data in the folder, not all %d", k, FIGHTERS);
+            }
+            return;
+        }
+    }
+    if ((path = dc_mods_path("PL00_DAT.BIN", &size)) == NULL || (f = open_read(path)) == NULL) {
+        return;
+    }
+    k = fread(h, sizeof h, 1, f) == 1;
+    fclose(f);
+    for (int i = 3; k && i < 14; i++) {
+        last = h[i] > h[last] ? i : last;
+    }
+    if (!k || h[2] <= h[last] || size - h[2] < 0x1000) {
+        host_log("mods: expanded palettes off: the fighters' data has the disc's palettes");
+        return;
+    }
+    pal16_state = 1;
+    host_log("mods: expanded palettes on (16 colours a fighter)");
+}
+
+int host_pal16_on(void) {
+    return pal16_state;
+}
+
+/* the glitch mods, each its own (GLITCH_GUILE, GLITCH_GAMBIT, GLITCH_JUGGERNAUT): env.txt's as the game started (ON
+   unless set OFF; an older env.txt's GLITCH_MODS for the three), then VITA CONFIG.'s as it closes; ON in a network
+   session, whatever this console's (the fights the same on both) */
+static const char* const glitch_env[GLITCHES] = { "GLITCH_GUILE", "GLITCH_GAMBIT", "GLITCH_JUGGERNAUT" };
+static int glitch_state[GLITCHES] = { -1, -1, -1 };
+
+int dc_glitch_env(int which) {
+    const char* v = getenv(glitch_env[which]);
+    if (v == NULL) {
+        v = getenv("GLITCH_MODS");
+    }
+    return v == NULL || strcasecmp(v, "OFF") != 0;
+}
+
+const char* dc_glitch_name(int which) {
+    return glitch_env[which];
+}
+
+int host_glitch_on(int which) {
+    if (which < 0 || which >= GLITCHES) {
+        return 1;
+    }
+    if (host_net_session()) {
+        return 1;
+    }
+    if (glitch_state[which] < 0) {
+        glitch_state[which] = dc_glitch_env(which);
+    }
+    return glitch_state[which];
+}
+
+void dc_glitch_set(int which, int on) {
+    if (which >= 0 && which < GLITCHES) {
+        glitch_state[which] = on != 0;
+    }
 }
 
 HOST_REMATCH* host_rematch(void) {
@@ -593,6 +764,22 @@ const char* dc_mods_stage_file(const char* name, char* buf) {
         return name;
     }
     snprintf(buf, 16, "V%02X%c%02X.BIN", p, name[5], place_of[p][stages.load_stage - 1] + 1);   /* STG03TEX.BIN -> V03T05.BIN */
+    return buf;
+}
+
+/* the song the music is read from: a stage's song (ADX_S000.BIN to ADX_S0B0.BIN) the fight's stage added's own when it
+   has one (bgm.adx: V03M05.BIN), else the name as it is (dc_adx.c's ADXT_StartFname) */
+const char* dc_mods_stage_song(const char* name, char* buf) {
+    int p = stages.load_place, x;
+    if (stages.load_stage == 0 || p >= STAGE_PLACES || stages.load_stage > place_n[p] || strlen(name) != 12 ||
+        strncmp(name, "ADX_S0", 6) != 0 || strcmp(name + 8, ".BIN") != 0) {     /* not ADX_SELC.BIN */
+        return name;
+    }
+    x = place_of[p][stages.load_stage - 1];
+    if (extras[x].bgm == NULL) {
+        return name;
+    }
+    snprintf(buf, 16, "V%02XM%02X.BIN", p, x + 1);
     return buf;
 }
 
@@ -909,7 +1096,8 @@ static int crc_file(const char* path, uint32_t size, uLong* crc, uint8_t* buf) {
 }
 
 /* a PLxx_DAT's fight parts (5 to 13: animation scripts, boxes, damage, the computer's play; 0 to 4 are its looks)
-   from the file's end part: the header's 16 offsets, then from part 5's start to the end */
+   from the file's end part: the header's 16 offsets, then from part 5's start to the end, or to a looks' part put
+   after them (the expanded palettes' part 2) */
 static uint8_t* fight_parts(const char* path, uint32_t size, uint32_t* len) {
     FILE* f = open_read(path);
     uint32_t head[16], from = 0;
@@ -922,6 +1110,11 @@ static uint8_t* fight_parts(const char* path, uint32_t size, uint32_t* len) {
     if (fread(head, 1, sizeof head, f) == sizeof head) {
         for (i = 5; i < 14 && from == 0; i++) {
             from = head[i];
+        }
+        for (i = 0; i < 5; i++) {
+            if (head[i] > from && head[i] < size) {
+                size = head[i];
+            }
         }
         if (from >= sizeof head && from < size && (p = malloc(size - from + sizeof head)) != NULL) {
             memcpy(p, head + 5, 9 * 4);     /* the parts' places too (their sizes) */
@@ -979,6 +1172,9 @@ void dc_mods_digest(void) {
         const MOD_FILE* m = &mods[i];
         uint32_t size = m->size;
         int extra = m->name[0] == 'V' && strlen(m->name) == 10 ? (int)strtol(m->name + 4, NULL, 16) - 1 : -1;
+        if (m->look) {
+            continue;       /* a stage's song, a picture of the always folder: the fight the same without them */
+        }
         if (extra >= 0 && extra < nextras) {
             uLong one = crc32(0L, Z_NULL, 0);
             if (m->name[3] == 'T' && extras[extra].tex_only && extras[extra].key != 0) {
@@ -1037,9 +1233,9 @@ uint32_t dc_mods_fingerprint(int* files) {
         dc_mods_digest();
     }
     if (files != NULL) {
-        *files = nmods;
+        *files = nmods - nlooks;
     }
-    return nmods ? digest_crc : 0;
+    return nmods - nlooks ? digest_crc : 0;
 }
 
 int dc_mods_fight_char(int pl_type) {

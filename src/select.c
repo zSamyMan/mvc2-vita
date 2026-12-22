@@ -2,6 +2,7 @@
    stage; its states run from SelectMainMove_yu. */
 #include "player.h"
 #include "select.h"
+#include "pal16.h"	/* the port's: the MOD TOOL's expanded palettes */
 #include "net_hooks.h"	/* the port's: START leaves an AdHoc session's select */
 #include "mods_hooks.h"	/* the port's: REMATCH picks the teams kept */
 
@@ -1070,7 +1071,8 @@ static void sel_pl_pick_char( PLAYER_WORK *pl_w )
 #ifndef TARGET_DC
 	if( 0 ) sel_w.sel_timer = 1 ;
 #endif
-	if( !( sel_sw_on[pl_w->pl_index] & KEY_BUTTON ) ) return ;
+	/* expanded palettes (pal16.h): the assists alone choose no one, they add to the colour (sel_color_get) */
+	if( !( sel_sw_on[pl_w->pl_index] & ( PAL16 ? KEY_BUTTON & ~( KEY_A1 | KEY_A2 ) : KEY_BUTTON ) ) ) return ;
 decide :
 	na_req( pl_w->pl_index * 2 + 65 ) ;
 	sel_turn_set( sel_char_w, pl_w->pl_index ) ;
@@ -2357,7 +2359,8 @@ Sint8 sel_color_get( PLAYER_WORK *pl_w, PLAYER_WORK *tw, Sint16 sw )
 	static Uint8 col_tbl[6] = { 0, 2, 4, 1, 3, 5 } ;
 	Sint32 card[2] ;
 	Uint32 bit ;
-	Uint8 hi, ot, used ;
+	Uint8 hi, ot ;
+	Uint16 used ;		/* a bit for each colour another member with the character has (sixteen: pal16.h) */
 	Sint8 i, col, flag ;
 
 	flag = 1 ;
@@ -2392,6 +2395,21 @@ Sint8 sel_color_get( PLAYER_WORK *pl_w, PLAYER_WORK *tw, Sint16 sw )
 		}
 	}
 	col = 0 ;
+	if( PAL16 ){
+		/* the MOD TOOL's 16 colours: LP 0, LK 1, HP 2, HK 3, and the assists held on the member's side add 4 (A1), 8
+		   (A2) or 12 (both) */
+		Uint16 as = sel_sw_now[pl_w->pl_index] & ( KEY_A1 | KEY_A2 ) ;
+
+		switch( sw & ( KEY_LP | KEY_HP | KEY_LK | KEY_HK ) ){
+		case KEY_HP :	col = 2 ;	break ;
+		case KEY_LK :	col = 1 ;	break ;
+		case KEY_HK :	col = 3 ;	break ;
+		default :		col = 0 ;	break ;
+		}
+		if( as == ( KEY_A1 | KEY_A2 ) ) col += 12 ;
+		else if( as == KEY_A2 ) col += 8 ;
+		else if( as ) col += 4 ;
+	} else
 	for( i = 0 ; i < 6 ; i ++ ){
 		if( sw == col_sw_tbl[i] ){
 			col = col_tbl[i] ;
@@ -2399,13 +2417,14 @@ Sint8 sel_color_get( PLAYER_WORK *pl_w, PLAYER_WORK *tw, Sint16 sw )
 		}
 	}
 	if( ( 1 << col ) & used ){
-		for( i = 0 ; i < 6 ; i ++ ){
+		for( i = 0 ; i < ( PAL16 ? 16 : 6 ) ; i ++ ){
 			if( !( ( 1 << i ) & used ) ){
 				col = i ;
 				break ;
 			}
 		}
 	}
+	if( PAL16 ) return col ;
 	if( flag && col == 4 ) col = 0 ;
 	else if( flag && col == 5 ) col = 1 ;
 	return col ;

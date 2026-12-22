@@ -3,6 +3,7 @@
 #include "player.h"
 #include "pl_char.h"
 #include "pl_color.h"
+#include "pal16.h"	/* the port's: the MOD TOOL's expanded palettes */
 #include "pl09_def.h"
 
 void pl09_main( PLAYER_WORK *pl_w );
@@ -250,7 +251,7 @@ void pl09_main( PLAYER_WORK *pl_w )
 			lw->col_step = 0 ;
 			lw->col_timer += Rnd() % 48 + 16 ;
 		}
-		ef_color_set( pl_w, 0, pl_w->pl_color * 7 + lw->col_step + 24, 1 ) ;
+		ef_color_set( pl_w, 0, pl_w->pl_color * 7 + lw->col_step + ( PAL16 ? 64 : 24 ), 1 ) ;
 	}
 	if( !pl_w->char_no.b.grp && ( pl_w->char_no.b.no == 2 || pl_w->char_no.b.no == 3 ) && pl_w->cg_type ){
 		pls09_01_set( pl_w, pl_w->cg_type + 0xff ) ;

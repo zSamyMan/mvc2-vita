@@ -3,6 +3,7 @@
 #include "player.h"
 #include "pl_char.h"
 #include "pl_color.h"
+#include "pal16.h"	/* the port's: the MOD TOOL's expanded palettes */
 #include "pl1f_def.h"
 
 void pl1f_main( PLAYER_WORK *pl_w );
@@ -1073,7 +1074,7 @@ static void win_ko( PLAYER_WORK *pl_w )
 		} else pl_w->routine_3 = win_tbl[Rnd() & 7] ;
 		pl_char_set( pl_w, Char_Win, pl_w->routine_3 ) ;
 		pl_w->timer0 = 0 ;
-		ef_color_set( pl_w, 3, 11, 1 ) ;
+		ef_color_set( pl_w, 3, PAL16 ? pl_w->pl_color + 29 : 11, 1 ) ;
 	} else {
 		pl_char_move( pl_w ) ;
 		if( pl_w->routine_3 == 1 ){

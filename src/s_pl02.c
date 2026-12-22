@@ -4,6 +4,9 @@
 #include "pl_char.h"
 #include "pl_color.h"
 #include "pl02_def.h"
+#ifdef HOST_PORT
+#include "mods_hooks.h"	/* the port's: the MOD TOOL's glitch mods */
+#endif
 
 /* speeds for a jump */
 typedef struct JUMP_SPD {
@@ -2462,6 +2465,9 @@ void	pl02_sp_unison( PLAYER_WORK *pl_w )
 	case 0:
 		pl_w->pl_sp_type = pl02_sp_strike ;
 #if BUILD_DATE >= 20000412	/* the level, as in strike_ck */
+#ifdef HOST_PORT
+		if( !glitch_mod( GLITCH_GUILE ) )	/* the MOD TOOL's Restore Guile Glitch: the level left as it was, as the arcade's */
+#endif
 		pl_w->atck_level = 1 ;
 #endif
 		break ;

@@ -1086,7 +1086,9 @@ static void pls03_02_silhouette_first_start( PLAYER_WORK *ew, PLAYER_WORK *pl_w 
 
 	ew->routine_1 ++ ;
 	ew->sub_prio = -2 ;
-	ef_color_set( pl_w, 2, pls03_02_col[pl_w->pl_color], 1 ) ;
+	/* expanded palettes (pal16.h): the MOD TOOL's data has no lines of its own for these, the table read as the mod
+	   reads it, its six colours over again past them */
+	ef_color_set( pl_w, 2, pls03_02_col[pl_w->pl_color % 6], 1 ) ;
 	pls03_02_nop1( ew, pl_w ) ;
 	ef_char_set( ew, 27, 19 ) ;
 }

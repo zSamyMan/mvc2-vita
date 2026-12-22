@@ -3,6 +3,7 @@
 #include "player.h"
 #include "pl_char.h"
 #include "pl_color.h"
+#include "pal16.h"	/* the port's: the MOD TOOL's expanded palettes */
 #include "burst_ef_old.h"
 #include "pl14_def.h"
 
@@ -2185,7 +2186,7 @@ static void enou_grow_wait( PLAYER_WORK *pl_w, PL14_LOCAL_W *lw )
 		pl_char_set( pl_w, Char_Super, 63 ) ;
 		if( !( vs_sys_work.team_hyper_flag & ( 1 << pl_w->pl_no ) ) ) pls14_02_set( pl_w, 0, 1 ) ;
 		ef_color_set( pl_w, 0, pl_w->pl_color + 6, 1 ) ;
-		ef_color_set( pl_w, 2, 12, 2 ) ;
+		ef_color_set( pl_w, 2, PAL16 ? 22 : 12, 2 ) ;
 		pl_voice_req( pl_w, 34 ) ;
 		pl_se_req( pl_w, 53 ) ;
 		pl_w->armor_flag |= ARMOR_HEAVY ;
@@ -2220,7 +2221,7 @@ static void enou_grow_up( PLAYER_WORK *pl_w, PL14_LOCAL_W *lw )
 		pl_char_set( pl_w, Char_Super, 55 ) ;
 		pl_color_set( pl_w, PC_DEFAULT ) ;
 		ef_color_set( pl_w, 0, pl_w->pl_color + 6, 1 ) ;
-		ef_color_set( pl_w, 2, 12, 2 ) ;
+		ef_color_set( pl_w, 2, PAL16 ? 22 : 12, 2 ) ;
 		pl_voice_req( pl_w, 37 ) ;
 	}
 	pl_w->armor_flag |= ARMOR_HEAVY ;
@@ -2375,8 +2376,8 @@ static void enou_rush( PLAYER_WORK *pl_w, PL14_LOCAL_W *lw )
 	pl_w->armor_flag |= ARMOR_HEAVY ;
 	pl_w->nml_catch_ng_timer = 2 ;
 	combo_reset( pl_w ) ;
-	if( !( Sys->game_timer0 & 1 ) ) ef_color_set( pl_w, 0, pl_w->pl_color * 2 + 20, 1 ) ;
-	else ef_color_set( pl_w, 0, pl_w->pl_color * 2 + 21, 1 ) ;
+	if( !( Sys->game_timer0 & 1 ) ) ef_color_set( pl_w, 0, pl_w->pl_color * 2 + ( PAL16 ? 40 : 20 ), 1 ) ;
+	else ef_color_set( pl_w, 0, pl_w->pl_color * 2 + ( PAL16 ? 41 : 21 ), 1 ) ;
 	if( !( Sys->game_timer0 & 3 ) ) dust_set( pl_w, 0, 0, 3.8f, 0.4f ) ;
 }
 
@@ -3324,8 +3325,8 @@ static void enou_auto_rush( PLAYER_WORK *pl_w, PL14_LOCAL_W *lw )
 		pl_char_set( pl_w, Char_Super, 37 ) ;
 		return ;
 	}
-	if( !( Sys->game_timer0 & 1 ) ) ef_color_set( pl_w, 0, pl_w->pl_color * 2 + 20, 1 ) ;
-	else ef_color_set( pl_w, 0, pl_w->pl_color * 2 + 21, 1 ) ;
+	if( !( Sys->game_timer0 & 1 ) ) ef_color_set( pl_w, 0, pl_w->pl_color * 2 + ( PAL16 ? 40 : 20 ), 1 ) ;
+	else ef_color_set( pl_w, 0, pl_w->pl_color * 2 + ( PAL16 ? 41 : 21 ), 1 ) ;
 	if( !( Sys->game_timer0 & 3 ) ) dust_set( pl_w, 0, 0, 3.8f, 0.4f ) ;
 }
 

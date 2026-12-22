@@ -4,6 +4,7 @@
 #include "player.h"
 #include "ef_char.h"
 #include "pl03_def.h"
+#include "pal16.h"	/* the port's: the MOD TOOL's expanded palettes */
 
 extern int abs( int x ) ;
 
@@ -129,7 +130,7 @@ static void pls03_00_a_init( PLAYER_WORK *ew, PLAYER_WORK *pl_w )
 	ew->sub_prio = -2 ;
 	ew->char_no.b.no = 9 ;
 	ef_char_set( ew, 27, ew->char_no.b.no ) ;
-	if( !ew->sub_type ) ef_color_set( pl_w, 2, pls03_00_col[pl_w->pl_color], 1 ) ;
+	if( !ew->sub_type ) ef_color_set( pl_w, 2, ( PAL16 ? pl_w->pl_color * 3 + 0x32 : pls03_00_col[pl_w->pl_color] ), 1 ) ;
 	ew->pos.x = pl_w->pos.x ;
 	lw->x = 0.0f ;
 	ew->pos.y = pl_w->pos.y ;
@@ -220,7 +221,7 @@ static void pls03_00_a_follow( PLAYER_WORK *ew, PLAYER_WORK *pl_w )
 		ew->disp_flag = 0 ;
 		return ;
 	}
-	ef_color_set( pl_w, 2, pls03_00_col2[pl_w->pl_color] + pl_w->cg_prm, 1 ) ;
+	ef_color_set( pl_w, 2, ( PAL16 ? pl_w->pl_color * 3 + 0x30 : pls03_00_col2[pl_w->pl_color] ) + pl_w->cg_prm, 1 ) ;
 	pls03_00_turn( ew, pl_w ) ;
 	pls03_00_fly( ew, pl_w ) ;
 	ef_char_move( ew ) ;

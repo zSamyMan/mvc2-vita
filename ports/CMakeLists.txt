@@ -110,7 +110,7 @@ list(APPEND ARC_SOURCES ${PORT}/game/shl23_00_host.c ${PORT}/game/at02_scene_hos
 # disc's)
 list(APPEND ARC_SOURCES ${PORT}/game/trophy_glue.c ${PORT}/game/touch_glue.c ${PORT}/game/option_glue.c
      ${PORT}/game/keycfg_glue.c ${PORT}/game/display_glue.c
-     ${PORT}/game/vitacfg_glue.c)
+     ${PORT}/game/vitacfg_glue.c ${PORT}/game/training_glue.c)
 set_source_files_properties(${PORT}/game/shl23_00_host.c ${PORT}/game/at02_scene_host.c ${PORT}/game/pl_char_host.c
                             ${PORT}/game/set05_05_host.c PROPERTIES INCLUDE_DIRECTORIES ${GAME}/src)
 # on ARM, three routines that test a float as a Uint32 too: a negative wraps on the SH4 and stops at 0 on ARM

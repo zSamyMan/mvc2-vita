@@ -8,11 +8,14 @@
  * the disc's font and colours, as large as GAME OPTION's; drawn on the game's frame, so under the DISPLAY FILTERS as
  * the game is.
  *
+ * Two pages: the first GAME SETUP's five, the second the MOD TOOL's glitch mods, each its line; under the lines an
+ * arrow to the other page (X, LEFT or RIGHT on it), then DEFAULT SETTINGS and EXIT on both.
+ *
  * UP and DOWN choose a line, LEFT and RIGHT its value; X on DEFAULT SETTINGS sets them as a first start has them; X on
  * EXIT, or O, back to OPTION's menu, what changed set at once and env.txt written (config_menu.c's vita_setup_*).
  *
  * Routines only, as the other glue in the game's program: its data and bss keep the disc's layout. The page's state
- * is the game's own (Sys->routine_2 its step, Sys->timer0 its cursor).
+ * is the game's own (Sys->routine_2 its step, Sys->timer0 its cursor: the page << 4 | the row).
  */
 #include "player.h"
 #include "nl.h"
@@ -25,6 +28,7 @@
 #define GI_OPTLABEL	14
 #define GI_OPTVALUE	15
 #define GI_CAPTION	16
+#define GI_ARROW	6			/* lit 1, right 2, tone << 2 (16 magenta) */
 void rd_vgl_game_item( int kind, int arg, const char *s, float gx, float gy, float height, float alpha ) ;
 int vita_setup_lines( void ) ;
 const char *vita_setup_label( int line ) ;
@@ -62,9 +66,12 @@ extern void dm0c_wall_paper( int no ) ;					/* src/dc/dm0c_menu.c */
 extern PLAYER_WORK *headline_set( int no ) ;			/* src/dc/dm0c_option.c */
 extern PLAYER_WORK *headline_sub_set( int no ) ;
 
-#define LINES		5			/* the settings' lines, as GAME OPTION's five; then DEFAULT SETTINGS (5) and EXIT (6) */
-#define L_DEFAULT	5
-#define L_EXIT		6
+#define LINES		8			/* the settings' lines: the first page's five (GAME OPTION's), the second's three */
+#define PAGE_LINES	5			/* the first page's */
+#define L_ARROW		5			/* the rows under them: the arrow to the other page, DEFAULT SETTINGS, EXIT */
+#define L_DEFAULT	6
+#define L_EXIT		7
+#define ITEM		0x80		/* a piece's type (a Uint8) for a row's own (the arrow, DEFAULT, EXIT): ITEM | its row */
 #define S_MODS		3			/* the MODS line */
 #define NOTICE		15			/* GI_CAPTION's line for the notice under EXIT (vita_setup_help's) */
 #define Z_PAGE		-13.0f		/* the page's depth (the disc's): the 2D camera's 320 / 13 dots a unit */
@@ -75,18 +82,60 @@ extern PLAYER_WORK *headline_sub_set( int no ) ;
 #define PILL_LEFT	-12.3f		/* the pills' left ends clear of a 4:3 screen's left edge (-13) */
 #define GAP			0.26f		/* between a value and "/" */
 #define BOX_RIGHT	11.6f		/* the boxes' last cap clear of a 4:3 screen's right edge (13) */
+#define ARROW_X		3.3f		/* the page's arrow from its pill's middle */
+#define ARROW_H		0.9f		/* its height */
 
 /* a piece's kind (the work's sub_no) */
 enum { V_CTRL, V_PILL, V_BOX, V_MARK, V_CURSOR, V_ITEM } ;
 /* the page's steps (Sys->routine_2) */
 enum { P_START, P_FADE_IN, P_SELECT, P_LEAVE } ;
 
-/* GAME OPTION's lines' places (dm0c_option.c's headline_tbl): along a curve, 1.5 apart, then its DEFAULT SETTINGS
+/* a line's page and row, the cursor's, the line on a page's row (-1 none) */
+static int line_page( int line )
+{
+	return line >= PAGE_LINES ;
+}
+
+static int line_row( int line )
+{
+	return line >= PAGE_LINES ? line - PAGE_LINES : line ;
+}
+
+static int cur_page( void )
+{
+	return Sys->timer0 >> 4 & 1 ;
+}
+
+static int cur_row( void )
+{
+	return Sys->timer0 & 15 ;
+}
+
+static int row_line( int page, int row )
+{
+	int line = page ? row + PAGE_LINES : row ;
+
+	return row < L_ARROW && line < ( page ? LINES : PAGE_LINES ) ? line : -1 ;
+}
+
+/* a piece's row shown on the page (its line's page the cursor's) and the cursor on it */
+static int shown( int type )
+{
+	return type >= ITEM || line_page( type ) == cur_page() ;
+}
+
+static int lit_on( int type )
+{
+	return shown( type ) && ( type >= ITEM ? type - ITEM : line_row( type ) ) == cur_row() ;
+}
+
+/* GAME OPTION's rows' places (dm0c_option.c's headline_tbl): along a curve, 1.5 apart, then its DEFAULT SETTINGS
    and EXIT */
 static Float line_x( int line )
 {
 	switch( line ){
-	case 0 :	return -6.0f ;
+	case 0 :
+	case 5 :	return -6.0f ;		/* the arrow: the curve on */
 	case 1 :
 	case 4 :	return -6.5f ;
 	case L_DEFAULT :	return -4.21f ;
@@ -145,7 +194,7 @@ static void heights( Float *lh, Float *vh )
 	*lh = REF_LABEL / ( vita_word_width( "DIFFICULTY", DOTS ) / DOTS ) ;
 	if( *lh > LABEL_H ) *lh = LABEL_H ;
 	*vh = VALUE_H ;
-	for( line = 0 ; line < LINES ; line ++ ){
+	for( line = 0 ; line < PAGE_LINES ; line ++ ){
 		Float x = line_x( line ) ;
 
 		/* a pill (5.12 wide, its right end at x + 2.56) as wide as the name and 1.0 */
@@ -157,7 +206,7 @@ static void heights( Float *lh, Float *vh )
 
 static void line_at( int line, LINE_AT *l )
 {
-	Float x = line_x( line ), tw, slash, at ;
+	Float x = line_x( line_row( line ) ), tw, slash, at ;
 	int i ;
 
 	heights( &l->label_h, &l->h ) ;
@@ -221,9 +270,10 @@ static void v_ctrl( void ) ;
 
 static void v_move( PLAYER_WORK *w )
 {
-	int on = Sys->timer0 == w->type ;
+	int on = lit_on( w->type ) ;
 	LINE_AT l ;
 
+	if( w->sub_no != V_CTRL && w->sub_no != V_CURSOR ) w->disp_flag = shown( w->type ) ;
 	switch( w->sub_no ){
 	case V_CTRL :
 		v_ctrl() ;
@@ -232,7 +282,7 @@ static void v_move( PLAYER_WORK *w )
 	case V_BOX :
 	case V_ITEM :
 		/* the disc's: the cursor's line bright, the others 0.7; a greyed line darker */
-		tint( w, fixed( w->type ) ? 0.45f : on ? 1.0f : 0.7f ) ;
+		tint( w, w->type < ITEM && fixed( w->type ) ? 0.45f : on ? 1.0f : 0.7f ) ;
 		break ;
 	case V_MARK :
 		/* under the chosen value: blinking on the cursor's line, else 0.7 */
@@ -255,21 +305,24 @@ static void v_move( PLAYER_WORK *w )
 		break ;
 	case V_CURSOR :
 		/* on the cursor's line's pill (EXIT's own oval), blinking */
-		if( Sys->timer0 == L_EXIT ){
+		if( cur_row() == L_EXIT ){
 			w->obj = obj_dm0c->obj[125] ;
 			w->pos.x = line_x( L_EXIT ), w->pos.y = line_y( L_EXIT ), w->pos.z = -12.99f ;
 			w->scale.x = 1.0f ;
 			w->scale.y = 1.0f ;
 		} else {
 			w->obj = obj_dm0c->obj[205] ;
-			w->pos.y = line_y( Sys->timer0 ) ;
-			w->pos.z = Sys->timer0 == L_DEFAULT ? -13.0f : Z_PAGE - 0.01f ;
+			w->pos.y = line_y( cur_row() ) ;
+			w->pos.z = cur_row() == L_DEFAULT ? -13.0f : Z_PAGE - 0.01f ;
 			w->scale.y = 0.65f ;
-			if( Sys->timer0 == L_DEFAULT ){
+			if( cur_row() == L_DEFAULT ){
 				w->pos.x = line_x( L_DEFAULT ) ;
 				w->scale.x = 3.28f ;
+			} else if( cur_row() == L_ARROW ){
+				w->pos.x = line_x( L_ARROW ) ;
+				w->scale.x = 1.93f ;
 			} else {
-				line_at( Sys->timer0, &l ) ;
+				line_at( row_line( cur_page(), cur_row() ), &l ) ;
 				w->pos.x = l.pill_x ;
 				w->scale.x = 1.93f * l.pill_sx ;
 			}
@@ -297,17 +350,29 @@ static void v_ctrl( void )
 	rd_vgl_game_item( GI_HEADLINE, -15, "CONFIG.", 98.6f, 93.0f, 1.03f, a ) ;
 	for( line = 0 ; line < LINES ; line ++ ){
 		LINE_AT l ;
-		int lit = Sys->timer0 == line, grey = fixed( line ), v = vita_setup_get( line ) ;
-		Float y = line_y( line ) ;
+		int row = line_row( line ), lit = lit_on( line ), grey = fixed( line ), v = vita_setup_get( line ) ;
+		Float y = line_y( row ) ;
 
+		if( !shown( line ) ) continue ;
 		line_at( line, &l ) ;
 		/* the name by its line (the item's words 15 letters at most) */
-		item( GI_OPTLABEL, ( grey ? 4 << 2 : lit | ( line < 2 ? line : line < 4 ? 2 : 3 ) << 2 ) | ( line + 1 ) << 5, "", l.pill_x, y,
+		item( GI_OPTLABEL, ( grey ? 4 << 2 : lit | ( row < 2 ? row : row < 4 ? 2 : 3 ) << 2 ) | ( line + 1 ) << 5, "", l.pill_x, y,
 			  l.label_h, a ) ;
 		for( i = 0 ; i < l.n ; i ++ ){
 			if( i ) item( GI_OPTVALUE, grey ? 4 : 0, "/", l.sx[i], y, l.h, a ) ;
 			item( GI_OPTVALUE, grey ? 4 : lit | ( i == v ) << 1, vita_setup_name( line, i ), l.wx[i], y, l.h, a ) ;
 		}
+	}
+	/* the arrow's row: the other page's name on its pill */
+	{
+		LINE_AT l ;
+
+		line_at( 0, &l ) ;
+		item( GI_OPTLABEL, lit_on( ITEM | L_ARROW ) | 3 << 2 | 1 << 5, cur_page() ? "PAGE 1" : "PAGE 2", line_x( L_ARROW ),
+			  line_y( L_ARROW ), l.label_h, a ) ;
+		/* the arrow: right to the second page, left back to the first */
+		item( GI_ARROW, lit_on( ITEM | L_ARROW ) | ( cur_page() ? 0 : 2 ) | 16 << 2, "", line_x( L_ARROW ) + ARROW_X,
+			  line_y( L_ARROW ), ARROW_H, a ) ;
 	}
 	/* MODS changed: it takes effect at the next start, said under EXIT, left of the logo */
 	if( vita_setup_get( S_MODS ) != mods_on() ) item( GI_CAPTION, NOTICE << 4, "", PILL_LEFT, line_y( L_EXIT ) - 1.0f, 0.62f, a ) ;
@@ -359,7 +424,7 @@ static void page_set( void )
 	v_work( V_CTRL, 0, -1, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f ) ;
 	for( line = 0 ; line < LINES ; line ++ ){
 		LINE_AT l ;
-		Float y = line_y( line ) ;
+		Float y = line_y( line_row( line ) ) ;
 
 		line_at( line, &l ) ;
 		v_work( V_PILL, line, 87, l.pill_x, y, Z_PAGE - 0.01f, l.pill_sx, 1.0f ) ;
@@ -367,12 +432,15 @@ static void page_set( void )
 		box_set( line, l.x0, l.x1, y, Z_PAGE ) ;
 		v_work( V_MARK, line, 120, l.wx[0], y, Z_PAGE + 0.01f, 1.0f, 1.0f ) ;
 	}
+	/* the row to the other page: a pill as a line's (its arrow the port's, v_ctrl) */
+	v_work( V_ITEM, ITEM | L_ARROW, 87, line_x( L_ARROW ), line_y( L_ARROW ), Z_PAGE - 0.01f, 1.0f, 1.0f ) ;
+	v_work( V_ITEM, ITEM | L_ARROW, 86, line_x( L_ARROW ), line_y( L_ARROW ), Z_PAGE, 1.0f, 1.0f ) ;
 	/* DEFAULT SETTINGS (its word, the pill 1.7 wide behind) and EXIT (its word in a small box), as the disc's */
-	v_work( V_ITEM, L_DEFAULT, 94, line_x( L_DEFAULT ), line_y( L_DEFAULT ), -12.99f, 1.0f, 1.0f ) ;
-	v_work( V_ITEM, L_DEFAULT, 86, line_x( L_DEFAULT ), line_y( L_DEFAULT ), -13.0f, 1.7f, 1.0f ) ;
-	v_work( V_ITEM, L_DEFAULT, 87, line_x( L_DEFAULT ), line_y( L_DEFAULT ), -13.01f, 1.7f, 1.0f ) ;
-	v_work( V_ITEM, L_EXIT, 126, line_x( L_EXIT ), line_y( L_EXIT ), -12.98f, 1.0f, 1.0f ) ;
-	box_set( L_EXIT, line_x( L_EXIT ) - 0.9f, line_x( L_EXIT ) + 0.9f, line_y( L_EXIT ), -13.0f ) ;
+	v_work( V_ITEM, ITEM | L_DEFAULT, 94, line_x( L_DEFAULT ), line_y( L_DEFAULT ), -12.99f, 1.0f, 1.0f ) ;
+	v_work( V_ITEM, ITEM | L_DEFAULT, 86, line_x( L_DEFAULT ), line_y( L_DEFAULT ), -13.0f, 1.7f, 1.0f ) ;
+	v_work( V_ITEM, ITEM | L_DEFAULT, 87, line_x( L_DEFAULT ), line_y( L_DEFAULT ), -13.01f, 1.7f, 1.0f ) ;
+	v_work( V_ITEM, ITEM | L_EXIT, 126, line_x( L_EXIT ), line_y( L_EXIT ), -12.98f, 1.0f, 1.0f ) ;
+	box_set( ITEM | L_EXIT, line_x( L_EXIT ) - 0.9f, line_x( L_EXIT ) + 0.9f, line_y( L_EXIT ), -13.0f ) ;
 	if( ( w = v_work( V_CURSOR, 0, 205, line_x( 0 ), line_y( 0 ), Z_PAGE - 0.01f, 1.93f, 0.65f ) ) ) tint( w, 1.0f ) ;
 }
 
@@ -410,16 +478,27 @@ void host_vitacfg_move( OPTION_WORK *ow )
 		if( cancel_ck() ){
 			leave() ;
 		} else if( ( sw & KEY_LEVER ) == KEY_UP || ( sw & KEY_LEVER ) == KEY_DOWN ){
-			Sys->timer0 = ud_select_loop( sw, Sys->timer0, L_EXIT ) ;
-			/* a greyed line passed over (its sound already made) */
-			if( fixed( Sys->timer0 ) ) Sys->timer0 = ( Sys->timer0 + ( ( sw & KEY_LEVER ) == KEY_UP ? L_EXIT : 1 ) ) % ( L_EXIT + 1 ) ;
-		} else if( line < LINES ){
-			if( ( sw & ( KEY_LEFT | KEY_RIGHT ) ) && !fixed( line ) ){
+			int page = cur_page(), row = ud_select_loop( sw, cur_row(), L_EXIT ), n ;
+
+			/* the rows the page hasn't, and a greyed line, passed over (the sound already made) */
+			for( n = 0 ; n < L_EXIT && row < L_ARROW && ( row_line( page, row ) < 0 || fixed( row_line( page, row ) ) ) ; n ++ ){
+				row = ( row + ( ( sw & KEY_LEVER ) == KEY_UP ? L_EXIT : 1 ) ) % ( L_EXIT + 1 ) ;
+			}
+			Sys->timer0 = page << 4 | row ;
+		} else if( cur_row() < L_ARROW ){
+			line = row_line( cur_page(), cur_row() ) ;
+			if( line >= 0 && ( sw & ( KEY_LEFT | KEY_RIGHT ) ) && !fixed( line ) ){
 				vita_setup_set( line, lr_select( sw, vita_setup_get( line ), vita_setup_count( line ) - 1, 2 ) ) ;
+			}
+		} else if( cur_row() == L_ARROW ){
+			/* the other page, the cursor kept on the arrow */
+			if( decide_ck() || ( sw & ( KEY_LEFT | KEY_RIGHT ) ) ){
+				na_req( 2 ) ;
+				Sys->timer0 = ( cur_page() ^ 1 ) << 4 | L_ARROW ;
 			}
 		} else if( decide_ck() ){
 			na_req( 2 ) ;
-			if( line == L_DEFAULT ) vita_setup_default() ;
+			if( cur_row() == L_DEFAULT ) vita_setup_default() ;
 			else leave() ;
 		}
 		break ;

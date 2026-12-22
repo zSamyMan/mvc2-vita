@@ -129,6 +129,9 @@ void dc_mods_start(const char* disc_root);
 const char* dc_mods_path(const char* name, uint32_t* size);
 int dc_mods_count(void);
 void dc_rematch_set(int on);  /* VITA CONFIG.'s REMATCH (dc_mods.c) */
+void dc_glitch_set(int which, int on);  /* VITA CONFIG.'s glitch mods' lines (dc_mods.c, mods_hooks.h's GLITCH_*) */
+int dc_glitch_env(int which);           /* as env.txt has it (ON unless OFF) */
+const char* dc_glitch_name(int which);  /* its env.txt name */
 /* the stages added (mods/stages): their files under dc_gd.c's names of their own, for its listing; the name a
    versus' stage file is opened under; their pictures read (on dc_gd.c's cache thread) */
 int dc_mods_stage_listed(int i, const char** name, uint32_t* size);

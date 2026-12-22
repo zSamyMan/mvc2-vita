@@ -4,6 +4,7 @@
 #include "player.h"
 #include "pl_char.h"
 #include "pl_color_old.h"
+#include "pal16.h"	/* the port's: the MOD TOOL's expanded palettes */
 #include "o_sub1.h"
 #include "pl06_def.h"
 
@@ -1387,7 +1388,7 @@ static void beam_flash( PLAYER_WORK *pl_w, PL06_LOCAL_W *lw )
 		int col ;
 
 		lw->flash_timer = 1 ;
-		col = pl_w->pl_color * 2 + 80 ;
+		col = pl_w->pl_color * 2 + ( PAL16 ? 160 : 80 ) ;
 		if( lw->col_step ^= 1 ) col ++ ;
 		ef_color_set( pl_w, 0, col, 1 ) ;
 	}

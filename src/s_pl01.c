@@ -3,6 +3,7 @@
 #include "player.h"
 #include "pl_char.h"
 #include "pl_color.h"
+#include "pal16.h"	/* the port's: the MOD TOOL's expanded palettes */
 #include "burst_ef_old.h"
 #include "pl_act.h"
 #include "pl01_def.h"
@@ -2912,8 +2913,8 @@ static void fab_g_drop( PLAYER_WORK *pl_w )
 		return ;
 	}
 	if( lw->mash > 3 ){
-		if( !pl_w->armor_flag ) ef_color_set( pl_w, 0, pl_color_tbl[pl_w->pl_color] + fab_flash_color[lw->mash], 1 ) ;
-		else ef_color_set( pl_w, 0, mecha_color_tbl[pl_w->pl_color] + fab_flash_color[lw->mash], 1 ) ;
+		if( !pl_w->armor_flag ) ef_color_set( pl_w, 0, ( PAL16 ? pl_w->pl_color * 3 + 24 : pl_color_tbl[pl_w->pl_color] ) + fab_flash_color[lw->mash], 1 ) ;
+		else ef_color_set( pl_w, 0, ( PAL16 ? pl_w->pl_color * 3 + 72 : mecha_color_tbl[pl_w->pl_color] ) + fab_flash_color[lw->mash], 1 ) ;
 	}
 }
 
@@ -3646,8 +3647,8 @@ static void uab_g_drop( PLAYER_WORK *pl_w )
 		return ;
 	}
 	if( lw->mash > 5 ){
-		if( !pl_w->armor_flag ) ef_color_set( pl_w, 0, pl_color_tbl[pl_w->pl_color] + uab_flash_color[lw->mash], 1 ) ;
-		else ef_color_set( pl_w, 0, mecha_color_tbl[pl_w->pl_color] + uab_flash_color[lw->mash], 1 ) ;
+		if( !pl_w->armor_flag ) ef_color_set( pl_w, 0, ( PAL16 ? pl_w->pl_color * 3 + 24 : pl_color_tbl[pl_w->pl_color] ) + uab_flash_color[lw->mash], 1 ) ;
+		else ef_color_set( pl_w, 0, ( PAL16 ? pl_w->pl_color * 3 + 72 : mecha_color_tbl[pl_w->pl_color] ) + uab_flash_color[lw->mash], 1 ) ;
 	}
 }
 

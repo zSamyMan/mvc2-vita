@@ -1177,6 +1177,13 @@ static void training_disp( void )
 {
 	if( vs_sys_w->vs_st != VS_FIGHT ) return ;
 	if( !Sys->damage_disp ) return ;
+#ifdef HOST_PORT
+	if( host_training_info ){	/* the MOD TOOL's Enhanced Training Mode, always on (port/game/training_glue.c) */
+		if( pause_work.side & 1 ) host_training_info( 1 ) ;
+		if( pause_work.side & 2 ) host_training_info( 0 ) ;
+		return ;
+	}
+#endif
 	if( pause_work.side & 1 ) training_dm_disp( 1 ) ;
 	if( pause_work.side & 2 ) training_dm_disp( 0 ) ;
 }

@@ -151,6 +151,13 @@ game's reads only.
    and REMATCH's pick among them too. The choices are a rollback region ("stages"); the arcade, the training and the
    title's demo read the disc's stages. Loose STG files in mods/ still replace the disc's; a loose SELSTG.BIN is not
    needed any more (the pictures come with the stages). image.jpg (the tool's own preview) is not used.
+   **Its song (2026-12-21)**: a `bgm.adx` in the stage's folder (a 4-bit ADX, version 3 header, its loop at
+   0x18/0x1C/0x24; under 8 MB so dc_adx.c's reader takes it whole) plays in place of the place's song (ADX_S0x0.BIN,
+   never ADX_SELC) when the fight is on that stage: listed as V01M02.BIN (dc_mods.c), ADXT_StartFname asks
+   dc_mods_stage_song for the name. Left out of the mods' count and fingerprint (the fight is the same without it).
+   Made with VITA/vita-tools/adx/make_bgm.sh (loop points from loop_find.py / loop_refine.py, the level the disc's
+   stage songs' -17 dB mean). On the console: Concrete Rooftop Dusk/Dawn = Stimulation, Training Stage = Real Eyes,
+   London = This Is True Love Makin', Osaka Castle Roof = True Spirit (CvS2).
 2. **Done (2026-12-17)**: `dc_mods_digest` (dc_mods.c, on dc_gd.c's cache thread once its reads are done, giving way
    to the game's: 34 files, 22 MB, in 0.3 s in the emulator; the rooms' thread makes it itself if asked first): a
    CRC32 of the names, sizes and contents, the stages added's names and places. The rooms' HELLO carries it, the
@@ -341,3 +348,37 @@ sessions, no desync): the win screen, its skip, the question, the select after.
   sides are only logged. convidado.env changed by hand drops pc_room_env.txt.
 - **teste.sh** accepts its own room ("PC (CPU)"), does the guest's restart for MODS, and puts env.txt, pc_rooms.txt
   and pc_room_env.txt back at the end.
+
+## Round 5: the MOD TOOL's behaviour mods written again in C (2026-12-21)
+
+The two packs in `Downloads/STAGE_MUSIC` (1ST_READs patched by the tool) read word by word against the disc's
+(`symbols_dc.txt`, S_PL programs at 0x0CE30000). Both change three gdFs LBAs (45150 -> 150: a CD's), nothing for us.
+
+- **Enhanced Training Mode** (always on): `training_disp` (vs_sys.c) calls `host_training_info(side)`
+  (`ports/port/game/training_glue.c`): H the damage taken, T the combo's, D the stun count, "UK P" the other's
+  jump attack counts, FS when flying. y from the port's damage line (+26). START+LK on side 1 sets the other's
+  jump_atk_cnt to 0xFF, as the mod.
+- **Glitch fixes**, each its own line on VITA CONFIG.'s second page (GUILE HYPER, GAMBIT STRIKE, JUGGERNAUT GLOW; env
+  `GLITCH_GUILE`, `GLITCH_GAMBIT`, `GLITCH_JUGGERNAUT`, ON unless OFF, an older `GLITCH_MODS` read for the three;
+  always ON in a net session so both play the same; `glitch_mod(GLITCH_*)` in mods_hooks.h). The page's arrow row
+  (PAGE 2 / PAGE 1, X or LEFT/RIGHT) under the lines; the first page's five keep its scale (heights() from them only).
+  A piece's `type` is a Uint8: the rows' own pieces are 0x80 | row. Guile's unison keeps no `atck_level = 1` (s_pl02.c), Gambit's strike_wall reads the computer's
+  switches for a human too (s_pl28.c), Juggernaut's power-up that a hit cancelled comes back (`pw_lost`, s_pl29.c,
+  its flag in `LW->unk_03` per player, the mod's one global byte).
+- **B.Wolverine's face and select pictures**: data only, `ux0:data/mvc_2/always/` (`PLxx_FAC.BIN`, `SELTEX.BIN`),
+  read whatever MODS is, out of the fingerprint (looks).
+- **Expanded Palettes [16 Colors]** (`include/pal16.h`, only with MODS ON and all 59 `PLxx_DAT.BIN` of the mod in
+  the mods folder, their part 2 after the last part and 0xA00 bytes longer: `pal16_find`, "mods: expanded palettes
+  on"):
+  - palettes 0x800 words before the effects' (`EF_COL_ADRS`, `pl_color_set`), Sakura +40, SonSon +24 (pl_char.c);
+  - the select: A1/A2 alone pick no one; LP 0, LK 1, HP 2, HK 3, +4 A1, +8 A2, +12 both, held on the picking side;
+    `used` a u16; colours 4/5 not locked;
+  - the fighters' own colour tables as the mod's data has them: Zangief 24+3c / 72+3c, Morrigan 96+9c, 48+3c,
+    240+c (pls03_00 0x32/0x30+3c, pls03_03 0x60+9c), Iceman +64, SonSon 22 / +40 +41, Rogue c+1, Cyclops' beam
+    +160, BB Hood's win c+29, Jin +96 +101 +192 +240, Cammy's entrance line 0x90+c (the mod's code passes col_no as
+    the line, line 2 here as the disc);
+  - not in the mod's data: Morrigan's Silhouette Blade lines (126-131): the disc's table, colour % 6.
+  - the fight parts' comparison (trophies) stops at a looks' part put after them, so the pack counts as looks only.
+- The console's PL16_DAT.BIN (the disc's with one byte of part 3 changed) merged with the pack's palettes before it was
+  replaced (its old copy in Downloads/PSVITA/mods-backup).
+- Left out: the 12-18 pack's Custom Ratio.

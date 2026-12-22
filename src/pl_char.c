@@ -5,11 +5,13 @@
 #include "ef_char.h"
 #include "pl_char.h"
 #include "pl_color_old.h"
+#include "pal16.h"
 
 #define CG( w )	( *( CHAR_DATA * )&( w )->cg_prm )
 
-/* the special palette lines, after the six colours' eight lines of 16 */
-#define EF_COL_ADRS( pl )	( ( Uint16 * )( ( pl )->col_adrs + ( ( pl )->col_cnt * 128 + 0x300 ) * 2 ) )
+/* the special palette lines, after the six colours' eight lines of 16 (the port's expanded palettes: sixteen
+   colours', pal16.h) */
+#define EF_COL_ADRS( pl )	( ( Uint16 * )( ( pl )->col_adrs + ( ( pl )->col_cnt * 128 + PAL_WORDS ) * 2 ) )
 
 /****************************************************************/
 /*			Set an effect's animation							*/
@@ -174,7 +176,7 @@ Uint16 *get_pl_col_adrs( PLAYER_WORK *pl_w )
 		if( pl_w->armor_flag ) adrs = EF_COL_ADRS( pl_w ) + ( pl_w->pl_color + 8 ) * 16 ;
 		break ;
 	case PL_SAKURA :
-		if( pl_w->obj_flag ) adrs = EF_COL_ADRS( pl_w ) + ( pl_w->pl_color + 20 ) * 16 ;
+		if( pl_w->obj_flag ) adrs = EF_COL_ADRS( pl_w ) + ( pl_w->pl_color + ( PAL16 ? 40 : 20 ) ) * 16 ;
 		break ;
 	case PL_JIN :
 		if( lw[8] ) adrs = EF_COL_ADRS( pl_w ) + pl_w->pl_color * 6 * 16 ;
@@ -261,19 +263,19 @@ void pl_color_set( PLAYER_WORK *pl_w, int no )
 		break ;
 	case 3 :
 		if( pl_w->pl_type == PL_SONSON && pl_w->armor_flag ){
-			adrs = EF_COL_ADRS( pl_w ) + ( pl_w->pl_color + 14 ) * 16 ;
+			adrs = EF_COL_ADRS( pl_w ) + ( pl_w->pl_color + ( PAL16 ? 24 : 14 ) ) * 16 ;
 			pl_col_copy( pl_w, col, adrs, pl_w->col_cnt ) ;
 			break ;
 		}
 	case 4 :
 	case 5 :
 	case 6 :
-		i = pl_w->col_cnt * ( ( no - 3 ) * 2 + ( Sys->game_timer0 & 1 ) ) * 16 + 0x300 ;
+		i = pl_w->col_cnt * ( ( no - 3 ) * 2 + ( Sys->game_timer0 & 1 ) ) * 16 + PAL_WORDS ;
 		adrs = ( Uint16 * )pl_w->col_adrs + i ;
 		pl_col_copy( pl_w, col, adrs, pl_w->col_cnt ) ;
 		break ;
 	case 7 :
-		i = pl_w->col_cnt * ( ( Sys->game_timer0 & 1 ) * 2 + 3 ) * 16 + 0x300 ;
+		i = pl_w->col_cnt * ( ( Sys->game_timer0 & 1 ) * 2 + 3 ) * 16 + PAL_WORDS ;
 		adrs = ( Uint16 * )pl_w->col_adrs + i ;
 		pl_col_copy( pl_w, col, adrs, pl_w->col_cnt ) ;
 		return ;

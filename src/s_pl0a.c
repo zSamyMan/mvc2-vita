@@ -3,6 +3,7 @@
 #include "player.h"
 #include "pl_char.h"
 #include "pl_color.h"
+#include "pal16.h"	/* the port's: the MOD TOOL's expanded palettes */
 #include "pl0a_def.h"
 
 /* what she reads of other characters' own work when she takes their power */
@@ -1036,7 +1037,7 @@ static void win_move( PLAYER_WORK *pl_w )
 		else {
 			pl_w->routine_3 ++ ;
 			pl_w->pos.y = pl_w->ground_y ;
-			ef_color_set( pl_w, 0, pl_w->pl_no + 20, 1 ) ;
+			ef_color_set( pl_w, 0, PAL16 ? pl_w->pl_color + 1 : pl_w->pl_no + 20, 1 ) ;
 			pl_char_set( pl_w, Char_Win, land_no[Rnd() & 7] ) ;
 			land_set( pl_w ) ;
 			pl_voice_req( pl_w, 16 ) ;

@@ -5,6 +5,9 @@
 #include "pl_char.h"
 #include "pl_color.h"
 #include "pl28_def.h"
+#ifdef HOST_PORT
+#include "mods_hooks.h"	/* the port's: the MOD TOOL's glitch mods */
+#endif
 
 /* the character's own work, in tlocal */
 typedef struct PL28_LOCAL_W {
@@ -1574,6 +1577,11 @@ static void strike_wall( PLAYER_WORK *pl_w )
 				if( pl_w->atck_pk ) goto fire ;
 				else goto wall ;
 			}
+#ifdef HOST_PORT
+			/* the MOD TOOL's Remove Gambit Glitch: the strength and punch or kick set again from the strike's own
+			   command's buttons (com_w2) before it fires off the wall */
+			if( glitch_mod( GLITCH_GAMBIT ) ) com_sw_set( pl_w, &pl_w->com_w2 ) ;
+#endif
 			if( !( pl_w->pl_sw_new & KEY_BACK ) ) goto wall ;
 		fire :
 			pl_w->timer0 -- ;

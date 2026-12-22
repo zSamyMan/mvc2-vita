@@ -815,7 +815,11 @@ void ADXT_Pause(ADXT adxt, Sint32 sw) {
 /* the file opened and its header read with the player stopped, so with the sound thread off it */
 void dc_disc_op(void);          /* dc_gd.c */
 
+const char* dc_mods_stage_song(const char* name, char* buf);    /* dc_mods.c */
+
 void ADXT_StartFname(ADXT adxt, char* fname) {
+    char song[16];
+    fname = (char*)dc_mods_stage_song(fname, song);     /* a stage added's own song (mods/stages/.../bgm.adx) */
     dc_disc_op();
     if (adxt == NULL) {
         return;

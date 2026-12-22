@@ -96,4 +96,25 @@ static inline int rematch_on(void) {
     return host_rematch_on != 0 && host_rematch_on();
 }
 
+/* the MOD TOOL's (paxtez) mods, written again in C (ports/MODS.md). Its glitch mods: Guile's team hyper glitch as the
+   arcade's (s_pl02.c), Gambit's Cajun Strike glitch gone (s_pl28.c), Juggernaut's power-up glow kept to the power-up
+   (s_pl29.c): each its own line on VITA CONFIG.'s second page, ON unless env.txt has GLITCH_GUILE, GLITCH_GAMBIT or
+   GLITCH_JUGGERNAUT =OFF; always ON in a network session (both consoles the same). Its Enhanced Training Mode
+   (vs_sys.c's training_disp) is always on */
+enum { GLITCH_GUILE, GLITCH_GAMBIT, GLITCH_JUGGERNAUT, GLITCHES };
+int host_glitch_on(int which);
+#pragma weak host_glitch_on
+static inline int glitch_mod(int which) {
+    return host_glitch_on == 0 || host_glitch_on(which);
+}
+/* the MOD TOOL's Expanded Palettes [16 Colors] (include/pal16.h): MODS ON and its fighters' data in the mods' folder */
+int host_pal16_on(void);
+#pragma weak host_pal16_on
+static inline int pal16(void) {
+    return host_pal16_on != 0 && host_pal16_on();
+}
+/* the training's line of figures (the MOD TOOL's ATK INFO), drawn by the port: the player at side's figures */
+void host_training_info(int side);
+#pragma weak host_training_info
+
 #endif

@@ -3,6 +3,7 @@
 #include "player.h"
 #include "pl_char.h"
 #include "pl_color.h"
+#include "pal16.h"	/* the port's: the MOD TOOL's expanded palettes */
 #include "o_sub1.h"
 #include "pl24_def.h"
 
@@ -3668,6 +3669,11 @@ static void appear_color_set( PLAYER_WORK *pl_w )
 	Uint16 *src ;
 	int i ;
 
+	/* expanded palettes: the sixteen colours' entrance lines are in the data, after its 0x90 lines of effects */
+	if( PAL16 ){
+		ef_color_set( pl_w, 2, pl_w->pl_color + 0x90, 1 ) ;
+		return ;
+	}
 	ow->trans_flag = 1 ;
 	src = appear_color[pl_w->pl_color] ;
 	dst = ow->col ;

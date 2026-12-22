@@ -4,13 +4,18 @@
 #include "pl_char.h"
 #include "pl_color.h"
 #include "pl29_def.h"
+#ifdef HOST_PORT
+#include "mods_hooks.h"	/* the port's: the MOD TOOL's glitch mods */
+#endif
 
 /* the character's own work, in tlocal */
 typedef struct PL29_LOCAL_W {
 	Uint8	rush_col;		/* 00: the charge of sp_headcrush has set his colour */
 	Sint8	flash;			/* 01: the charge's flash, 0 to 3 */
 	Sint8	pw_timer;		/* 02: frames left of the power-up's pose, sp_powerup */
-	Uint8	unk_03;
+	Uint8	unk_03;		/* 03: the port's: the MOD TOOL's Fix Juggernaut Flashing found his power kept with the
+				   power-up off (pw_lost): it glows on until the next power-up (the mod's one flag, kept
+				   by player here) */
 	Uint8	pw_on;			/* 04: the power-up is on */
 	Uint8	pw_set;			/* 05: sp_powerup asks for it; the next move clears it */
 	Sint8	pw_used;		/* 06: a powered hit or a throw has used it */
@@ -113,12 +118,31 @@ void pl29_tbl_set( PLAYER_WORK *pl_w )
 /****************************************************************/
 /*			Commands											*/
 /****************************************************************/
+#ifdef HOST_PORT
+/*==============================================================*/
+/*			The MOD TOOL's Fix Juggernaut Flashing: his power	*/
+/*			(atck_pow) kept with the power-up off, the power-up	*/
+/*			set on again, glowing until the next one			*/
+/*==============================================================*/
+static void pw_lost( PLAYER_WORK *pl_w )
+{
+	if( !pl_w->atck_pow || LW->pw_on || LW->pw_set ) return ;
+	LW->pw_set = 1 ;
+	LW->pw_on = 1 ;
+	LW->pw_used = 0 ;
+	LW->unk_03 = 1 ;
+}
+#endif
+
 void pl29_com_ck( PLAYER_WORK *pl_w )
 {
 	if( pl_v_combi_ck( pl_w ) ) return ;
 	if( pl_assist_ck( pl_w ) ) return ;
 	if( pl_change_ck( pl_w ) ) return ;
 	if( pl_vcounter_ck( pl_w ) ) return ;
+#ifdef HOST_PORT
+	if( glitch_mod( GLITCH_JUGGERNAUT ) ) pw_lost( pl_w ) ;
+#endif
 	if( powerup_ck( pl_w ) ) return ;
 	if( headcrush_ck( pl_w ) ) return ;
 	if( quake_ck( pl_w ) ) return ;
@@ -249,6 +273,17 @@ void pl29_main( PLAYER_WORK *pl_w )
 	}
 	if( !LW->pw_on ) return ;
 	if( !pl_w->vital_new ) goto off ;
+#ifdef HOST_PORT
+	if( glitch_mod( GLITCH_JUGGERNAUT ) ){
+		/* the MOD TOOL's Fix Juggernaut Flashing: the power kept (pw_lost) glows on and no hit uses it; a used
+		   power-up off before one asked for again */
+		if( LW->unk_03 ) goto glow ;
+		if( LW->pw_used ) goto off ;
+		if( LW->pw_set ) goto on ;
+		if( pl_w->cg_atck_flag & CG_ATCK_ALL ) goto on ;
+		goto off ;
+	}
+#endif
 	if( LW->pw_set ) goto on ;
 	if( LW->pw_used ) goto off ;
 	if( pl_w->cg_atck_flag & CG_ATCK_ALL ) goto on ;
@@ -262,6 +297,9 @@ on:
 		pl_w->atck_pow = 0 ;
 		LW->pw_used = -1 ;
 	}
+#ifdef HOST_PORT
+glow:
+#endif
 	LW->pw_glow ++ ;
 	LW->pw_glow &= 7 ;
 	ef_color_set( pl_w, 0, LW->pw_glow + pl_w->pl_color * 10 + 2, 1 ) ;
@@ -976,6 +1014,9 @@ static void powerup_init( PLAYER_WORK *pl_w )
 	pl_w->pos.y = pl_w->ground_y ;
 	LW->pw_timer = 50 ;
 	LW->pw_set = 1 ;
+#ifdef HOST_PORT
+	if( glitch_mod( GLITCH_JUGGERNAUT ) ) LW->unk_03 = 0 ;	/* Fix Juggernaut Flashing: a power-up of his own again */
+#endif
 	pl_w->pl_stance = STANCE_STAND ;
 	pl_w->atck_pow = 48 ;
 	pl_dir_set( pl_w ) ;

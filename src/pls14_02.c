@@ -4,6 +4,7 @@
 #include "player.h"
 #include "ef_char.h"
 #include "pl_char.h"
+#include "pal16.h"	/* the port's: the MOD TOOL's expanded palettes */
 #include "pl14_def.h"
 
 /* the effect's own work: the animation she was in when it began */
@@ -168,7 +169,7 @@ static void pls14_02_aura_init( PLAYER_WORK *ew )
 	ew->routine_2 ++ ;
 	pl_char_set( ew, 22, 57 ) ;
 	ew->prio = 7 ;
-	ef_color_set( pl_w, 2, 12, 2 ) ;
+	ef_color_set( pl_w, 2, PAL16 ? 22 : 12, 2 ) ;
 	ew->alpha = 0.5f ;
 	ew->scale.x = pl_w->scale.x + 0.3f ;
 	ew->scale.y = pl_w->scale.y + 0.2f ;
