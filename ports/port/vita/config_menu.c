@@ -286,7 +286,7 @@ static struct {
 } strip = { NULL, 0, 0, 0, 0, -1, -1, 0 };
 
 /* T_CTL0 + a scheme's picture: VITA, PS2, GRIP, PSTV, and PS2's on a PS TV (CTL_PS2_TV) */
-enum { T_MARBLE, T_PILLS, T_FONT, T_ICONS, T_KC, T_TITLE, T_LOGO, T_PLATE, T_MSG, T_SFCAP, T_SFPLATE, T_SFGLOW, T_CTL0, T_CTL1, T_CTL2, T_CTL3, T_CTL4, PICS };
+enum { T_MARBLE, T_PILLS, T_FONT, T_ICONS, T_KC, T_TITLE, T_LOGO, T_PLATE, T_MSG, T_SFCAP, T_SFPLATE, T_SFGLOW, T_WORDS, T_CTL0, T_CTL1, T_CTL2, T_CTL3, T_CTL4, PICS };
 enum { CTL_PS2_TV = 4 };
 /* BUTTON CONFIG's handheld console's picture, kc_vita.rgba (kc_diagram) */
 #define KC_ART_W 533
@@ -325,7 +325,7 @@ static void texel(uint16_t v, int fmt, uint8_t* o) {
    made); the letters are cut into T_TITLE on a thread of their own, the port's font drawn until they are there ---- */
 
 enum { LEFT, CENTRE, RIGHT };
-enum { DF_BOLD, DF_THIN };
+enum { DF_BOLD, DF_THIN, DF_COND };
 typedef struct {
     char c;                     /* 0: a part of the letter before, dx along */
     uint8_t tex;                /* DM0CTEX's 6, 9 or 12 */
@@ -377,6 +377,15 @@ static const DGLYPH thin_glyphs[] = {
 };
 #define BOLD_N ((int)(sizeof bold_glyphs / sizeof bold_glyphs[0]))
 #define THIN_N ((int)(sizeof thin_glyphs / sizeof thin_glyphs[0]))
+/* OPTION's BUTTON CONFIG.'s letters (DM0C's texture 7, narrower than texture 6's): VITA CONFIG.'s, so its CONFIG. is
+   BUTTON CONFIG.'s own. '#' the word CONFIG whole (its letters as the disc spaces them), V from texture 12's VS-NET,
+   I from CONTINUE, A and T from DATA, the dot from line 4's; their capitals 15 rows (texture 6's 16) */
+static const DGLYPH cond_glyphs[] = {
+    { 'V', 12, 5, 17, 167.87f, 183.20f, 165, 185, 0 },  { 'I', 7, 138, 140, 4.87f, 20.20f, 2, 22, 0 },
+    { 'T', 7, 137, 150, 28.87f, 44.20f, 26, 46, 0 },    { 'A', 7, 121, 135, 28.87f, 44.20f, 26, 46, 0 },
+    { '#', 7, 8, 86, 52.87f, 68.20f, 50, 70, 0 },      { '.', 7, 212, 214, 76.87f, 92.20f, 74, 94, 0 },
+};
+#define COND_N ((int)(sizeof cond_glyphs / sizeof cond_glyphs[0]))
 
 static const struct {
     const DGLYPH* g;
@@ -384,10 +393,11 @@ static const struct {
     int cap, pad;               /* its capitals' rows; the room round a letter in T_TITLE */
     float gap, space;           /* between two letters' whites, and a space's (in texels) */
     int y, layer_dy;            /* its letters' first row in T_TITLE; its layers' (BOLD: white, edge 3, edge 2) */
-} dfonts[2] = { { bold_glyphs, BOLD_N, 16, 4, 1.5f, 5.0f, 0, 72 }, { thin_glyphs, THIN_N, 17, 2, 1.5f, 8.0f, 216, 0 } };
+} dfonts[3] = { { bold_glyphs, BOLD_N, 16, 4, 1.5f, 5.0f, 0, 72 }, { thin_glyphs, THIN_N, 17, 2, 1.5f, 8.0f, 216, 0 },
+                { cond_glyphs, COND_N, 15, 4, 1.5f, 5.0f, 48, 72 } };     /* COND in BOLD's free third row */
 #define DF_W 512
 #define DF_H 256
-static uint16_t df_x[2][32 + BOLD_N], df_y[2][32 + BOLD_N], df_w[2][32 + BOLD_N];  /* each letter's cell */
+static uint16_t df_x[3][32 + BOLD_N], df_y[3][32 + BOLD_N], df_w[3][32 + BOLD_N];  /* each letter's cell */
 
 /* a letter's white's width in texels (its parts' together) */
 static int dglyph_width(const DGLYPH* g, int k, int n) {
@@ -441,11 +451,11 @@ static float dcover(const uint8_t* t, int x, int y, int s, int e, int bold) {
 /* the fonts cut into px (DF_W by DF_H): 0 if the textures aren't the ones (BOLD's O, THIN's E without white) */
 static int dfonts_cut(uint8_t* px, const uint8_t* const tex[16]) {
     int f, ok = 1;
-    for (f = 0; f < 2; f++) {
+    for (f = 0; f < 3; f++) {
         const DGLYPH* g = dfonts[f].g;
         int n = dfonts[f].n, pad = dfonts[f].pad, cap = dfonts[f].cap, ch = cap + 2 * pad, k, x = 0, y = dfonts[f].y;
         for (k = 0; k < n; k++) {
-            enum { CW = 40, CH = 28 };
+            enum { CW = 96, CH = 28 };     /* COND's CONFIG a letter */
             float cov[CH][CW];
             int w, j, cx, cy, whites = 0;
             if (g[k].c == 0) {
@@ -475,10 +485,10 @@ static int dfonts_cut(uint8_t* px, const uint8_t* const tex[16]) {
                         float va = 0, vb = 0, v;
                         int dxp = pad + 1 + q->dx + sx - q->s;
                         if (ya >= y0 && ya <= y1) {
-                            va = dcover(t, sx, ya, q->s, q->e, f == DF_BOLD);
+                            va = dcover(t, sx, ya, q->s, q->e, f != DF_THIN);
                         }
                         if (yb >= y0 && yb <= y1) {
-                            vb = dcover(t, sx, yb, q->s, q->e, f == DF_BOLD);
+                            vb = dcover(t, sx, yb, q->s, q->e, f != DF_THIN);
                         }
                         v = va + (vb - va) * fy;
                         if (dxp >= 0 && dxp < CW && pad + cy >= 0 && pad + cy < CH && v > cov[pad + cy][dxp]) {
@@ -494,7 +504,7 @@ static int dfonts_cut(uint8_t* px, const uint8_t* const tex[16]) {
                     int r;
                     o[0] = o[1] = o[2] = 255, o[3] = (uint8_t)(cov[cy][cx] * 255.0f + 0.5f);
                     whites += cov[cy][cx] > 0.8f;
-                    if (f != DF_BOLD) {
+                    if (f == DF_THIN) {
                         continue;
                     }
                     for (r = 3; r >= 2; r--) {
@@ -509,10 +519,10 @@ static int dfonts_cut(uint8_t* px, const uint8_t* const tex[16]) {
                                 }
                             }
                         }
-                        /* the disc's edge: 2 texels round the white (a knight's move in), its corners' diagonal
-                           faint; the label's (r 2) a texel's half thinner */
+                        /* the disc's edge (its words' in textures 6 and 7: black, whole, cut hard, nothing faint
+                           round it): 2 texels round the white, a knight's move in for 3, straight only for 2 */
                         e[0] = e[1] = e[2] = 255;
-                        e[3] = cov[cy][cx] > 0.05f || d2 <= (r == 3 ? 5 : 2) ? 255 : d2 <= (r == 3 ? 8 : 4) ? (r == 3 ? 50 : 110) : 0;
+                        e[3] = cov[cy][cx] > 0.05f || d2 <= (r == 3 ? 5 : 4) ? 255 : 0;
                     }
                 }
             }
@@ -660,6 +670,137 @@ static int msg_cut(uint8_t* px, const uint8_t* const src[3]) {
     return ok > 10;
 }
 
+/* ---- the BOLD letters made for the small sizes (capitals 10 to 16 dots): T_TITLE's 16 shrunk by a dot's share
+   of each texel (its area), each letter's white made a whole number of dots wide, its edges then made on the dots
+   themselves as T_TITLE's are on its texels; drawn a texel a dot on whole dots, nothing filtered: every stroke and
+   edge as even as the disc's letters (bilinear's shrinking of the 16 made strokes of uneven width, edges lost
+   between letters: NETCODE's E and T) ---- */
+#define DV_MIN 10
+#define DV_MAX 16
+#define DV_P 4                  /* a cell's dots round the letter's white */
+#define DV_W 1024
+#define DV_H 512
+#define DV_LH 170               /* a layer's rows: the white, then the edge 3's, the edge 2's */
+static uint16_t dv_x[DV_MAX - DV_MIN + 1][BOLD_N], dv_y[DV_MAX - DV_MIN + 1][BOLD_N];
+static uint8_t dv_w[DV_MAX - DV_MIN + 1][BOLD_N];
+
+/* a dot's share of each texel along one way: the dot from a to b (texels), its texels i0.. and their weights */
+static int dv_span(float a, float b, int limit, int* i0, float* wt) {
+    int i = (int)floorf(a), n = 0;
+    float len = b - a;
+    *i0 = i;
+    for (; (float)i < b && n < 4; i++, n++) {
+        float lo = a > (float)i ? a : (float)i, hi = b < (float)(i + 1) ? b : (float)(i + 1);
+        wt[n] = i >= 0 && i < limit && hi > lo ? (hi - lo) / len : 0.0f;
+    }
+    return n;
+}
+
+static void words_cut(const uint8_t* px, uint8_t* out) {
+    const DGLYPH* g = dfonts[DF_BOLD].g;
+    const int pad = dfonts[DF_BOLD].pad, n = dfonts[DF_BOLD].n;
+    int c, y = 0;
+    for (c = DV_MIN; c <= DV_MAX; c++) {
+        const float s = (float)c / (float)dfonts[DF_BOLD].cap;
+        const int rh = c + 2 * DV_P;
+        int k, x = 0;
+        for (k = 0; k < n; k++) {
+            enum { VW = 48, VH = 2 * DV_P + DV_MAX };
+            float cov[VH][VW];
+            int width, wt, cw, X, Y;
+            float hs;
+            if (g[k].c == 0) {
+                continue;
+            }
+            width = dglyph_width(g, k, n);
+            wt = (int)floorf((float)width * s + 0.5f);
+            wt = wt < 1 ? 1 : wt;
+            hs = (float)wt / (float)width;
+            cw = wt + 2 * DV_P;
+            if (cw > VW) {
+                continue;
+            }
+            if (x + cw > DV_W) {
+                x = 0, y += rh + 1;
+            }
+            if (y + rh > DV_LH) {
+                return;
+            }
+            dv_x[c - DV_MIN][k] = (uint16_t)x, dv_y[c - DV_MIN][k] = (uint16_t)y, dv_w[c - DV_MIN][k] = (uint8_t)cw;
+            /* the dot X, Y: T_TITLE's white from pad + 1 + (X - P - px) / hs across, pad + (Y - P - py) / s down
+               (across first, each texel row's, then down); the phase px, py (a dot's fraction) the one making its
+               strokes sharpest: px any letter's (each is placed on its own), py only the marks off the capitals' rows
+               (a dash's two half grey rows made one white) */
+            {
+                static const float phases[5] = { 0.0f, -0.25f, 0.25f, -0.5f, 0.5f };
+                const int ch = dfonts[DF_BOLD].cap + 2 * pad, sw = df_w[DF_BOLD][k];
+                const int marks = g[k].c == '-' || g[k].c == '+' || g[k].c == ':' || g[k].c == '.';
+                float across[2 * DV_P + DV_MAX + 4][VW], wt[4], best = -1.0f;
+                int r, i0, m, j, a, b;
+                for (a = 0; a < (marks ? 5 : 3); a++) {
+                    for (X = 0; X < cw; X++) {
+                        float x0 = (float)(X - DV_P) - phases[a];
+                        m = dv_span((float)(pad + 1) + x0 / hs, (float)(pad + 1) + (x0 + 1.0f) / hs, sw, &i0, wt);
+                        for (r = 0; r < ch && r < (int)(sizeof across / sizeof across[0]); r++) {
+                            const uint8_t* row = px + ((size_t)(df_y[DF_BOLD][k] + r) * DF_W + df_x[DF_BOLD][k]) * 4 + 3;
+                            float sum = 0.0f;
+                            for (j = 0; j < m; j++) {
+                                sum += wt[j] != 0.0f ? wt[j] * row[(i0 + j) * 4] : 0.0f;
+                            }
+                            across[r][X] = sum / 255.0f;
+                        }
+                    }
+                    for (b = 0; b < (marks ? 5 : 1); b++) {
+                        float tcov[VH][VW], score = 0.0f;
+                        for (Y = 0; Y < rh; Y++) {
+                            float y0 = (float)(Y - DV_P) - phases[b];
+                            m = dv_span((float)pad + y0 / s, (float)pad + (y0 + 1.0f) / s, ch, &i0, wt);
+                            for (X = 0; X < cw; X++) {
+                                float sum = 0.0f;
+                                for (j = 0; j < m; j++) {
+                                    sum += wt[j] != 0.0f ? wt[j] * across[i0 + j][X] : 0.0f;
+                                }
+                                tcov[Y][X] = sum;
+                                score += sum * sum;
+                            }
+                        }
+                        if (score > best + 1e-3f) {     /* the first (no phase) kept when as sharp */
+                            best = score;
+                            memcpy(cov, tcov, sizeof cov);
+                        }
+                    }
+                }
+            }
+            for (Y = 0; Y < rh; Y++) {
+                for (X = 0; X < cw; X++) {
+                    uint8_t* o = out + ((size_t)(y + Y) * DV_W + x + X) * 4;
+                    int r, dx, dy, d2 = 1 << 20;
+                    o[0] = o[1] = o[2] = 255, o[3] = (uint8_t)(fminf(cov[Y][X], 1.0f) * 255.0f + 0.5f);
+                    if (cov[Y][X] <= 0.05f) {
+                        /* the nearest dot of white (its cover half or more): T_TITLE's edges' rule (dfonts_cut) */
+                        for (dy = -2; dy <= 2; dy++) {     /* only d2 up to 5 matters: 2 dots each way */
+                            for (dx = -2; dx <= 2; dx++) {
+                                int yy = Y + dy, xx = X + dx;
+                                if (dx * dx + dy * dy < d2 && yy >= 0 && yy < rh && xx >= 0 && xx < cw &&
+                                    cov[yy][xx] >= 0.5f) {
+                                    d2 = dx * dx + dy * dy;
+                                }
+                            }
+                        }
+                    }
+                    for (r = 3; r >= 2; r--) {
+                        uint8_t* e = o + (size_t)DV_LH * (r == 3 ? 1 : 2) * DV_W * 4;
+                        e[0] = e[1] = e[2] = 255;
+                        e[3] = cov[Y][X] > 0.05f || d2 <= (r == 3 ? 5 : 4) ? 255 : 0;     /* dfonts_cut's */
+                    }
+                }
+            }
+            x += cw + 1;
+        }
+        y += rh + 1;
+    }
+}
+
 /* the textures read for them on a thread of their own, begun with the menus' font (or OPTION's menu): from the
    disc's cache in memory, or their 128 KB each from the card, the game never waiting on it */
 #define DF_TEX_LEN (256 * 256 * 2)
@@ -723,9 +864,19 @@ static int title_main(SceSize args, void* argp) {
         f = NULL;
     }
     if (got && px != NULL && dfonts_cut(px, tex)) {
+        uint8_t* wpx;
         pics[T_TITLE].w = DF_W, pics[T_TITLE].h = DF_H;
         __sync_synchronize();
-        pics[T_TITLE].px = px;
+        pics[T_TITLE].px = px;      /* drawn scaled until the small sizes' are made (kept: never freed) */
+        wpx = calloc((size_t)DV_W * DV_H, 4);
+        if (wpx != NULL) {
+            uint64_t tw = sceKernelGetProcessTimeWide();
+            words_cut(px, wpx);
+            host_log("menu: the small sizes' letters made in %.1f ms", (sceKernelGetProcessTimeWide() - tw) / 1000.0);
+            pics[T_WORDS].w = DV_W, pics[T_WORDS].h = DV_H;
+            __sync_synchronize();
+            pics[T_WORDS].px = wpx;
+        }
         px = NULL;
     }
     msg[0] = got ? tex[10] : NULL, msg[1] = got ? tex[15] : NULL, msg[2] = f;
@@ -750,7 +901,7 @@ static void title_load_start(void) {
     if (__sync_lock_test_and_set(&title_started, 1)) {
         return;
     }
-    th = sceKernelCreateThread("menu_letters", title_main, 191, 32 * 1024, 0, 0, NULL);
+    th = sceKernelCreateThread("menu_letters", title_main, 191, 64 * 1024, 0, 0, NULL);  /* words_cut's cells */
     if (th < 0 || sceKernelStartThread(th, 0, NULL) < 0) {
         host_log("menu: no thread for the disc's letters (%08X)", th);
     }
@@ -762,23 +913,111 @@ static void draw2d(unsigned tex, const RD2D_VTX* v, int n);
 static float rot_s;     /* turn()'s (below): a turn's sine, 0 unturned */
 /* a space's texels when not the font's (the game's pills' words: BUTTON's N and CONFIG.'s C 16.5 apart) */
 static float df_space;
+static const float* df_kern;    /* when set: the texels between each two characters (a space's then df_space) */
 #define PILL_SPACE 13.5f
 #define MENU_SPACE 7.0f     /* the port's menus' pills (the rooms' menu): JOIN A ROOM's short A not adrift */
 
 /* s's width in font's letters, its capitals cap dots tall; -1 when it has a letter the font hasn't (by the tables
    alone: the same before the letters are cut) */
+static int words_cap(int font, float cap);
+static float words_width(const char* s, int c);
+
 static float disc_width(int font, const char* s, float cap) {
     float w = 0, sc = cap / (float)dfonts[font].cap;
     const char* p;
+    if (words_cap(font, cap)) {
+        return words_width(s, words_cap(font, cap));     /* the small sizes': what's drawn */
+    }
     for (p = s; *p != 0; p++) {
         int k = *p == ' ' ? -2 : dglyph_find(font, *p);
         if (k == -1) {
             return -1.0f;
         }
         w += (k == -2 ? (df_space > 0.0f ? df_space : dfonts[font].space) : (float)dglyph_width(dfonts[font].g, k, dfonts[font].n)) +
-             (p != s ? dfonts[font].gap : 0.0f);
+             (p != s ? (df_kern != NULL ? df_kern[p - s - 1] : dfonts[font].gap) : 0.0f);
     }
     return w * sc;
+}
+
+/* the small sizes' gaps between two letters' whites (the disc's 1.5 texels, the game's 1.25 scale's nearly 2 dots:
+   whole dots, up, so two letters' whites always have their edge between them) and spaces */
+static float words_gap(int c) {
+    return ceilf(dfonts[DF_BOLD].gap * (float)c / (float)dfonts[DF_BOLD].cap - 0.01f);
+}
+
+static float words_space(int c) {
+    return floorf((df_space > 0.0f ? df_space : dfonts[DF_BOLD].space) * (float)c / (float)dfonts[DF_BOLD].cap + 0.5f);
+}
+
+/* the small sizes' in use for a cap: 0 when not (turned, not made yet, out of their range) */
+static int words_cap(int font, float cap) {
+    return font == DF_BOLD && rot_s == 0.0f && pics[T_WORDS].px != NULL && cap >= DV_MIN - 0.5f && cap < DV_MAX + 0.5f
+               ? (int)floorf(cap + 0.5f)
+               : 0;
+}
+
+/* s's width in the small size c; -1 with a letter the font hasn't */
+static float words_width(const char* s, int c) {
+    const int z = c - DV_MIN;
+    float w = 0.0f;
+    const char* p;
+    for (p = s; *p != 0; p++) {
+        int k = *p == ' ' ? -2 : dglyph_find(DF_BOLD, *p);
+        if (k == -1) {
+            return -1.0f;
+        }
+        w += (p != s ? words_gap(c) : 0.0f) + (k < 0 ? words_space(c) : (float)(dv_w[z][k] - 2 * DV_P));
+    }
+    return w;
+}
+
+/* s in BOLD's letters made for capitals c dots tall (words_cut), a texel a dot on whole dots: disc_text's for them */
+static float words_text(const char* s, float x, float cy, int c, int align, unsigned top, unsigned bottom,
+                        unsigned edge, int edge_r) {
+    RD2D_VTX v[6 * 40];
+    const int z = c - DV_MIN, rh = c + 2 * DV_P;
+    const float gp = words_gap(c), sp = words_space(c);
+    float w = words_width(s, c), pen, gy;
+    const char* p;
+    int pass;
+    if (w <= 0.0f) {
+        return 0.0f;
+    }
+    if (pics[T_WORDS].tex == 0) {
+        pics[T_WORDS].tex = rd_vgl_2d_texture(pics[T_WORDS].px, pics[T_WORDS].w, pics[T_WORDS].h, 1);
+    }
+    x -= align == CENTRE ? w * 0.5f : align == RIGHT ? w : 0.0f;
+    x = floorf(x + 0.5f);
+    gy = floorf(cy - (float)c * 0.5f + 0.5f) - (float)DV_P;
+    for (pass = edge_r ? 0 : 1; pass < 2; pass++) {
+        int n = 0, dy = pass ? 0 : DV_LH * (edge_r == 3 ? 1 : 2);
+        unsigned c0 = pass ? top : edge, c1 = pass ? bottom : edge;
+        pen = x;
+        for (p = s; *p != 0; p++) {
+            int k = *p == ' ' ? -2 : dglyph_find(DF_BOLD, *p);
+            if (p != s) {
+                pen += gp;
+            }
+            if (k < 0) {
+                pen += sp;
+                continue;
+            }
+            if (dv_w[z][k] == 0) {
+                continue;
+            }
+            n += quad_at(v + n, T_WORDS, pen - DV_P, gy, pen - DV_P + dv_w[z][k], gy + rh, dv_x[z][k],
+                         (float)(dv_y[z][k] + dy), dv_x[z][k] + dv_w[z][k], (float)(dv_y[z][k] + dy + rh), c0, c1);
+            pen += (float)(dv_w[z][k] - 2 * DV_P);
+            if (n + 6 > (int)(sizeof v / sizeof v[0])) {
+                draw2d(pics[T_WORDS].tex, v, n);
+                n = 0;
+            }
+        }
+        if (n > 0) {
+            draw2d(pics[T_WORDS].tex, v, n);
+        }
+    }
+    return w;
 }
 
 /* s in font's letters, its capitals cap dots tall and about cy, at x by align; its white top to bottom, BOLD's edge
@@ -793,6 +1032,9 @@ static float disc_text(int font, const char* s, float x, float cy, float cap, in
     if (w <= 0.0f || pics[T_TITLE].px == NULL) {
         return 0.0f;
     }
+    if (words_cap(font, cap)) {
+        return words_text(s, x, cy, words_cap(font, cap), align, top, bottom, edge, edge_r);
+    }
     if (pics[T_TITLE].tex == 0) {
         pics[T_TITLE].tex = rd_vgl_2d_texture(pics[T_TITLE].px, pics[T_TITLE].w, pics[T_TITLE].h, 1);
     }
@@ -804,7 +1046,8 @@ static float disc_text(int font, const char* s, float x, float cy, float cap, in
         w = 0.0f;
         for (p = s; *p != 0; p++) {
             int k = *p == ' ' ? -2 : dglyph_find(font, *p);
-            w += (p != s ? gp : 0.0f) + (k < 0 ? sp : floorf((float)dglyph_width(dfonts[font].g, k, dfonts[font].n) * sc + 0.5f));
+            w += (p != s ? (df_kern != NULL ? floorf(df_kern[p - s - 1] * sc + 0.5f) : gp) : 0.0f) +
+                 (k < 0 ? sp : floorf((float)dglyph_width(dfonts[font].g, k, dfonts[font].n) * sc + 0.5f));
         }
     }
     if (align == CENTRE) {
@@ -816,7 +1059,7 @@ static float disc_text(int font, const char* s, float x, float cy, float cap, in
         x = floorf(x + 0.5f);
     }
     /* every edge first, then the whites: a letter's edge never over its neighbour's white, as in the disc's words */
-    for (pass = font == DF_BOLD && edge_r ? 0 : 1; pass < 2; pass++) {
+    for (pass = font != DF_THIN && edge_r ? 0 : 1; pass < 2; pass++) {
         int n = 0, dy = pass ? 0 : dfonts[font].layer_dy * (edge_r == 3 ? 1 : 2);
         unsigned c0 = pass ? top : edge, c1 = pass ? bottom : edge;
         pen = x;
@@ -824,7 +1067,8 @@ static float disc_text(int font, const char* s, float x, float cy, float cap, in
             int k = *p == ' ' ? -2 : dglyph_find(font, *p);
             float gx, gy;
             if (p != s) {
-                pen += rot_s == 0.0f ? floorf(dfonts[font].gap * sc + 0.5f) : dfonts[font].gap * sc;
+                float gap = df_kern != NULL ? df_kern[p - s - 1] : dfonts[font].gap;
+                pen += rot_s == 0.0f ? floorf(gap * sc + 0.5f) : gap * sc;
             }
             if (k < 0) {
                 float sp = df_space > 0.0f ? df_space : dfonts[font].space;
@@ -3076,11 +3320,23 @@ void mg_game_item(const RD_GAME_ITEM* it, float x, float y, float h) {
     case RD_GI_LABEL:   /* OPTION's VITA CONFIG.: as its other lines' words, the disc's white tinted, a unit their
                            line (GAME OPTION's and BUTTON CONFIG.'s size there: a texel 1.03 of the game's dots) */
     {
-        float drawn;
-        df_space = PILL_SPACE;
-        drawn = disc_text(DF_BOLD, it->s, x, y, h * 0.763f, CENTRE, with_alpha(RGBA(255, 150, 0, 255), a),
-                          with_alpha(RGBA(255, 150, 0, 255), a), with_alpha(RGBA(0, 0, 0, 255), a), 3);
-        df_space = 0.0f;
+        /* BUTTON CONFIG.'s letters at its size (its line's unit 24 texels: the capitals' 15.33 rows), spaced as the
+           disc's: V I T A as CONFIG's and DATA's letters, BUTTON CONFIG.'s space (N to C: 17.3 texels), its dot 4.3
+           after G */
+        static const float kern[6] = { 2.0f, 2.0f, 1.0f, 0.0f, 0.0f, 4.3f };
+        float drawn = 0.0f;
+        if (strcmp(it->s, "VITA CONFIG.") == 0) {
+            df_space = 17.3f, df_kern = kern;
+            drawn = disc_text(DF_COND, "VITA #.", x, y, h * 15.33f / 24.0f, CENTRE, with_alpha(RGBA(255, 150, 0, 255), a),
+                              with_alpha(RGBA(255, 150, 0, 255), a), with_alpha(RGBA(0, 0, 0, 255), a), 3);
+            df_space = 0.0f, df_kern = NULL;
+        }
+        if (drawn == 0.0f) {
+            df_space = PILL_SPACE;
+            drawn = disc_text(DF_BOLD, it->s, x, y, h * 0.763f, CENTRE, with_alpha(RGBA(255, 150, 0, 255), a),
+                              with_alpha(RGBA(255, 150, 0, 255), a), with_alpha(RGBA(0, 0, 0, 255), a), 3);
+            df_space = 0.0f;
+        }
         if (drawn == 0.0f) {
             heavy_text(it->s, x, y, h, CENTRE, with_alpha(RGBA(255, 240, 110, 255), a),
                        with_alpha(RGBA(255, 135, 0, 255), a), with_alpha(RGBA(50, 15, 5, 255), a));
