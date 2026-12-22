@@ -128,6 +128,12 @@ void catch_ko_ck( PLAYER_WORK *pl_w );
 void vital_red_recover( void );
 void team_ko_set( PLAYER_WORK *pl_w );
 static void dm_vital_disp( PLAYER_WORK *pl_w, Sint16 dmg );
+#ifdef HOST_PORT
+static void dm_vital_was( PLAYER_WORK *pl_w ) ;
+#define VITAL_WAS( w )	dm_vital_was( w )
+#else
+#define VITAL_WAS( w )
+#endif
 void vital_red_timer( void );
 void def_plus_set( PLAYER_WORK *pl_w, int time, int pow );
 void speed_up_set( PLAYER_WORK *pl_w, int time );
@@ -318,6 +324,7 @@ static void dm_data_set( register PLAYER_WORK *dm_w, PLAYER_WORK *at_w )
 		if( vs_sys_work.vs_st == VS_FIGHT ) dmg = dm_calc( dm_w, &pl_work[at_w->work_no], hd, dmg ) ;
 	}
 	if( vs_sys_work.vs_st == VS_FIGHT && dm_w->vital_new ){
+		VITAL_WAS( dm_w ) ;
 		dm_red_set( dm_w, &dmg ) ;
 		if( ( dm_w->vital_new -= dmg ) <= 0 ){
 #ifdef TARGET_DC	/* nobody is knocked out in the training */
@@ -2095,6 +2102,7 @@ void vital_add_dmg( PLAYER_WORK *pl_w, Sint16 no )
 		int d = no ;
 		if( d ){
 			if( d < 0 ){
+				VITAL_WAS( pl_w ) ;
 				vital_sub( pl_w, no ) ;
 				dm_vital_disp( pl_w, no ) ;
 			} else {
@@ -2131,6 +2139,7 @@ void vital_sub( PLAYER_WORK *pl_w, Sint16 dmg )
 void vital_add_dmg2( PLAYER_WORK *pl_w, Sint16 no )
 {
 	if( vs_sys_w->vs_st != VS_FIGHT || !pl_w->vital_new ) return ;
+	VITAL_WAS( pl_w ) ;
 	vital_add( pl_w, no ) ;
 	if( pl_w->vital_new <= 0 ) pl_w->vital_new = pl_w->vital_red = 1 ;
 	dm_vital_disp( pl_w, no ) ;
@@ -2145,6 +2154,7 @@ void vital_add_dmg2( PLAYER_WORK *pl_w, Sint16 no )
 void hold_damage( PLAYER_WORK *pl_w, Sint16 no )
 {
 	if( vs_sys_w->vs_st != VS_FIGHT || !pl_w->vital_new ) return ;
+	VITAL_WAS( pl_w ) ;
 	vital_add( pl_w, no ) ;
 #ifdef TARGET_DC	/* nobody is knocked out in the training */
 	if( pl_w->vital_new <= 0 ){
@@ -2350,6 +2360,24 @@ void team_ko_set( PLAYER_WORK *pl_w )
 		}
 	}
 }
+
+#ifdef HOST_PORT
+/*==============================================================*/
+/*			The port's: the vital about to fall, when it rose	*/
+/*			since the last hit's (the training's refill, the	*/
+/*			red vital's recovery), taken as the last hit's,		*/
+/*			and the combo's start raised as much: DAMAGE and	*/
+/*			TOTAL DAMAGE never below 0 (the disc's showed the	*/
+/*			refill taken off a throw's or a drain's damage)		*/
+/*==============================================================*/
+static void dm_vital_was( PLAYER_WORK *pl_w )
+{
+	if( pl_w->vital_new > pl_w->combo_damage ){
+		pl_w->combo_vital += pl_w->vital_new - pl_w->combo_damage ;
+		pl_w->combo_damage = pl_w->vital_new ;
+	}
+}
+#endif
 
 /*==============================================================*/
 /*			The vital the bar shows falling						*/

@@ -358,6 +358,14 @@ The two packs in `Downloads/STAGE_MUSIC` (1ST_READs patched by the tool) read wo
   (`ports/port/game/training_glue.c`): H the damage taken, T the combo's, D the stun count, "UK P" the other's
   jump attack counts, FS when flying. y from the port's damage line (+26). START+LK on side 1 sets the other's
   jump_atk_cnt to 0xFF, as the mod.
+  2026-12-22 (the user's layout, from a picture): a panel, one line under another, orange names (font 56) and white
+  values (29) right aligned: DAMAGE, TOTAL DAMAGE, STUN, UNFLY k/p (the other's jump kicks/punches), FLYING SCREEN
+  (font 53) under them. Side 1's from x 3 steps, side 2's ending at 156 (steps of 4 dots); MES_Y_SIDE moves them with
+  the gauges, so WIDE puts them at the 16:9 screen's sides and 4:3 inside its 640. DAMAGE/TOTAL DAMAGE below 0 fixed
+  (the disc's too): a throw's hold damage and drains (vital_add_dmg/2, hold_damage) took the last hit's vital, before
+  the training's refill, as the start; pl_dmg.c `dm_vital_was` (HOST_PORT) raises combo_damage and combo_vital to the
+  vital before each damage when it rose (both only shown, never read by the fight). Test: build-a's
+  decomp/src/pl_sw.c with damage_disp = 1 (the training's pause menus drop pc_pad presses), undone after.
 - **Glitch fixes**, each its own line on VITA CONFIG.'s second page (GUILE HYPER, GAMBIT STRIKE, JUGGERNAUT FLASHING, descriptions the user's words; env
   `GLITCH_GUILE`, `GLITCH_GAMBIT`, `GLITCH_JUGGERNAUT`, ON unless OFF, an older `GLITCH_MODS` read for the three;
   always ON in a net session so both play the same; `glitch_mod(GLITCH_*)` in mods_hooks.h). The page's arrow row
