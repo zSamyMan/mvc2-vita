@@ -684,11 +684,11 @@ int host_pal16_on(void) {
     return pal16_state;
 }
 
-/* the glitch mods, each its own (GLITCH_GUILE, GLITCH_GAMBIT, GLITCH_JUGGERNAUT): env.txt's as the game started (ON
+/* the glitch mods, each its own (GLITCH_GUILE, GLITCH_GAMBIT, GLITCH_JUGGERNAUT, GLITCH_RUBY): env.txt's as the game started (ON
    unless set OFF; an older env.txt's GLITCH_MODS for the three), then VITA CONFIG.'s as it closes; ON in a network
    session, whatever this console's (the fights the same on both) */
-static const char* const glitch_env[GLITCHES] = { "GLITCH_GUILE", "GLITCH_GAMBIT", "GLITCH_JUGGERNAUT" };
-static int glitch_state[GLITCHES] = { -1, -1, -1 };
+static const char* const glitch_env[GLITCHES] = { "GLITCH_GUILE", "GLITCH_GAMBIT", "GLITCH_JUGGERNAUT", "GLITCH_RUBY" };
+static int glitch_state[GLITCHES] = { -1, -1, -1, -1 };
 
 int dc_glitch_env(int which) {
     const char* v = getenv(glitch_env[which]);

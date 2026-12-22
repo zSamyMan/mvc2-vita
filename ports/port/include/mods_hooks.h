@@ -98,10 +98,10 @@ static inline int rematch_on(void) {
 
 /* the MOD TOOL's (paxtez) mods, written again in C (ports/MODS.md). Its glitch mods: Guile's team hyper glitch as the
    arcade's (s_pl02.c), Gambit's Cajun Strike glitch gone (s_pl28.c), Juggernaut's power-up glow kept to the power-up
-   (s_pl29.c): each its own line on VITA CONFIG.'s second page, ON unless env.txt has GLITCH_GUILE, GLITCH_GAMBIT or
-   GLITCH_JUGGERNAUT =OFF; always ON in a network session (both consoles the same). Its Enhanced Training Mode
+   (s_pl29.c), Ruby Heart's ghost no longer kept on after an Assist 2 snapback (shl13_00.c): each its own line on VITA
+   CONFIG.'s second page, ON unless env.txt has GLITCH_GUILE, GLITCH_GAMBIT, GLITCH_JUGGERNAUT or GLITCH_RUBY =OFF; always ON in a network session (both consoles the same). Its Enhanced Training Mode
    (vs_sys.c's training_disp) is always on */
-enum { GLITCH_GUILE, GLITCH_GAMBIT, GLITCH_JUGGERNAUT, GLITCHES };
+enum { GLITCH_GUILE, GLITCH_GAMBIT, GLITCH_JUGGERNAUT, GLITCH_RUBY, GLITCHES };
 int host_glitch_on(int which);
 #pragma weak host_glitch_on
 static inline int glitch_mod(int which) {

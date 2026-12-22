@@ -4,6 +4,7 @@
 #include "player.h"
 #include "pl_char.h"
 #include "pl13_def.h"
+#include "mods_hooks.h"	/* the port's: the MOD TOOL's glitch mods (RUBY GHOST) */
 
 #define DEG_ANG( d )	( ( Sint32 )( ( d ) * 65536.0f / 360.0f + 0.5f ) & 0xffff )
 
@@ -218,6 +219,12 @@ static void ef_fantome_shot_init( PLAYER_WORK *ew )
 	ew->acc.x = 0.0f ;
 	ew->acc.y = 0.0f ;
 	tm = shl13_00_fantome_shot_time ;
+#ifdef HOST_PORT
+	/* the MOD TOOL's Ruby Heart ghost fix: an Assist 2 snapback's ghost comes with atck_level 2, past this table's two,
+	   and took the speeds' bytes after it (21845 frames: the ghost kept on); the mod points the literal at
+	   shl13_00_mille_shot_time instead (three 120s), as here */
+	if( glitch_mod( GLITCH_RUBY ) ) tm = shl13_00_mille_shot_time ;
+#endif
 	tm += ew->master_w->atck_level ;
 	ew->timer0 = *tm ;
 	ew->timer1 = 90 ;

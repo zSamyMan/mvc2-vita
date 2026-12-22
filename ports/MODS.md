@@ -377,6 +377,12 @@ The two packs in `Downloads/STAGE_MUSIC` (1ST_READs patched by the tool) read wo
   MODS changed: "Restart needed!" right of its values. Guile's unison keeps no `atck_level = 1` (s_pl02.c), Gambit's strike_wall reads the computer's
   switches for a human too (s_pl28.c), Juggernaut's power-up that a hit cancelled comes back (`pw_lost`, s_pl29.c,
   its flag in `LW->unk_03` per player, the mod's one global byte).
+  2026-12-22: RUBY GHOST (MOD TOOL "Fix Ruby Heart's Ghost", MVC2_MODS_2026-12-22.zip; its only change besides the
+  LBAs: the literal at 0x8c07a71c in ef_fantome_shot_init, 0x8c153c18 -> 0x8c153c3c). The ghost's shot time table
+  shl13_00_fantome_shot_time has two entries; an Assist 2 snapback comes with atck_level 2 and read the speeds after it
+  (0x5555 = 21845 frames, the ghost left on). shl13_00.c takes shl13_00_mille_shot_time (three 120s) under
+  glitch_mod( GLITCH_RUBY ); env GLITCH_RUBY, the second page's fourth line (LINES 9). The box (and its text) shows only on
+  the glitch lines: not on the arrow, DEFAULT SETTINGS or EXIT (the user's call).
 - **B.Wolverine's face and select pictures**: data only, `ux0:data/mvc_2/always/` (`PLxx_FAC.BIN`, `SELTEX.BIN`),
   read whatever MODS is, out of the fingerprint (looks).
 - **Expanded Palettes [16 Colors]** (`include/pal16.h`, only with MODS ON and all 59 `PLxx_DAT.BIN` of the mod in

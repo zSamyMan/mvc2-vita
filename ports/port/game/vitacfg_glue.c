@@ -70,7 +70,7 @@ extern void dm0c_wall_paper( int no ) ;					/* src/dc/dm0c_menu.c */
 extern PLAYER_WORK *headline_set( int no ) ;			/* src/dc/dm0c_option.c */
 extern PLAYER_WORK *headline_sub_set( int no ) ;
 
-#define LINES		8			/* the settings' lines: the first page's five (GAME OPTION's), the second's three */
+#define LINES		9			/* the settings' lines: the first page's five (GAME OPTION's), the second's four */
 #define PAGE_LINES	5			/* the first page's */
 #define L_ARROW		5			/* the rows under them: the arrow to the other page, DEFAULT SETTINGS, EXIT */
 #define L_DEFAULT	6
@@ -96,7 +96,6 @@ extern PLAYER_WORK *headline_sub_set( int no ) ;
 #define NOTE_W		19.0f		/* the model's own width and height at scale 1 */
 #define NOTE_H		8.4f
 #define NOTE_TEXT	0.55f		/* its words' line */
-#define HELP_ARROW	14			/* GI_CAPTION's line for the arrow's row (vita_setup_help's) */
 
 /* a piece's kind (the work's sub_no) */
 enum { V_CTRL, V_PILL, V_BOX, V_MARK, V_CURSOR, V_ITEM, V_NOTE } ;
@@ -287,6 +286,7 @@ static void v_move( PLAYER_WORK *w )
 	LINE_AT l ;
 
 	if( w->sub_no != V_CTRL && w->sub_no != V_CURSOR ) w->disp_flag = shown( w->type ) ;
+	if( w->sub_no == V_NOTE ) w->disp_flag = w->disp_flag && cur_row() < L_ARROW ;	/* the box: a glitch line's only */
 	switch( w->sub_no ){
 	case V_CTRL :
 		v_ctrl() ;
@@ -397,13 +397,13 @@ static void v_ctrl( void )
 		line_at( S_MODS, &l ) ;
 		item( GI_CAPTION, 40 << 8 | NOTICE << 4, "", l.x1 + 0.5f, line_y( line_row( S_MODS ) ) + 0.36f, 0.62f, a ) ;
 	}
-	/* the second page's box: what the cursor's line does (or its row's: the arrow, DEFAULT SETTINGS, EXIT) */
-	if( cur_page() ){
-		int row = cur_row(), help = row < L_ARROW ? row_line( 1, row ) : row == L_ARROW ? HELP_ARROW : LINES + row - L_DEFAULT ;
+	/* the second page's box: what the cursor's glitch line does (no box on the arrow, DEFAULT SETTINGS or EXIT) */
+	if( cur_page() && cur_row() < L_ARROW ){
+		int help = row_line( 1, cur_row() ) ;
 		int width = ( int )( ( NOTE_X1 - NOTE_X0 - 1.4f ) * DOTS / 8.0f ) ;
 
-		if( help >= 0 ) item( GI_CAPTION, width << 8 | help << 4 | ( help < LINES ? vita_setup_get( help ) : 0 ), "",
-							   NOTE_X0 + 0.7f, NOTE_Y0 - 0.6f, NOTE_TEXT, a ) ;
+		if( help >= 0 ) item( GI_CAPTION, width << 8 | help << 4 | vita_setup_get( help ), "", NOTE_X0 + 0.7f,
+							   NOTE_Y0 - 0.6f, NOTE_TEXT, a ) ;
 	}
 }
 

@@ -183,7 +183,7 @@ static void from_env(void) {
 static const char* const managed[] = { "ASPECT_RATIO", "BORDERS", "CONTROL_SCHEME", "RIGHT_STICK",
                                        "SECRET_FACTOR", "PRESET", "DEBUG_OPTIONS", "CONFIG_MENU",
                                        "CRT_FILTER", "CONTROL_SCHEME2", "BUTTON_MAP", "BUTTON_MAP2", "MODS",
-                                       "REMATCH", "GLITCH_GUILE", "GLITCH_GAMBIT", "GLITCH_JUGGERNAUT",
+                                       "REMATCH", "GLITCH_GUILE", "GLITCH_GAMBIT", "GLITCH_JUGGERNAUT", "GLITCH_RUBY",
                                        "GLITCH_MODS" };   /* the last an older env.txt's: the three's from then */
 #define WRITTEN ((int)(sizeof managed / sizeof managed[0]))
 
@@ -2779,10 +2779,11 @@ void vita_display_save(void) {
    dc_mods.c), REMATCH (VERSUS', at once) and, on its second page, the MOD TOOL's glitch mods each on its line (at
    once). Chosen on the page, set all at once as it closes, env.txt written then */
 
-enum { S_SECRET, S_PRESET, S_DEBUG, S_MODS, S_REMATCH, S_GUILE, S_GAMBIT, S_JUGGERNAUT, SETUP_LINES };
+enum { S_SECRET, S_PRESET, S_DEBUG, S_MODS, S_REMATCH, S_GUILE, S_GAMBIT, S_JUGGERNAUT, S_RUBY, SETUP_LINES };
 static const char* const setup_label[SETUP_LINES] = { "SECRET FACTOR", "PRESET", "DEBUG OPTIONS", "MODS", "REMATCH",
-                                                      "GUILE HYPER", "GAMBIT STRIKE", "JUGGERNAUT FLASHING" };
-static const int setup_option[SETUP_LINES] = { O_SECRET, O_PRESET, O_DEBUG, -1, -1, -1, -1, -1 };
+                                                      "GUILE HYPER", "GAMBIT STRIKE", "JUGGERNAUT FLASHING",
+                                                      "RUBY GHOST" };
+static const int setup_option[SETUP_LINES] = { O_SECRET, O_PRESET, O_DEBUG, -1, -1, -1, -1, -1, -1 };
 static const char* const mods_names[2] = { "OFF", "ON" };
 static const char* const mods_help[2] = {
     "The game as it is on the disc: nothing read from ux0:/data/mvc_2/mods.",
@@ -2794,12 +2795,13 @@ static const char* const rematch_help[2] = {
 static const char* const glitch_help[GLITCHES] = {
     "Restores the arcade's Guile glitch, his team hyper keeps the strength of the attack it came from.",
     "Fixes Cajun Strike glitch, off the wall, the strike reads the stick and buttons as they are.",
-    "Fixes a bug where the power-up flashing would turn off even if it was still on, also works with the glitch" };
+    "Fixes a bug where the power-up flashing would turn off even if it was still on, also works with the glitch",
+    "Fixes the persistent ghost after performing an Assist 2 snapback" };
 static int setup_mods, setup_rematch, setup_glitch[GLITCHES], setup_scheme_was, setup_stick_was, setup_changed;
 
 /* a glitch mod's line: its GLITCH_* (-1 none) */
 static int glitch_line(int line) {
-    return line >= S_GUILE && line <= S_JUGGERNAUT ? line - S_GUILE : -1;
+    return line >= S_GUILE && line <= S_RUBY ? line - S_GUILE : -1;
 }
 
 /* MODS, REMATCH and the glitch mods: an ON / OFF of the port's own */
@@ -2844,9 +2846,6 @@ int vita_setup_fixed(int line) {
 const char* vita_setup_help(int line, int value) {
     if (line == 15) {   /* the notice by MODS' values: MODS changed */
         return "Restart needed!";
-    }
-    if (line == 14) {   /* the arrow's row */
-        return "The other page: X here, or L and R anywhere on the page.";
     }
     if (line == SETUP_LINES) {
         return "SECRET FACTOR, PRESET, DEBUG OPTIONS, MODS, REMATCH and the glitch mods back to how they first were.";
@@ -2943,9 +2942,9 @@ void vita_setup_close(void) {
         vita_trophy_off();
     }
     host_log("menu: VITA CONFIG. closed: SECRET_FACTOR=%s PRESET=%s DEBUG_OPTIONS=%s MODS=%s REMATCH=%s GLITCH_GUILE=%s "
-             "GLITCH_GAMBIT=%s GLITCH_JUGGERNAUT=%s", getenv("SECRET_FACTOR"), getenv("PRESET"), getenv("DEBUG_OPTIONS"),
+             "GLITCH_GAMBIT=%s GLITCH_JUGGERNAUT=%s GLITCH_RUBY=%s", getenv("SECRET_FACTOR"), getenv("PRESET"), getenv("DEBUG_OPTIONS"),
              getenv("MODS"), getenv("REMATCH"), getenv("GLITCH_GUILE"), getenv("GLITCH_GAMBIT"),
-             getenv("GLITCH_JUGGERNAUT"));
+             getenv("GLITCH_JUGGERNAUT"), getenv("GLITCH_RUBY"));
     vita_env_rewrite();
 }
 
