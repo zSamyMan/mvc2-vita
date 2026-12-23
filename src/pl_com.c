@@ -7,6 +7,12 @@
 
 /* each character's least height for an air dash, in 256ths of 2.142857 */
 extern Sint16 air_dash_y_tbl[];
+#ifdef HOST_PORT
+/* the port's (dc/dc_shinobi.c): a side's assist held past its tap tags its partner in (a handheld's L and R the two
+   assists), from the frame's inputs */
+extern int host_hold_tag( int side ) ;
+#pragma weak host_hold_tag
+#endif
 
 /* a command's move number, read as the low byte of com[2] */
 #define COM_NO( com )	( ( Uint8 * )&( com )[2] )[0]
@@ -362,6 +368,13 @@ static int partner_ck( PLAYER_WORK *pl_w, Uint8 no )
 			if( pl_w->pl_new_lvbt & sw ) return 0 ;
 			goto cpu ;
 		}
+#ifdef HOST_PORT
+		/* still held as its tap's frames run out: its partner tagged in, on the port's say */
+		if( no >= 3 && ( pl_w->pl_new_lvbt & sw ) && host_hold_tag && host_hold_tag( pl_w->pl_no ) ){
+			no -= 2 ;
+			goto cpu ;
+		}
+#endif
 		return 0 ;
 	}
 cpu :

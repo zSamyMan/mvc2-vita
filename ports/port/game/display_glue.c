@@ -10,7 +10,7 @@
  *
  * The box made wider and taller than the disc's for them: its lines' frames clear of its pink border (and of its
  * corners' slants) by a margin, the same gap between them. LEFT and RIGHT change ASPECT RATIO and BORDERS at once (the
- * renderer reads them again at its next frame); BORDERS (ARTWORK 1, ARTWORK 2, NONE: ORIGINAL's sides) greyed and
+ * renderer reads them again at its next frame); BORDERS (ARTWORK 1, ARTWORK 2, ARTWORK 3, NONE: ORIGINAL's sides) greyed and
  * passed over unless ASPECT RATIO is ORIGINAL. X on DISPLAY FILTERS fades to its preview: a fight's picture (WIDE's, or
  * the 4:3 one's middle, the borders set drawn at its sides) under the filter, LEFT and RIGHT changing it there, X or O
  * fading back. DEFAULT SETTINGS: WIDE, ARTWORK 1, no filter (and the disc's position, a PS TV's). env.txt written as
@@ -134,7 +134,7 @@ static Float box_sy( void )
 /* BORDERS: ORIGINAL's sides, set only with ASPECT RATIO's ORIGINAL */
 static int borders_on( void )
 {
-	return vita_display_get( S_ASPECT ) == 1 ;
+	return vita_display_get( S_ASPECT ) == 1 || vita_display_get( S_ASPECT ) == 2 ;	/* ORIGINAL, FILL 4:3 */
 }
 
 static int line_off( int line )

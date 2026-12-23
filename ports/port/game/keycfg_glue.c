@@ -76,7 +76,7 @@ static const KC_PLACE place_vita = {
 	0.48f, 108.0f, 262.0f, 15, rows_vita
 } ;
 static const KC_PLACE place_tv = {
-	{ -5.85f, 5.85f }, { -1.9f, -0.15f }, 1.15f, 0.97f, -4.25f, -3.85f, 3.8f, 4.1f, 0.62f, 0.68f, 0.6f, 0.46f, 0.46f,
+	{ -6.0f, 6.0f },	/* the boxes 0.4 units (a 4:3's 12 pixels) apart, as far inside the 4:3's sides */ { -1.9f, -0.15f }, 1.15f, 0.97f, -4.25f, -3.85f, 3.8f, 4.1f, 0.62f, 0.68f, 0.6f, 0.46f, 0.46f,
 	141.0f, 238.0f, 14, rows_tv
 } ;
 

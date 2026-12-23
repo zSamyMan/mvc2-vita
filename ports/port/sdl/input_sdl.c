@@ -12,6 +12,8 @@
 #include <psp2/touch.h>
 #include "vita_debug_menu.h"
 #include "touch_hooks.h"
+#include "pad_map.h"     /* pad_map: the assists on L and R (input_read) */
+int vita_pstv(void);
 #include "rd_vgl.h"
 #endif
 
@@ -470,6 +472,11 @@ void input_read(HOST_INPUT* in) {
     in->coin = coin && !coin_held;
     coin_held = coin;
 #ifdef __vita__
+    /* a handheld (not a PS TV) whose L and R are the two assists (any scheme, CUSTOM too): one held tags its partner in
+       (src/pl_com.c's partner_ck); this console's pad is player[0], whichever side it plays in a session */
+    if (!vita_pstv() && ((pad_map[0][PM_L] == 4 && pad_map[0][PM_R] == 5) || (pad_map[0][PM_L] == 5 && pad_map[0][PM_R] == 4) /* PARTNER-A, -B */)) {
+        in->player[0] |= JVS_PORT_HOLD;
+    }
     /* the debug menu (DEBUG_OPTIONS=1): L + DOWN + SELECT; while it is open the game gets no buttons */
     if (dbg_menu_poll(dbg_menu_raw())) {
         in->player[0] = in->player[1] = 0;

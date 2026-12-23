@@ -611,7 +611,7 @@ function(mvc2_executable TARGET)
         endif()
         # the renderer's pictures (ports/tools/vita_assets.py makes each .565 from its PNG): ASPECT_RATIO=ORIGINAL's
         # borders, the first start's unpacking screen and the no-data warning
-        foreach(pic borders borders2 first_boot warning preview_wide preview_43)
+        foreach(pic borders borders2 borders3 first_boot warning preview_wide preview_43)
             list(APPEND VITA_ASSETS FILE ${PORT}/vita/assets/${pic}.565 assets/${pic}.565)
         endforeach()
         # the settings menu's: its control schemes' pictures and its icons (RGBA 8888)

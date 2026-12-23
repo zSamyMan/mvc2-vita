@@ -1374,7 +1374,11 @@ static float view_x0, view_w;   /* the game's 640 by 480 on the screen */
 /* ASPECT_RATIO (env.txt): ORIGINAL the game's 4:3 between pillars; STRETCHED its 640 across the screen; WIDE the
    whole screen at the 4:3's scale, the game's x from game_x0 for game_w (-103.5 to 743.5): the 640 in the middle,
    what the game draws past its sides seen in the rest */
-enum { ASPECT_ORIGINAL, ASPECT_STRETCHED, ASPECT_WIDE };
+enum { ASPECT_ORIGINAL, ASPECT_STRETCHED, ASPECT_WIDE, ASPECT_FILL };
+/* ORIGINAL's 4:3, or FILL 4:3's (the 4:3 widened to the borders' artworks: their inner edges at 93 and 867): the
+   borders at the sides */
+#define PILLARED() (aspect_mode == ASPECT_ORIGINAL || aspect_mode == ASPECT_FILL)
+#define FILL_W 774.0f
 static int aspect_mode = ASPECT_WIDE;
 static float game_x0 = 0.0f, game_w = RD_WIDTH;
 static float ndc_kx = 2.0f / RD_WIDTH, ndc_bx = -1.0f;    /* x in the game's pixels to the viewport's -1..1 */
@@ -5113,9 +5117,9 @@ static void pic_draw_as(GLuint tex, float tw, float th, float x0, float y0, floa
    in a menu) and OPTION's DISPLAY FILTERS previews. A thread of their own reads each a strip at a time (the heap has no
    room for a whole picture once the game runs, and the render thread never waits on the card: a border's whole read
    held the screen a second), the render thread puts each strip in its texture (lp_poll). Each kept once read */
-enum { LP_PREVIEW_WIDE, LP_PREVIEW_43, LP_BORDERS, LP_BORDERS2, LP_PICS };
+enum { LP_PREVIEW_WIDE, LP_PREVIEW_43, LP_BORDERS, LP_BORDERS2, LP_BORDERS3, LP_PICS };
 #define LP_ROWS 136     /* 255 KB a strip: four requests of the card for a picture */
-static const char* const lp_names[LP_PICS] = { "preview_wide", "preview_43", "borders", "borders2" };
+static const char* const lp_names[LP_PICS] = { "preview_wide", "preview_43", "borders", "borders2", "borders3" };
 static struct {
     GLuint tex[LP_PICS];
     int put[LP_PICS];               /* the rows in each texture (the render thread's) */
@@ -5220,15 +5224,16 @@ static GLuint lp_ready(int p) {
 /* ASPECT_RATIO=ORIGINAL: the pillars beside the game's 4:3 drawn from Borders.png (its middle, where the game is,
    transparent in the PNG, is not drawn) */
 static GLuint borders_tex;
-static int borders_art = 1;     /* BORDERS (env.txt): ARTWORK1 (the default) borders.565, ARTWORK2 borders2.565, NONE black */
+static int borders_art = 1;     /* BORDERS (env.txt): ARTWORK1 (the default) borders.565, ARTWORK2 borders2.565, ARTWORK3
+                                   borders3.565, NONE black */
 
 /* the borders' picture BORDERS asks for, read by the pictures' thread: none drawn until it is whole */
 static void borders_pick(void) {
-    int want = aspect_mode == ASPECT_ORIGINAL ? borders_art : 0;
+    int want = PILLARED() ? borders_art : 0;
     borders_tex = 0;
     if (want != 0) {
-        lp_want(want == 2 ? LP_BORDERS2 : LP_BORDERS);
-        borders_tex = lp_ready(want == 2 ? LP_BORDERS2 : LP_BORDERS);
+        lp_want(LP_BORDERS + want - 1);
+        borders_tex = lp_ready(LP_BORDERS + want - 1);
     }
 }
 
@@ -5261,7 +5266,7 @@ static void pics_service(void) {
 
 static void draw_borders(void) {
     float r0 = view_x0 + view_w;
-    if (aspect_mode != ASPECT_ORIGINAL || borders_tex == 0) {
+    if (!PILLARED() || borders_tex == 0) {
         return;
     }
     pic_draw(borders_tex, PIC_W, PIC_H, 0, 0, view_x0, SCREEN_H, 0, 0, view_x0 / PIC_W, 1);
@@ -5434,6 +5439,8 @@ static void crt_bake(int k, int w) {
 /* over x0 to x0 + w of the screen: one quad, pixel for pixel. INTERLACE's fields swap every 4 frames (15 times a
    second, as naoh-ac's; counted by the screen's swaps, the menus' too) */
 static unsigned crt_swaps;
+static float crt_skip0 = SCREEN_H, crt_skip1 = SCREEN_H;   /* rows the filter leaves out: DISPLAY FILTERS' preview's band */
+
 static void draw_crt_at(float x0, float w) {
     int k = (int)w != (int)view_w;
     GLuint tex;
@@ -5448,12 +5455,16 @@ static void draw_crt_at(float x0, float w) {
         return;
     }
     set_cull(0);
-    pic_draw_as(tex, w, SCREEN_H, x0, 0, x0 + w, SCREEN_H, 0, 0, 1, 1, 1);
+    pic_draw_as(tex, w, SCREEN_H, x0, 0, x0 + w, crt_skip0, 0, 0, 1, crt_skip0 / SCREEN_H, 1);
+    if (crt_skip1 < SCREEN_H) {
+        pic_draw_as(tex, w, SCREEN_H, x0, crt_skip1, x0 + w, SCREEN_H, 0, crt_skip1 / SCREEN_H, 1, 1, 1);
+    }
 }
 
 /* the game's frame: its view, after its last batch (before the debug overlays) */
 static void draw_crt(void) {
     draw_crt_at(view_x0, view_w);
+    crt_skip0 = crt_skip1 = SCREEN_H;
 }
 
 /* the frame being drawn's words of the port's: copied from it before it goes back to the game (which fills it again
@@ -5502,6 +5513,11 @@ static void draw_game_label(void) {
     for (i = 0; i < drawn.nitems; i++) {
         if (drawn.items[i].kind == RD_GI_PREVIEW) {
             draw_preview(drawn.items[i].arg, drawn.items[i].a);
+        }
+        if (drawn.items[i].kind == RD_GI_BAND) {
+            /* the preview's band (the filter's name and help): over the filtered picture, itself not filtered */
+            crt_skip0 = floorf((drawn.items[i].y - drawn.items[i].h * 0.5f) * k);
+            crt_skip1 = ceilf((drawn.items[i].y + drawn.items[i].h * 0.5f) * k);
         }
     }
     for (i = 0; i < drawn.nitems; i++) {
@@ -5813,7 +5829,7 @@ static float d2_dx;
 static int menu_narrow;
 
 int rd_vgl_menu_43(void) {
-    return render_no > 0 && aspect_mode == ASPECT_ORIGINAL ? (int)view_w : 0;
+    return render_no > 0 && PILLARED() ? (int)view_w : 0;
 }
 
 void rd_vgl_2d_area(int narrow) {
@@ -5974,7 +5990,8 @@ static void aspect_setup(void) {
     {
         const char* ar = getenv("ASPECT_RATIO");
         if (ar != NULL) {
-            aspect_mode = strcasecmp(ar, "ORIGINAL") == 0 ? ASPECT_ORIGINAL
+            aspect_mode = strcasecmp(ar, "ORIGINAL") == 0  ? ASPECT_ORIGINAL
+                          : strcasecmp(ar, "FILL") == 0    ? ASPECT_FILL
                           : strcasecmp(ar, "STRETCHED") == 0 ? ASPECT_STRETCHED : ASPECT_WIDE;
         } else if (aspect != NULL) {
             aspect_mode = strcmp(aspect, "stretch") == 0 ? ASPECT_STRETCHED : ASPECT_ORIGINAL;
@@ -5983,7 +6000,7 @@ static void aspect_setup(void) {
     game_x0 = 0.0f, game_w = RD_WIDTH, host_wide_x = 0.0f;
     {
         const char* b = getenv("BORDERS");
-        borders_art = b != NULL && strcasecmp(b, "NONE") == 0 ? 0 : b != NULL && strcasecmp(b, "ARTWORK2") == 0 ? 2 : 1;
+        borders_art = b == NULL ? 1 : strcasecmp(b, "NONE") == 0 ? 0 : strcasecmp(b, "ARTWORK2") == 0 ? 2 : strcasecmp(b, "ARTWORK3") == 0 ? 3 : 1;
     }
     {
         const char* c = getenv("CRT_FILTER");
@@ -5994,7 +6011,7 @@ static void aspect_setup(void) {
             }
         }
     }
-    view_w = aspect_mode == ASPECT_ORIGINAL ? SCREEN_H * 4.0f / 3.0f : SCREEN_W;
+    view_w = aspect_mode == ASPECT_ORIGINAL ? SCREEN_H * 4.0f / 3.0f : aspect_mode == ASPECT_FILL ? FILL_W : SCREEN_W;
     if (aspect_mode == ASPECT_WIDE) {
         /* the vertical's scale across: 847 of the game's pixels on the 960, 103.5 more each side */
         game_w = SCREEN_W * (float)RD_HEIGHT / SCREEN_H;
@@ -6109,7 +6126,7 @@ static int render_main(SceSize args, void* argp) {
     seams_fix = getenv("MVC2_SEAMS") == NULL ? 1 : atoi(getenv("MVC2_SEAMS"));
     memset(&cur, 0xFF, sizeof cur);
     host_log("vgl: aspect %s: the game's x %.1f to %.1f on the screen's %.0f from x %.0f",
-             aspect_mode == ASPECT_WIDE ? "WIDE" : aspect_mode == ASPECT_STRETCHED ? "STRETCHED" : "ORIGINAL",
+             aspect_mode == ASPECT_WIDE ? "WIDE" : aspect_mode == ASPECT_STRETCHED ? "STRETCHED" : aspect_mode == ASPECT_FILL ? "FILL" : "ORIGINAL",
              game_x0, game_x0 + game_w, view_w, view_x0);
     host_log("vgl: started, %dx%d, the game at %.0fx%d from x %.0f; free VRAM %u KB, RAM %u KB", SCREEN_W, SCREEN_H,
              view_w, SCREEN_H, view_x0, (unsigned)(vglMemFree(VGL_MEM_VRAM) >> 10), (unsigned)(vglMemFree(VGL_MEM_RAM) >> 10));
@@ -6129,7 +6146,7 @@ static int render_main(SceSize args, void* argp) {
         control_start();
     }
     io_start();
-    if (aspect_mode == ASPECT_ORIGINAL && borders_art) {
+    if (PILLARED() && borders_art) {
         borders_pick();
     }
     started_ok = 1;

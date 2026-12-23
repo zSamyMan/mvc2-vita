@@ -189,6 +189,12 @@ void pdExecPeripheralServer(void) {
     }
 }
 
+/* a side's assists held tag its partner in (JVS_PORT_HOLD in this frame's inputs: the side's console's mapping has
+   them on L and R): src/pl_com.c's partner_ck */
+int host_hold_tag(int side) {
+    return side >= 0 && side < 2 && (host_input()->player[side] & JVS_PORT_HOLD) != 0;
+}
+
 /* a port's first socket (A0, B0, C0, D0) is its controller; the sockets after it hold nothing */
 PDS_PERIPHERAL* pdGetPeripheral(Uint32 port) {
     static PDS_PERIPHERAL none = { 0, 0, 0, 0xFFFFFFFF, 0, 0, 0, 0, 0, 0, 0, 0, NULL, NULL, 0, &none_info };

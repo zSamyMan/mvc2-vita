@@ -646,7 +646,7 @@ static void attract_coin_move( void )
 {
 	if( !fade_cnt() && !host_net_fast() ){	/* not on the port's fast start: its text is over the black */
 		coin_disp() ;
-		if( mods_shown() ) STrPrint( 3, 111, 11, "MODS ENABLED" ) ;	/* the lower left, still: ON and files read */
+		if( mods_shown() ) STrPrint( 3, 111 | MES_Y_SIDE, 11, "MODS ENABLED" ) ;	/* the lower left, still (the wide screen's: moved out to its side): ON and files read */
 	}
 	if( -- Sys->timer0 < 0 ){
 		Sys->task_step = 1 ;

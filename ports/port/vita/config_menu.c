@@ -40,14 +40,18 @@
 enum { O_ASPECT, O_CRT, O_SECRET, O_STICK, O_PRESET, O_DEBUG, OPTIONS };
 enum { SCHEME_VITA, SCHEME_PS2, SCHEME_GRIP, SCHEME_PSTV, SCHEMES };
 
-static const char* const aspect_names[] = { "WIDE", "ORIGINAL", "STRETCHED" };
+static const char* const aspect_names[] = { "WIDE", "ORIGINAL", "FILL", "STRETCHED" };
+#define ASPECT_KINDS 4
+#define PILLARED(v) ((v) == 1 || (v) == 2)     /* ORIGINAL, FILL 4:3: the borders at the sides */
 static const char* const scheme_names[] = { "VITA", "PS2", "GRIP", "PSTV" };
 static const char* const preset_names[] = { "STOCK", "BALANCED", "PERFORMANCE" };
-static const char* const border_names[] = { "NO BORDERS", "ARTWORK 1", "ARTWORK 2" };
-static const char* const border_env[] = { "NONE", "ARTWORK1", "ARTWORK2" };
+static const char* const border_names[] = { "NO BORDERS", "ARTWORK 1", "ARTWORK 2", "ARTWORK 3" };
+static const char* const border_env[] = { "NONE", "ARTWORK1", "ARTWORK2", "ARTWORK3" };
+#define BORDER_KINDS 4
 static const char* const border_help[] = { "Black at the sides of the 4:3 picture.",
                                            "The first artwork at the sides of the 4:3 picture.",
-                                           "The second artwork at the sides of the 4:3 picture." };
+                                           "The second artwork at the sides of the 4:3 picture.",
+                                           "The third artwork at the sides of the 4:3 picture." };
 
 static const struct {
     const char* label;
@@ -55,9 +59,10 @@ static const struct {
     const char* values[RD_CRT_KINDS];
     const char* help[RD_CRT_KINDS];
 } options[OPTIONS] = {
-    { "ASPECT RATIO", 3, { "WIDE", "ORIGINAL", "STRETCHED" },
+    { "ASPECT RATIO", ASPECT_KINDS, { "WIDE", "ORIGINAL", "FILL 4:3", "STRETCHED" },
       { "The picture fills the whole PS Vita screen; the stages are widened out to its sides.",
         "The arcade's 4:3 picture in the middle of the screen; the box beside it sets what fills its sides.",
+        "The 4:3 picture widened a little, out to the artworks at its sides; the box beside it sets them.",
         "The 4:3 picture stretched across the whole screen." } },
     /* rd_vgl_crt_env's order. Only this console's picture: never a match two consoles need online or over AdHoc */
     { "DISPLAY FILTERS", RD_CRT_KINDS,
@@ -134,7 +139,7 @@ static void from_env(void) {
     }
     m.value[O_ASPECT] = 0;
     if ((v = getenv("ASPECT_RATIO")) != NULL) {
-        for (i = 0; i < 3; i++) {
+        for (i = 0; i < ASPECT_KINDS; i++) {
             if (strcasecmp(v, aspect_names[i]) == 0) {
                 m.value[O_ASPECT] = i;
             }
@@ -155,7 +160,7 @@ static void from_env(void) {
     v = getenv("BORDERS");
     m.borders = 1;     /* ARTWORK1, also the "ARTWORK" of before */
     if (v != NULL) {
-        m.borders = strcasecmp(v, "NONE") == 0 ? 0 : strcasecmp(v, "ARTWORK2") == 0 ? 2 : 1;
+        m.borders = strcasecmp(v, "NONE") == 0 ? 0 : strcasecmp(v, "ARTWORK2") == 0 ? 2 : strcasecmp(v, "ARTWORK3") == 0 ? 3 : 1;
     }
     m.value[O_DEBUG] = vita_debug != 0;
     m.scheme = SCHEME_VITA;
@@ -1945,7 +1950,7 @@ static void row_place(int i, ROW* g) {
     float w, room;
     g->y0 = 110 + i * 48.0f, g->y1 = g->y0 + 41;    /* seven rows above the help's box (452) */
     g->x0 = 330 - i * 20.0f, g->x1 = i < OPTIONS ? 932 - i * 20.0f : g->x0 + 240;
-    g->narrow = i == O_ASPECT && m.value[O_ASPECT] == 1;
+    g->narrow = i == O_ASPECT && PILLARED(m.value[O_ASPECT]);
     if (g->narrow) {
         g->x0 = 296, g->x1 = BOX_X0 - 9;
     }
@@ -2185,7 +2190,7 @@ static uint32_t buttons(void) {
 static void step(int dir) {
     if (m.page == 0) {
         if (m.row == O_ASPECT && m.side) {
-            m.borders = (m.borders + dir + 3) % 3;
+            m.borders = (m.borders + dir + BORDER_KINDS) % BORDER_KINDS;
         } else if (m.row < OPTIONS) {
             int n = options[m.row].count;
             m.value[m.row] = (m.value[m.row] + dir + n) % n;
@@ -2498,7 +2503,7 @@ static int run(void) {
             done = 1;
         } else if (m.page == 0) {
             /* ORIGINAL's BORDERS box beside ASPECT RATIO: chosen between it and the row below */
-            const int original = m.value[O_ASPECT] == 1;
+            const int original = PILLARED(m.value[O_ASPECT]);
             if (press & SCE_CTRL_UP) {
                 if (m.side) {
                     m.side = 0;
@@ -3215,6 +3220,9 @@ static void kc_diagram(int side, float x0, float x1, float y0, float y1, float a
     s = (x1 - x0 - lw - rw - 2.0f * (fan + gap)) / KC_ART_W;
     narrow = s < 0.4f;
     if (narrow) {
+        /* the 4:3's: the console nearer its box (16 pixels clear of it) and its right words to 12 pixels inside the
+           border, as large as that lets it */
+        x0 -= 15.0f, x1 += 18.0f;
         s = (x1 - x0 - rw - fan - gap) / KC_ART_W;
         if (s * KC_ART_H > y1 - y0 - 2.0f * step) {
             s = (y1 - y0 - 2.0f * step) / KC_ART_H;
@@ -3556,17 +3564,17 @@ unsigned mg_buttons(void) {
 static int display_changed;
 
 /* 0: ASPECT RATIO (WIDE, ORIGINAL, STRETCHED), 1: DISPLAY FILTERS (rd_vgl_crt_env's order), 2: BORDERS (ARTWORK 1,
-   ARTWORK 2, NONE: border_env's 1, 2, 0) */
+   ARTWORK 2, ARTWORK 3, NONE: border_env's 1, 2, 3, 0) */
 static const char* display_env(int which) {
     return which == 2 ? "BORDERS" : which ? "CRT_FILTER" : "ASPECT_RATIO";
 }
 
 static const char* display_value(int which, int i) {
-    return which == 2 ? border_env[(i + 1) % 3] : which ? rd_vgl_crt_env[i] : aspect_names[i];
+    return which == 2 ? border_env[(i + 1) % BORDER_KINDS] : which ? rd_vgl_crt_env[i] : aspect_names[i];
 }
 
 int vita_display_count(int which) {
-    return which == 1 ? RD_CRT_KINDS : 3;
+    return which == 1 ? RD_CRT_KINDS : which == 2 ? BORDER_KINDS : ASPECT_KINDS;
 }
 
 int vita_display_get(int which) {
@@ -3582,7 +3590,7 @@ int vita_display_get(int which) {
 }
 
 const char* vita_display_name(int which, int value) {
-    static const char* const borders[3] = { "ARTWORK 1", "ARTWORK 2", "NONE" };
+    static const char* const borders[BORDER_KINDS] = { "ARTWORK 1", "ARTWORK 2", "ARTWORK 3", "NONE" };
     return which == 2 ? borders[value] : options[which ? O_CRT : O_ASPECT].values[value];
 }
 
@@ -3592,7 +3600,7 @@ void vita_display_set(int which, int value) {
     }
     setenv(display_env(which), display_value(which, value), 1);
     if (which == 2) {
-        m.borders = (value + 1) % 3;
+        m.borders = (value + 1) % BORDER_KINDS;
     } else {
         m.value[which ? O_CRT : O_ASPECT] = value;
     }

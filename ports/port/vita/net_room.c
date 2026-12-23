@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 #include <psp2/apputil.h>
@@ -100,7 +101,8 @@ static void hello(HELLO* p, int type) {
     v = getenv("PRESET");
     snprintf(p->preset, sizeof p->preset, "%s", v != NULL ? v : "BALANCED");
     v = getenv("ASPECT_RATIO");
-    snprintf(p->aspect, sizeof p->aspect, "%s", v != NULL ? v : "WIDE");
+    /* FILL 4:3 is ORIGINAL's game (only its picture wider): the same to a room */
+    snprintf(p->aspect, sizeof p->aspect, "%s", v == NULL ? "WIDE" : strcasecmp(v, "FILL") == 0 ? "ORIGINAL" : v);
     snprintf(p->build, sizeof p->build, "%s", BUILD);
     snprintf(p->name, sizeof p->name, "%s", view.self);
     {
