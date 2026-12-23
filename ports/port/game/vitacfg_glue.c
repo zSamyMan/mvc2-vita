@@ -395,7 +395,7 @@ static void v_ctrl( void )
 		LINE_AT l ;
 
 		line_at( S_MODS, &l ) ;
-		item( GI_CAPTION, 40 << 8 | NOTICE << 4, "", l.x1 + 0.5f, line_y( line_row( S_MODS ) ) + 0.36f, 0.62f, a ) ;
+		item( GI_CAPTION, 40 << 8 | NOTICE << 4, "", l.x1 + 1.65f, line_y( line_row( S_MODS ) ) + 0.29f, 0.62f, a ) ;
 	}
 	/* the second page's box: what the cursor's glitch line does (no box on the arrow, DEFAULT SETTINGS or EXIT) */
 	if( cur_page() && cur_row() < L_ARROW ){

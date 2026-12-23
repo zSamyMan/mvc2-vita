@@ -81,6 +81,7 @@ typedef struct {
     int shot;                   /* a picture of it wanted, rd_soft's of it already taken (MVC2_SHOT_SOFT) */
     int early;                  /* its depths and translucent list's steps begun on the cutting thread as it was handed
                                    over (job 5), while the frame before is drawn: prepare waits for them */
+    uint64_t in_us;             /* when its buttons were read (rd_vgl_input_mark): the latency's start */
     char hud[64];               /* the netcode's frames between the hyper gauges (net_session.c), "" for none */
     char names[2][32];          /* a session's players under the life gauges, "" for none */
     int names_y;                /* their row in the game's 480: 116, or 180 above REMATCH's boxes */
@@ -259,11 +260,133 @@ static volatile int trace_ready;
 #define TRACE_SLOT(frame) (((frame) - 1) % trace_n)
 #define TRACE_ON(frame) ((frame) >= 1 && (frame) <= trace_at && (frame) + trace_n > trace_at)
 
+static volatile float logic_max_us, busy_max_us;    /* decaying maxima: the game's logic, prepare + GL */
 void rd_vgl_trace_game(unsigned frame, unsigned game_us, unsigned sound_us) {
+    float g = (float)game_us;
+    logic_max_us = g > logic_max_us ? g : logic_max_us * 0.98f;
     if (trace != NULL && TRACE_ON(frame)) {
         trace[TRACE_SLOT(frame)].game = game_us;
         trace[TRACE_SLOT(frame)].sound = sound_us;
     }
+}
+
+/*
+ * Late input (RetroArch's "late" input polling with an automatic frame delay): the game waits for the render thread
+ * first and reads the buttons after, right before its frame, so a frame handed over carries buttons ~its logic's
+ * age instead of a whole frame's. The wait is the same one rd_vgl_present made, only earlier. It holds the render
+ * thread's next prepare back by the game's logic, so where logic + prepare + GL would not fit in a frame (the
+ * decaying maxima past LATE_BUDGET_US) the frame keeps the old order (read, run, wait), as RetroArch's automatic
+ * frame delay steps down. MVC2_LATE_INPUT=0: the old order always; MVC2_LATE_BUDGET=ms: the budget.
+ *
+ * Latency measured: each frame's read time goes with it to its swap, from the swap to vitaGL's display callback (in
+ * the display queue's order) and from there to the vertical blank it is shown at (a thread stamping each blank):
+ * buttons read -> the blank its picture becomes the front buffer at, in the 2 s report.
+ *
+ * MVC2_SWAPCHAIN=2: double buffering (RetroArch's video_max_swapchain_images), 3 (vitaGL's default) otherwise.
+ */
+static float LATE_BUDGET_US = 15000.0f;  /* MVC2_LATE_BUDGET (ms) in its place */
+static int late_mode = -1, late_now = 1;
+static int free_taken;                      /* sem_free already taken this frame by rd_vgl_wait_frame */
+static uint64_t in_mark_us;                 /* this frame's buttons read */
+static unsigned late_frames, early_frames;
+static uint64_t in_age_us;                  /* buttons read -> frame handed over, summed */
+#ifndef MVC2_SWAPCHAIN_DEFAULT
+#define MVC2_SWAPCHAIN_DEFAULT 3     /* the double-buffering test build: 2 */
+#endif
+static int swapchain = 3;
+#define LAT_RING 16
+static volatile uint64_t swap_in[LAT_RING];         /* the render thread's swaps, in order, for the display callback */
+static volatile unsigned swap_w, swap_r;
+static volatile uint64_t shown_in[LAT_RING];        /* the callback's frames and the blank each is shown at */
+static volatile unsigned shown_vc[LAT_RING], shown_w, shown_r;
+static volatile uint64_t lat_sum, lat_n, lat_min = ~0ull, lat_max, lat_total_n, lat_total_sum;
+
+static void late_setup(void) {
+    if (late_mode < 0) {
+        const char* e = getenv("MVC2_LATE_INPUT");
+        late_mode = e == NULL || atoi(e) != 0;
+        e = getenv("MVC2_LATE_BUDGET");
+        if (e != NULL && atof(e) > 0) {
+            LATE_BUDGET_US = (float)(atof(e) * 1000.0);
+        }
+        host_log("vgl: late input %s (buttons read after the wait for the render thread, while logic + prepare + GL "
+                 "fit in %.1f ms)", late_mode ? "on" : "off (MVC2_LATE_INPUT=0)", LATE_BUDGET_US / 1000.0f);
+    }
+}
+
+/* the main loop, before it reads the buttons: the wait rd_vgl_present would make, made now */
+void rd_vgl_wait_frame(void) {
+    uint64_t t0;
+    late_setup();
+    if (free_taken || !late_mode || !started_ok) {
+        return;
+    }
+    /* hysteresis: back to late only well under the budget */
+    late_now = logic_max_us + busy_max_us < (late_now ? LATE_BUDGET_US : LATE_BUDGET_US * 0.85f);
+    if (!late_now) {
+        return;
+    }
+    t0 = now_us();
+    sceKernelWaitSema(sem_free, 1, NULL);
+    game_wait_us += now_us() - t0;
+    free_taken = 1;
+}
+
+/* the main loop, right after it read the buttons */
+void rd_vgl_input_mark(void) {
+    in_mark_us = now_us();
+}
+
+/* a swap, its frame's read time queued for the display callback (0: no buttons in it) */
+static void swap_now(uint64_t in_us) {
+    swap_in[swap_w % LAT_RING] = in_us;
+    __sync_synchronize();
+    swap_w++;
+    vglSwapBuffers(dialog_on ? GL_TRUE : GL_FALSE);
+}
+
+/* vitaGL's display queue, each frame as it is set to be shown at the next blank */
+static void on_display(void* fb) {
+    uint64_t in;
+    (void)fb;
+    if (swap_r == swap_w) {
+        return;
+    }
+    in = swap_in[swap_r % LAT_RING];
+    __sync_synchronize();
+    swap_r++;
+    if (in == 0 || shown_w - shown_r >= LAT_RING) {
+        return;
+    }
+    shown_in[shown_w % LAT_RING] = in;
+    shown_vc[shown_w % LAT_RING] = sceDisplayGetVcount() + 1;
+    __sync_synchronize();
+    shown_w++;
+}
+
+/* each vertical blank stamped: the frames shown at it measured */
+static int vblank_main(SceSize args, void* argp) {
+    (void)args, (void)argp;
+    for (;;) {
+        uint64_t t;
+        unsigned vc;
+        sceDisplayWaitVblankStart();
+        t = now_us();
+        vc = sceDisplayGetVcount();
+        while (shown_r != shown_w && (int)((vc - shown_vc[shown_r % LAT_RING]) << 16) >= 0) {
+            uint64_t d = t - shown_in[shown_r % LAT_RING];
+            __sync_synchronize();
+            shown_r++;
+            if (d > 500000) {
+                continue;       /* a load or a pause in between */
+            }
+            lat_sum += d, lat_n++;
+            lat_total_sum += d, lat_total_n++;
+            lat_min = d < lat_min ? d : lat_min;
+            lat_max = d > lat_max ? d : lat_max;
+        }
+    }
+    return 0;
 }
 
 static unsigned guard_cuts, cut_count, order_moves, order_checks, order_planes, order_adds;
@@ -289,6 +412,18 @@ static void perf_report(int now) {
              perf.tex_us / 1000.0 / n, perf.uploads, perf.upload_kb, perf.gl_us / 1000.0 / n, perf.swap_us / 1000.0 / n,
              perf.tris / n, perf.batches / n, perf.binds / n, guard_cuts / n, cut_count / n, order_moves / n,
              order_checks / n, order_planes / n, order_adds / n, order_us / 1000.0 / n, order_init_us / 1000.0 / n);
+    {
+        unsigned f = late_frames + early_frames ? late_frames + early_frames : 1;
+        uint64_t ln = lat_n ? lat_n : 1;
+        host_log("vgl: input: late %u%% of frames (logic max %.1f + prepare/GL max %.1f ms) | buttons read -> handed "
+                 "over %.2f ms | buttons read -> shown (its blank) %.1f ms avg, %.1f min, %.1f max = %.2f frames; %.1f "
+                 "avg since the start | %d buffers, %u vblanks missed", late_frames * 100 / f, logic_max_us / 1000.0f,
+                 busy_max_us / 1000.0f, in_age_us / 1000.0 / f, lat_sum / 1000.0 / ln, lat_n ? lat_min / 1000.0 : 0.0,
+                 lat_max / 1000.0, lat_sum / 16683.0 / ln, lat_total_n ? lat_total_sum / 1000.0 / lat_total_n : 0.0,
+                 swapchain, perf.missed);
+        late_frames = early_frames = 0, in_age_us = 0;
+        lat_sum = lat_n = lat_max = 0, lat_min = ~0ull;
+    }
     guard_cuts = cut_count = order_moves = order_checks = order_planes = order_adds = 0;
     order_us = order_init_us = 0;
     host_log("vgl: translucent list's steps a frame: info %.2f, bounds and cuts %.2f, sort %.2f, order %.2f ms (%u tris; "
@@ -5567,7 +5702,7 @@ static void draw_warning(void) {
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     pic_draw(warn_tex, PIC_W, PIC_H, 0, 0, SCREEN_W, SCREEN_H, 0, 0, 1, 1);
-    vglSwapBuffers(dialog_on ? GL_TRUE : GL_FALSE);
+    swap_now(0);
 }
 
 static void draw_boot(void) {
@@ -5588,7 +5723,7 @@ static void draw_boot(void) {
     if (x1 > BOOT_BAR_X0) {
         pic_draw(boot_bar_tex, 1, 1, BOOT_BAR_X0, BOOT_BAR_Y0, x1, BOOT_BAR_Y1, 0, 0, 1, 1);
     }
-    vglSwapBuffers(dialog_on ? GL_TRUE : GL_FALSE);
+    swap_now(0);
     if (drawn++ == 0) {
         host_log("vgl: the first start's screen drawn");
     }
@@ -5963,7 +6098,7 @@ static void menu_frame(void) {
             }
         }
         rd_vgl_2d_area(0);
-        vglSwapBuffers(dialog_on ? GL_TRUE : GL_FALSE);
+        swap_now(0);
         return;
     }
     if (menu_live && menu_done != NULL) {
@@ -6044,7 +6179,20 @@ static int render_main(SceSize args, void* argp) {
         threshold = mem.size_user - 64 * 1024 * 1024;
         threshold = threshold < 16 * 1024 * 1024 ? 16 * 1024 * 1024 : threshold;
         host_log("vgl: free user memory %d KB, RAM pool threshold %d KB", mem.size_user >> 10, threshold >> 10);
+        {
+            const char* e = getenv("MVC2_SWAPCHAIN");
+            swapchain = e != NULL ? (atoi(e) == 2 ? 2 : 3) : MVC2_SWAPCHAIN_DEFAULT;
+            vglUseTripleBuffering(swapchain == 3 ? GL_TRUE : GL_FALSE);
+            host_log("vgl: %d display buffers (MVC2_SWAPCHAIN)%s", swapchain, swapchain == 2 ? ": double buffering" : "");
+        }
         ok = vglInitExtended(0, SCREEN_W, SCREEN_H, threshold, SCE_GXM_MULTISAMPLE_NONE);
+    }
+    vglSetDisplayCallback(on_display);
+    {
+        SceUID th = sceKernelCreateThread("vgl_vblank", vblank_main, 64, 4 * 1024, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
+        if (th >= 0) {
+            sceKernelStartThread(th, 0, NULL);
+        }
     }
     /* the vdpm build's return value is a stack word on its success path, not 1: what follows (the shaders
        linking, GL errors, a picture) tells whether it started */
@@ -6273,7 +6421,11 @@ static int render_main(SceSize args, void* argp) {
             dump_batches();
         }
         t1 = now_us();
-        vglSwapBuffers(dialog_on ? GL_TRUE : GL_FALSE);
+        {
+            float b = (float)(t1 - t0);     /* prepare + GL: what late input puts after the game's logic */
+            busy_max_us = b > busy_max_us ? b : busy_max_us * 0.98f;
+        }
+        swap_now(v->in_us);
         drawn_no = v->frame_no;     /* its draws sent: the meshes freed before it go back MESH_HOLD frames on */
         t2 = now_us();
         perf.swap_us += t2 - t1;
@@ -6481,8 +6633,17 @@ void rd_vgl_present(void) {
     RD_FRAME* f = v->f;
     uint64_t t0 = now_us();
     int i;
-    sceKernelWaitSema(sem_free, 1, NULL);   /* the render thread has read the frame before */
-    game_wait_us += now_us() - t0;
+    if (free_taken) {
+        free_taken = 0;     /* waited before the buttons were read (rd_vgl_wait_frame) */
+        late_frames++;
+    } else {
+        sceKernelWaitSema(sem_free, 1, NULL);   /* the render thread has read the frame before */
+        game_wait_us += now_us() - t0;
+        early_frames++;
+    }
+    v->in_us = in_mark_us;
+    in_age_us += in_mark_us ? now_us() - in_mark_us : 0;
+    in_mark_us = 0;
     {
         extern void io_watch_frame(void);   /* vita/io_watch.c: the stutters' watcher */
         io_watch_frame();

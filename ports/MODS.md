@@ -158,6 +158,10 @@ game's reads only.
    Made with VITA/vita-tools/adx/make_bgm.sh (loop points from loop_find.py / loop_refine.py, the level the disc's
    stage songs' -17 dB mean). On the console: Concrete Rooftop Dusk/Dawn = Stimulation, Training Stage = Real Eyes,
    London = This Is True Love Makin', Osaka Castle Roof = True Spirit (CvS2).
+   2026-12-23: 32 more songs on 36 stages (list in VITA/vita-tools/adx/stages-2026-12-23.txt, the user's choices; Ken SFA2 =
+   Eliza Birthday Bash, The Road SFA3 = Ryus Stage). build.py: the same ADX with a 46 ms crossfade baked in before the
+   loop's end (YouTube rips do not repeat sample for sample), the rate lowered past 8 MB; loop_find2.py / pick.py
+   prefer the longest loop that matches as well.
 2. **Done (2026-12-17)**: `dc_mods_digest` (dc_mods.c, on dc_gd.c's cache thread once its reads are done, giving way
    to the game's: 34 files, 22 MB, in 0.3 s in the emulator; the rooms' thread makes it itself if asked first): a
    CRC32 of the names, sizes and contents, the stages added's names and places. The rooms' HELLO carries it, the

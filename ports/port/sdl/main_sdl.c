@@ -937,7 +937,20 @@ int main(int argc, char** argv) {
 #ifdef __vita__
         vita_net_before_frame();    /* an AdHoc session's start or end: the program started again */
 #endif
+#ifdef MVC2_VITAGL
+        if (vgl_on) {
+            /* late input (RetroArch's "late" polling): the wait for the render thread first, then the pads polled
+               again and read, so the frame gets the newest buttons (rd_vgl.c's rd_vgl_wait_frame) */
+            rd_vgl_wait_frame();
+            SDL_GameControllerUpdate();
+        }
+#endif
         read_input();
+#ifdef MVC2_VITAGL
+        if (vgl_on) {
+            rd_vgl_input_mark();
+        }
+#endif
 #ifdef MVC2_PC_GUEST
         {
             extern void pc_guest_rooms(void), pc_guest_pad(uint32_t * player1, uint32_t * player2);     /* vita/pc_guest.c */

@@ -11,6 +11,8 @@ int rd_vgl_init(void);
 /* in place of rd_end_frame: the frame the game filled given to the render thread, rd_frame another to fill.
    Waits only while the render thread still reads the one before */
 void rd_vgl_present(void);
+void rd_vgl_wait_frame(void);     /* late input: the wait for the render thread, before the buttons are read */
+void rd_vgl_input_mark(void);     /* the buttons just read (the latency's start) */
 /* asks the render thread for a picture (ux0:data/mvc_2/shots/) or the next frame's batches in the log */
 enum { RD_VGL_SHOT = 1, RD_VGL_DUMP = 2, RD_VGL_PERF = 4, RD_VGL_BURST = 8 };
 void rd_vgl_request(int what);

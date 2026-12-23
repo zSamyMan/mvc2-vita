@@ -535,7 +535,7 @@ int vita_map_ram(void) {
  * LOCKED), MODS (ON or OFF: read once as the game starts, dc_mods.c), REMATCH (ON or OFF: VERSUS' REMATCH, dc_mods.c), CONFIG_MENU (OFF: the menu only with SELECT held at the start), DEBUG_OPTIONS (0 or 1, 0 unless set: 0 turns off every
  * tool made for testing, for a players' build: the log, the overlay, the pictures, dumps and bursts and their SELECT
  * keys, the debug menu, the TTY and the watchdog). With DEBUG_OPTIONS=1 also the test runs' MVC2_STAGE, MVC2_BOSS and
- * MVC2_TEST. Any other line is noted in the log and left out: the program's own settings keep their defaults, and the
+ * MVC2_TEST, and the latency tests' MVC2_LATE_INPUT, MVC2_LATE_BUDGET and MVC2_SWAPCHAIN (rd_vgl.c). Any other line is noted in the log and left out: the program's own settings keep their defaults, and the
  * tools DEBUG_OPTIONS turns on are on with it (the software renderer's picture beside each capture)
  */
 int vita_debug = 0;     /* the release's: off unless env.txt (or the settings menu) turns it on */
@@ -545,6 +545,7 @@ static const char* const player_vars[] = { "ASPECT_RATIO", "BORDERS", "PRESET", 
                                             "CONTROL_SCHEME2", "BUTTON_MAP", "BUTTON_MAP2", "MODS",
                                             "REMATCH" };
 static const char* const debug_vars[] = { "MVC2_STAGE", "MVC2_EXTRA", "MVC2_BOSS", "MVC2_TEST", "MVC2_PSTV",
+                                           "MVC2_LATE_INPUT", "MVC2_LATE_BUDGET", "MVC2_SWAPCHAIN",   /* the input's latency tests (rd_vgl.c) */
 #ifdef MVC2_PC_GUEST
                                            "MVC2_CONTROL",      /* the emulator's pictures, for the tests */
                                            "MVC2_SHOT", "MVC2_SHOT_SOFT", "MVC2_GPU_TL",    /* rd_soft's pictures of listed frames; models on the CPU */

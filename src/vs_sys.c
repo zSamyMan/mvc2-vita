@@ -589,6 +589,7 @@ static void rematch_line( int side, int y, int lit, const char *s, int glyph )
 /* an answer's words and glyph */
 #define ANSWER_GLYPH( a )	( ( a ) == 1 ? 2 : ( a ) == 2 ? 3 : 1 )
 #define ANSWER_LEN( a )		( ( a ) == 1 ? 9 : ( a ) == 2 ? 11 : 4 )
+#define ANSWER_ROW( a )		( ( a ) == 1 ? 64 : ( a ) == 2 ? 72 : 80 )	/* its line, as asked */
 #define REMATCH_FLASH	30	/* the frames an answer's green bar blinks, the question kept up for them */
 
 /* the mods' REMATCH (ports/MODS.md): a VERSUS match between two players over, its win screen plays (ranking.c: the
@@ -671,12 +672,10 @@ int vs_rematch_ask( void )
 	for( side = 0 ; side < 2 ; side ++ ){
 		a = rm->answer[side] ;
 		STrPrint( side ? 132 : 22, 52 | MES_Y_SIDE, 11, "%dP", side + 1 ) ;	/* centred in its box */
-		if( a ) rematch_line( side, 64, 1, ANSWER_NAME( a ), ANSWER_GLYPH( a ) ) ;
-		else {
-			rematch_line( side, 64, 0, "KEEP TEAM", 2 ) ;
-			rematch_line( side, 72, 0, "CHANGE TEAM", 3 ) ;
-			rematch_line( side, 80, 0, "QUIT", 1 ) ;
-		}
+		/* the three lines where they are, the answer's glyph lit and its green bar over it (vs_rematch_disp) */
+		rematch_line( side, 64, a == 1, "KEEP TEAM", 2 ) ;
+		rematch_line( side, 72, a == 2, "CHANGE TEAM", 3 ) ;
+		rematch_line( side, 80, a == 3, "QUIT", 1 ) ;
 	}
 	/* the seconds left, centred (one digit or two) */
 	n = ( rm->timer + 59 ) / 60 ;
@@ -731,7 +730,7 @@ void vs_rematch_disp( void )
 {
 	HOST_REMATCH *rm = host_rematch() ;
 	NLVERTEX00 v[4] ;
-	Float w = host_wide_side_x ? host_wide_side_x( 1 ) : 0.0f, cx, hw, hh, rate, x0, x1 ;
+	Float w = host_wide_side_x ? host_wide_side_x( 1 ) : 0.0f, cx, hw, hh, rate, x0, x1, y ;
 	int side, a, n ;
 
 	if( !rm->asking ) return ;
@@ -748,13 +747,14 @@ void vs_rematch_disp( void )
 		rematch_quad( v, cx - hw, 272.0f - hh, cx + hw, 272.0f + hh, 0.97f, 0xff0000ee, 0xff00b4ff ) ;
 		a = rm->answer[side] ;
 		if( rm->open_timer || !a || ( rm->flash[side] & 4 ) ) continue ;
-		/* the answer, on the first line: the green bar under its words, as the pause's cursor (blinking just taken) */
+		/* the answer, on its own line: the green bar under its words, as the pause's cursor (blinking just taken) */
 		n = ANSWER_LEN( a ) ;
+		y = ANSWER_ROW( a ) * 4.0f ;
 		x0 = side ? ( REMATCH_RIGHT - n * 3 ) * 4.0f : REMATCH_LEFT * 4.0f ;
 		x1 = side ? REMATCH_RIGHT * 4.0f + 3.0f : ( REMATCH_LEFT + n * 3 ) * 4.0f ;
 		x0 += side ? w : -w ;
 		x1 += side ? w : -w ;
-		rematch_quad( v, x0 - 4.0f, 64 * 4.0f - 2.0f, x1 + 4.0f, 64 * 4.0f + 17.0f, 0.96f, 0xff00ff15, 0xff00ff15 ) ;
+		rematch_quad( v, x0 - 4.0f, y - 2.0f, x1 + 4.0f, y + 17.0f, 0.96f, 0xff00ff15, 0xff00ff15 ) ;
 	}
 }
 #endif
