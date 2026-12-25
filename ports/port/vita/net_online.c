@@ -21,12 +21,19 @@
  *   the packets     to a slot: by the hole (UDP), or sealed into the broker (the session's GekkoNet messages
  *                   bundled, one broker message a frame at most: none is dropped)
  *
- * The addresses only travel sealed, for the one console they are meant for. The broker's connection, its TLS and
+ * The addresses only travel sealed, for the one console they are meant for. A console's id is its public key's hash, so
+ * no one speaks under another's id (a room or a message whose id is not its key's is dropped). A pairing has an epoch
+ * (the guest's token and a nonce of the host's, from the KNOCK and its ANSWER: a KNOCK sent again makes another);
+ * every packet of it to the peer is numbered (one count for the relay's and the hole's) and one of another epoch or a
+ * number already had is dropped (a replay); the hole's datagrams carry a keyed Blake2b tag of the epoch's key of their
+ * own direction, so a datagram from the peer's address is taken only when the peer made it. The broker's client id is random (a client with another's would put it off).
+ * Messages from unknown keys cost an X25519: taken only as a KNOCK while hosting, 8 a second at most. The broker's connection, its TLS and
  * its reads are on a thread of its own (the lobby's, core 2, low priority): net_room's thread and the game's only
  * queue for it, and never wait on the network.
  */
 
 #include <pthread.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,6 +60,9 @@
 #define PEERS 8
 #define HELLO_MOST 160
 #define DGRAM_MOST 1400
+#define TAG_BYTES 16                /* a datagram by the hole: its number (8) and tag (8) after it */
+#define PUNCH_BYTES (16 + TAG_BYTES)
+#define DERIVES_A_SECOND 8
 #define OUT_MOST 48
 #define IN_MOST 64
 #define KEEPALIVE_S 30
@@ -93,6 +103,14 @@ typedef struct {
     int is_room;                    /* a room listed from the broker (this console a guest of it) */
     char id[25];                    /* the other console's id, hex */
     uint8_t pub[32], key[32];
+    uint8_t tx_key[32], rx_key[32];   /* the directions' keys: this console's sending, the other's */
+    uint8_t hnonce[8], epoch[8];    /* the pairing's: the host's nonce, the epoch (from the token and it) */
+    int epoch_set;
+    uint8_t old_tokens[4][8];       /* the host's: its guest's last pairings' tokens (a KNOCK replayed is not one) */
+    int old_next;
+    uint8_t tx_mac[32], rx_mac[32]; /* the epoch's tag keys, a direction each */
+    uint64_t tx_ctr;                /* this console's packets to it, numbered from 1 (the relay's and the hole's) */
+    uint64_t rx_top, rx_mask;       /* the highest number had from it and the 64 below it (bit 0: rx_top) */
     uint8_t hello[HELLO_MOST];      /* the room's BEACON, as its host's net_room made it */
     int hello_len;
     uint64_t seen;
@@ -127,6 +145,9 @@ typedef struct {
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static PEER peers[PEERS];
+static uint8_t peer_gen[PEERS];     /* a slot's taking, in its address: a slot taken again is another console */
+static uint64_t derive_window;
+static int derive_count;
 static OUT out_q[OUT_MOST];
 static unsigned out_head, out_tail;
 static IN in_q[IN_MOST];
@@ -179,10 +200,11 @@ static void slot_addr(int slot, NET_ADDR* a) {
     memset(a, 0, sizeof *a);
     a->b[0] = 'O';
     a->b[1] = (uint8_t)slot;
+    a->b[2] = slot < PEERS ? peer_gen[slot] : 0;
 }
 
 static int addr_slot(const NET_ADDR* a) {
-    return a->b[0] == 'O' && a->b[1] < PEERS ? a->b[1] : -1;
+    return a->b[0] == 'O' && a->b[1] < PEERS && a->b[2] == peer_gen[a->b[1]] ? a->b[1] : -1;
 }
 
 static int resolve(const char* host, uint32_t* out) {
@@ -214,6 +236,126 @@ static void udp_to(uint32_t ip, uint16_t port, const void* data, int len) {
     sceNetSendto(sock, data, (unsigned)len, 0, (SceNetSockaddr*)&a, sizeof a);
 }
 
+/* a console's id is the first 12 bytes of its public key's hash: no one can speak under another's id without its
+   secret key (a message names its sender's id and carries its key; the two must agree) */
+static void id_of(const uint8_t pub[32], char out[25]) {
+    uint8_t h[12];
+    crypto_blake2b(h, sizeof h, pub, 32);
+    hex(h, sizeof h, out);
+}
+
+static int id_ok(const char* id, const uint8_t pub[32]) {
+    char want[25];
+    id_of(pub, want);
+    return strcmp(id, want) == 0;
+}
+
+/* the hole's tag keys, one a direction: the lower public key's sending, the higher's */
+static void hole_keys(PEER* p) {
+    uint8_t m[33];
+    int low = memcmp(my_pub, p->pub, 32) < 0;
+    memcpy(m, p->key, 32);
+    m[32] = low ? 1 : 2;
+    crypto_blake2b(p->tx_key, 32, m, sizeof m);
+    m[32] = low ? 2 : 1;
+    crypto_blake2b(p->rx_key, 32, m, sizeof m);
+    crypto_wipe(m, sizeof m);
+}
+
+static void put64(uint8_t* b, uint64_t v) {
+    int i;
+    for (i = 0; i < 8; i++) {
+        b[i] = (uint8_t)(v >> (8 * i));
+    }
+}
+
+static uint64_t get64(const uint8_t* b) {
+    uint64_t v = 0;
+    int i;
+    for (i = 7; i >= 0; i--) {
+        v = v << 8 | b[i];
+    }
+    return v;
+}
+
+/* a pairing's epoch from its token and the host's nonce: the numbers start again, the tag keys are the epoch's */
+static void epoch_start(PEER* p) {
+    uint8_t m[40];
+    memcpy(m, p->token, 8);
+    memcpy(m + 8, p->hnonce, 8);
+    crypto_blake2b(p->epoch, 8, m, 16);
+    memcpy(m, p->tx_key, 32);
+    memcpy(m + 32, p->epoch, 8);
+    crypto_blake2b(p->tx_mac, 32, m, 40);
+    memcpy(m, p->rx_key, 32);
+    crypto_blake2b(p->rx_mac, 32, m, 40);
+    crypto_wipe(m, sizeof m);
+    p->tx_ctr = 0, p->rx_top = 0, p->rx_mask = 0;
+    p->epoch_set = 1;
+}
+
+/* a packet's number from the peer: 1 when new (noted), 0 when had already or too old (64 behind) */
+static int rx_fresh(PEER* p, uint64_t c) {
+    uint64_t d;
+    if (c == 0) {
+        return 0;
+    }
+    if (c > p->rx_top) {
+        d = c - p->rx_top;
+        p->rx_mask = (d >= 64 ? 0 : p->rx_mask << d) | 1;
+        p->rx_top = c;
+        return 1;
+    }
+    d = p->rx_top - c;
+    if (d >= 64 || (p->rx_mask >> d & 1)) {
+        return 0;
+    }
+    p->rx_mask |= 1ull << d;
+    return 1;
+}
+
+/* the tag of b[0..n) (the packet and its number) */
+static void tag_of(const uint8_t key[32], const uint8_t* b, int n, uint8_t tag[8]) {
+    crypto_blake2b_keyed(tag, 8, key, 32, b, (size_t)n);
+}
+
+static int tag_same(const uint8_t a[8], const uint8_t b[8]) {
+    unsigned d = 0;
+    int i;
+    for (i = 0; i < 8; i++) {
+        d |= (unsigned)(a[i] ^ b[i]);
+    }
+    return d == 0;
+}
+
+/* a datagram to the peer by the hole: numbered and tagged */
+static void hole_send(PEER* p, const void* data, int len) {
+    uint8_t b[DGRAM_MOST + TAG_BYTES];
+    if (len > DGRAM_MOST) {
+        return;
+    }
+    memcpy(b, data, (size_t)len);
+    if (!p->epoch_set) {
+        return;
+    }
+    put64(b + len, ++p->tx_ctr);
+    tag_of(p->tx_mac, b, len + 8, b + len + 8);
+    udp_to(p->ip, p->port, b, len + TAG_BYTES);
+}
+
+/* a datagram by the hole: its own length when the peer's (tag right, number new), else 0 */
+static int hole_take(PEER* p, const uint8_t* b, int n) {
+    uint8_t tag[8];
+    if (n < TAG_BYTES || !p->epoch_set) {
+        return 0;
+    }
+    tag_of(p->rx_mac, b, n - 8, tag);
+    if (!tag_same(tag, b + n - 8) || !rx_fresh(p, get64(b + n - TAG_BYTES))) {
+        return 0;
+    }
+    return n - TAG_BYTES;
+}
+
 /* ---- the sealing ---- */
 
 /* the two consoles' key: the X25519 secret hashed with both public keys, the lower first (the same on both) */
@@ -234,6 +376,10 @@ static void derive(const uint8_t their_pub[32], uint8_t key[32]) {
 #define MSG_HEAD (4 + 4 + 24 + 32)
 #define MSG_SEAL (24 + 16)
 
+static void inbox_topic(const char* id, char* out, int n) {
+    snprintf(out, (size_t)n, ROOT "/inbox/%s", id);
+}
+
 static int seal(uint8_t* out, int type, const uint8_t key[32], const void* body, int len) {
     uint8_t* nonce = out + MSG_HEAD;
     memcpy(out, "MV2I", 4);
@@ -243,6 +389,23 @@ static int seal(uint8_t* out, int type, const uint8_t key[32], const void* body,
     random_bytes(nonce, 24);
     crypto_aead_lock(out + MSG_HEAD + MSG_SEAL, nonce + 24, key, nonce, out, MSG_HEAD, body, (size_t)len);
     return MSG_HEAD + MSG_SEAL + len;
+}
+
+static void out_put(const char* topic, const void* data, int len, int retain);
+
+/* a relayed packet (or bundle) into the peer's inbox: the epoch and its number first, sealed with them */
+static void relay_put(PEER* p, const void* data, int len) {
+    uint8_t body[16 + DGRAM_MOST], m[MSG_HEAD + MSG_SEAL + 16 + DGRAM_MOST];
+    char t[96];
+    if (len > DGRAM_MOST || !p->epoch_set) {
+        return;
+    }
+    memcpy(body, p->epoch, 8);
+    put64(body + 8, ++p->tx_ctr);
+    memcpy(body + 16, data, (size_t)len);
+    inbox_topic(p->id, t, sizeof t);
+    out_put(t, m, seal(m, M_RELAY, p->key, body, 16 + len), 0);
+    crypto_wipe(body, sizeof body);
 }
 
 /* ---- the queues (any thread, under lock) ---- */
@@ -271,9 +434,6 @@ static void in_put(int slot, const void* data, int len) {
     in_head++;
 }
 
-static void inbox_topic(const char* id, char* out, int n) {
-    snprintf(out, (size_t)n, ROOT "/inbox/%s", id);
-}
 
 static void bundle_flush(PEER* p, uint64_t t);
 
@@ -281,10 +441,10 @@ static void bundle_flush(PEER* p, uint64_t t);
 static void deliver(int slot, const uint8_t* data, int len) {
     PEER* p = &peers[slot];
     if (p->way == W_DIRECT) {
-        udp_to(p->ip, p->port, data, len);
+        hole_send(p, data, len);
     } else if (p->way == W_RELAY) {
-        const NET_HEAD* h = (const NET_HEAD*)data;
-        if (len >= (int)sizeof(NET_HEAD) && h->type == P_GEKKO && len + 6 <= DGRAM_MOST) {
+        /* the type read as a byte: the packet need not be aligned */
+        if (len >= (int)sizeof(NET_HEAD) && data[offsetof(NET_HEAD, type)] == P_GEKKO && len + 6 <= DGRAM_MOST) {
             /* into the bundle the lobby's thread sends a frame apart (sent first when it would overflow) */
             if (p->bundle_len + 2 + len > DGRAM_MOST) {
                 bundle_flush(p, now_us());
@@ -297,23 +457,17 @@ static void deliver(int slot, const uint8_t* data, int len) {
             memcpy(p->bundle + p->bundle_len + 2, data, (size_t)len);
             p->bundle_len += 2 + len;
         } else {
-            uint8_t m[MSG_HEAD + MSG_SEAL + DGRAM_MOST];
-            char t[96];
-            inbox_topic(p->id, t, sizeof t);
-            out_put(t, m, seal(m, M_RELAY, p->key, data, len), 0);
+            relay_put(p, data, len);
         }
     }
 }
 
 /* peer p's bundle sealed into its inbox (under lock) */
 static void bundle_flush(PEER* p, uint64_t t) {
-    uint8_t m[MSG_HEAD + MSG_SEAL + DGRAM_MOST];
-    char topic[96];
     if (p->bundle_len <= 4) {
         return;
     }
-    inbox_topic(p->id, topic, sizeof topic);
-    out_put(topic, m, seal(m, M_RELAY, p->key, p->bundle, p->bundle_len), 0);
+    relay_put(p, p->bundle, p->bundle_len);
     p->bundle_len = 0, p->bundle_at = t;
 }
 
@@ -334,10 +488,15 @@ static void way_set(int slot, int way, const char* why) {
 /* ---- the punches: "MV2P", the token, heard (the other's punch had) ---- */
 
 static void punch_send(PEER* p) {
-    uint8_t m[16];
+    uint8_t m[PUNCH_BYTES];
     memcpy(m, "MV2P", 4);
     memcpy(m + 4, p->token, 8);
     m[12] = (uint8_t)(p->ip != 0), m[13] = m[14] = m[15] = 0;
+    if (!p->epoch_set) {
+        return;
+    }
+    put64(m + 16, ++p->tx_ctr);
+    tag_of(p->tx_mac, m, 24, m + 24);
     if (p->ip != 0) {
         udp_to(p->ip, p->port, m, sizeof m);
     } else {
@@ -353,6 +512,14 @@ static void punch_heard(const uint8_t* m, uint32_t ip, uint16_t port) {
     for (i = 0; i < PEERS; i++) {
         PEER* p = &peers[i];
         if (p->used && (p->way == W_PUNCHING || p->way == W_DIRECT) && memcmp(p->token, m + 4, 8) == 0) {
+            uint8_t tag[8];
+            if (!p->epoch_set) {
+                return;
+            }
+            tag_of(p->rx_mac, m, 24, tag);
+            if (!tag_same(tag, m + 24) || !rx_fresh(p, get64(m + 16))) {
+                return;     /* not the peer's (its token seen on the way and sent from elsewhere), or a replay */
+            }
             if (p->ip == 0) {
                 p->ip = ip, p->port = port;     /* where its packets come from: the hole's other end */
             }
@@ -379,7 +546,7 @@ static int peer_for(const char* id, const uint8_t pub[32]) {
     int i, free_slot = -1;
     for (i = 0; i < PEERS; i++) {
         if (peers[i].used && strcmp(peers[i].id, id) == 0) {
-            return i;
+            return memcmp(peers[i].pub, pub, 32) == 0 ? i : -1;
         }
         if (!peers[i].used && free_slot < 0) {
             free_slot = i;
@@ -389,9 +556,11 @@ static int peer_for(const char* id, const uint8_t pub[32]) {
         PEER* p = &peers[free_slot];
         memset(p, 0, sizeof *p);
         p->used = 1;
+        peer_gen[free_slot]++;
         snprintf(p->id, sizeof p->id, "%s", id);
         memcpy(p->pub, pub, 32);
         derive(pub, p->key);
+        hole_keys(p);
     }
     return free_slot;
 }
@@ -416,7 +585,18 @@ static void room_heard(const char* id, const uint8_t* m, unsigned len) {
     if (len < 8 + 32 || memcmp(m, "MV2R", 4) != 0 || m[4] != 1 || len - 40 > HELLO_MOST) {
         return;
     }
+    if (!id_ok(id, m + 8) || (i < PEERS && memcmp(peers[i].pub, m + 8, 32) != 0)) {
+        return;     /* a room under an id not its key's (someone else's room overwritten) */
+    }
     if (i == PEERS) {
+        int rooms = 0, k;
+        for (k = 0; k < PEERS; k++) {
+            rooms += peers[k].used && peers[k].is_room;
+        }
+        if (rooms >= PEERS - 2) {
+            host_log("online: a room in the lobby (%.8s...), the list full", id);
+            return;
+        }
         i = peer_for(id, m + 8);
         if (i < 0) {
             host_log("online: a room in the lobby (%.8s...), no slot left for it", id);
@@ -453,6 +633,10 @@ static void on_message(const char* topic, const uint8_t* m, unsigned len) {
     }
     memcpy(id, m + 8, 24);
     id[24] = 0;
+    if (!id_ok(id, m + 32)) {
+        pthread_mutex_unlock(&lock);
+        return;     /* an id not its key's: someone speaking for another console */
+    }
     n = (int)(len - MSG_HEAD - MSG_SEAL);
     /* a known console's key as kept (an X25519 a message would cost the relay's dozens a second milliseconds each) */
     for (slot = 0; slot < PEERS; slot++) {
@@ -463,6 +647,19 @@ static void on_message(const char* topic, const uint8_t* m, unsigned len) {
     if (slot < PEERS) {
         memcpy(key, peers[slot].key, 32);
     } else {
+        /* an unknown key: only a guest's KNOCK while hosting can be one, and an X25519 costs: a few a second */
+        uint64_t t = now_us();
+        if (m[4] != M_KNOCK || t - hosting_at >= HOSTING_US || strcmp(id, my_id) == 0) {
+            pthread_mutex_unlock(&lock);
+            return;
+        }
+        if (t - derive_window > 1000000ull) {
+            derive_window = t, derive_count = 0;
+        }
+        if (++derive_count > DERIVES_A_SECOND) {
+            pthread_mutex_unlock(&lock);
+            return;
+        }
         derive(m + 32, key);
     }
     if (crypto_aead_unlock(body, m + MSG_HEAD + 24, key, m + MSG_HEAD, m, MSG_HEAD, m + MSG_HEAD + MSG_SEAL, (size_t)n)) {
@@ -471,17 +668,55 @@ static void on_message(const char* topic, const uint8_t* m, unsigned len) {
     }
     switch (m[4]) {
     case M_KNOCK:   /* a guest: its addresses and token (accepted while hosting; net_room says no if it must) */
-        if (n >= 20 && now_us() - hosting_at < HOSTING_US && (slot = peer_for(id, m + 32)) >= 0) {
+        if (n >= 20 && now_us() - hosting_at < HOSTING_US && (slot = peer_for(id, m + 32)) < 0) {
+            /* no slot: the guest heard from longest ago gives its up (knocks from made-up keys must not keep a
+               real guest out), only one quiet for 5 s */
+            int k, old = -1;
+            uint64_t t = now_us();
+            for (k = 0; k < PEERS; k++) {
+                PEER* q = &peers[k];
+                uint64_t a = q->last_rx > q->since ? q->last_rx : q->since;
+                if (q->used && !q->is_room && strcmp(q->id, id) != 0 && t - a > 5000000ull &&
+                    (old < 0 || a < (peers[old].last_rx > peers[old].since ? peers[old].last_rx : peers[old].since))) {
+                    old = k;
+                }
+            }
+            if (old >= 0) {
+                host_log("online: %.8s... gave its slot up to a guest knocking", peers[old].id);
+                peers[old].used = 0;
+                slot = peer_for(id, m + 32);
+            }
+        }
+        if (n >= 20 && now_us() - hosting_at < HOSTING_US && slot >= 0) {
             PEER* p = &peers[slot];
-            uint8_t a[20];
+            uint8_t a[28];
             char t[96];
-            uint8_t msg[MSG_HEAD + MSG_SEAL + 20];
+            uint8_t msg[MSG_HEAD + MSG_SEAL + 28];
+            int k, replayed = 0;
+            for (k = 0; k < 4; k++) {
+                replayed |= p->epoch_set && memcmp(p->old_tokens[k], body + 12, 8) == 0;
+            }
+            if (replayed) {
+                break;      /* an old pairing's KNOCK again (seen sealed on the broker, sent anew): not taken */
+            }
             memcpy(&p->pub_ip, body, 4), memcpy(&p->pub_port, body + 4, 2);
             memcpy(&p->lan_ip, body + 6, 4), memcpy(&p->lan_port, body + 10, 2);
-            memcpy(p->token, body + 12, 8);
+            if (!p->epoch_set || memcmp(p->token, body + 12, 8) != 0) {
+                if (p->epoch_set) {
+                    memcpy(p->old_tokens[p->old_next++ & 3], p->token, 8);
+                }
+                /* a new pairing: a new epoch, the old one's packets no more taken */
+                memcpy(p->token, body + 12, 8);
+                random_bytes(p->hnonce, 8);
+                epoch_start(p);
+                if (p->way == W_DIRECT || p->way == W_RELAY) {
+                    p->way = W_NONE;    /* paired again from the start below */
+                }
+            }
             memcpy(a, &my_pub_ip, 4), memcpy(a + 4, &my_pub_port, 2);
             memcpy(a + 6, &my_lan_ip, 4), memcpy(a + 10, &my_lan_port, 2);
             memcpy(a + 12, p->token, 8);
+            memcpy(a + 20, p->hnonce, 8);
             inbox_topic(p->id, t, sizeof t);
             out_put(t, msg, seal(msg, M_ANSWER, p->key, a, sizeof a), 0);
             if (p->way == W_NONE || p->way == W_REFUSED) {
@@ -494,9 +729,11 @@ static void on_message(const char* topic, const uint8_t* m, unsigned len) {
     case M_ANSWER:  /* the host's addresses */
         for (slot = 0; slot < PEERS; slot++) {
             PEER* p = &peers[slot];
-            if (p->used && strcmp(p->id, id) == 0 && p->way == W_KNOCKING && n >= 20 && memcmp(body + 12, p->token, 8) == 0) {
+            if (p->used && strcmp(p->id, id) == 0 && memcmp(p->pub, m + 32, 32) == 0 && p->way == W_KNOCKING && n >= 28 && memcmp(body + 12, p->token, 8) == 0) {
                 memcpy(&p->pub_ip, body, 4), memcpy(&p->pub_port, body + 4, 2);
                 memcpy(&p->lan_ip, body + 6, 4), memcpy(&p->lan_port, body + 10, 2);
+                memcpy(p->hnonce, body + 20, 8);
+                epoch_start(p);
 #ifdef MVC2_PC_GUEST
                 /* the lobby is public: only the rooms pc_rooms.txt names (pc_guest.c chooses by name), else only a
                    console on this PC's own network */
@@ -515,7 +752,13 @@ static void on_message(const char* topic, const uint8_t* m, unsigned len) {
         break;
     case M_RELAY:
         for (slot = 0; slot < PEERS; slot++) {
-            if (peers[slot].used && strcmp(peers[slot].id, id) == 0) {
+            if (peers[slot].used && strcmp(peers[slot].id, id) == 0 && memcmp(peers[slot].pub, m + 32, 32) == 0) {
+                if (n < 16 || !peers[slot].epoch_set || memcmp(body, peers[slot].epoch, 8) != 0 ||
+                    !rx_fresh(&peers[slot], get64(body + 8))) {
+                    break;  /* another pairing's, or a replay (the broker's subscribers see every sealed message) */
+                }
+                memmove(body, body + 16, (size_t)(n - 16));
+                n -= 16;
                 if (peers[slot].way == W_PUNCHING
 #ifndef MVC2_PC_GUEST
                     || peers[slot].way == W_KNOCKING
@@ -553,7 +796,7 @@ int net_online_first;   /* pc_guest.c: the broker tried first (a room is only on
 #endif
 
 static int lobby_connect(void) {
-    char will[96], filter[96];
+    char will[96], filter[96], client_id[25];
     int k, i;
     for (k = 0; k < NBROKERS && !lobby_quit; k++) {
         uint32_t ip;
@@ -566,7 +809,13 @@ static int lobby_connect(void) {
             continue;
         }
         snprintf(will, sizeof will, ROOT "/rooms/%s", my_id);
-        if (!mqtt_open(brokers[i].host, ip, brokers[i].port, my_id, will, KEEPALIVE_S)) {
+        {
+            /* the broker's client id: random, apart from the id (a client with another's id puts it off the broker) */
+            uint8_t cb[12];
+            random_bytes(cb, sizeof cb);
+            hex(cb, sizeof cb, client_id);
+        }
+        if (!mqtt_open(brokers[i].host, ip, brokers[i].port, client_id, will, KEEPALIVE_S)) {
             host_log("online: %s: %s", brokers[i].host, mqtt_error());
             snprintf(lobby_why, sizeof lobby_why, "The lobby could not be reached: %.60s.", mqtt_error());
             continue;
@@ -765,7 +1014,6 @@ static int online_open(const char** why) {
     SceNetSockaddrIn a;
     unsigned len;
     int state = 0, on = 1, rc, i;
-    uint8_t idb[12];
     uint64_t t0;
     if (sceSysmoduleIsLoaded(SCE_SYSMODULE_NET) != SCE_SYSMODULE_LOADED && sceSysmoduleLoadModule(SCE_SYSMODULE_NET) < 0) {
         *why = "The network could not be started.";
@@ -786,11 +1034,10 @@ static int online_open(const char** why) {
     memset(&info, 0, sizeof info);
     sceNetCtlInetGetInfo(SCE_NETCTL_INFO_GET_IP_ADDRESS, &info);
     parse_ip(info.ip_address, &my_lan_ip);
-    /* this run's identity: a random id and an X25519 key pair (nothing kept between runs) */
-    random_bytes(idb, sizeof idb);
-    hex(idb, sizeof idb, my_id);
+    /* this run's identity: an X25519 key pair and the id its hash (nothing kept between runs) */
     random_bytes(my_sk, sizeof my_sk);
     crypto_x25519_public_key(my_pub, my_sk);
+    id_of(my_pub, my_id);
     memset(peers, 0, sizeof peers);
     out_head = out_tail = in_head = in_tail = 0;
     hosting_len = 0, hosting_at = 0, room_published = 0;
@@ -896,7 +1143,7 @@ static void tick(uint64_t t) {
 }
 
 static int online_send(const NET_ADDR* to, const void* data, int len) {
-    const NET_HEAD* h = data;
+    const uint8_t* h = data;    /* its type read as a byte: the packet need not be aligned */
     int slot;
     if (len > DGRAM_MOST) {
         return -1;
@@ -904,7 +1151,7 @@ static int online_send(const NET_ADDR* to, const void* data, int len) {
     pthread_mutex_lock(&lock);
     if (to == NULL) {
         /* net_room's broadcast: its BEACON while it hosts is the room published */
-        if (len >= (int)sizeof(NET_HEAD) && h->type == P_BEACON && len <= HELLO_MOST) {
+        if (len >= (int)sizeof(NET_HEAD) && h[offsetof(NET_HEAD, type)] == P_BEACON && len <= HELLO_MOST) {
             memcpy(hosting_hello, data, (size_t)len);
             hosting_len = len;
             hosting_at = now_us();
@@ -922,6 +1169,7 @@ static int online_send(const NET_ADDR* to, const void* data, int len) {
         if (p->way == W_NONE || p->way == W_REFUSED) {
             /* the first packet to a room (the JOIN): the pairing starts, the packet held for its way */
             random_bytes(p->token, sizeof p->token);
+            p->epoch_set = 0;
             p->ip = 0, p->heard_us = 0;
             p->since = now_us(), p->last_send = 0;
             way_set(slot, W_KNOCKING, "knocking");
@@ -938,7 +1186,7 @@ static int online_send(const NET_ADDR* to, const void* data, int len) {
 }
 
 static int online_recv(NET_ADDR* from, void* buf, int max) {
-    uint8_t pkt[DGRAM_MOST];
+    uint8_t pkt[DGRAM_MOST + TAG_BYTES];
     SceNetSockaddrIn a;
     unsigned alen;
     uint64_t t;
@@ -969,7 +1217,7 @@ static int online_recv(NET_ADDR* from, void* buf, int max) {
             stun_take(pkt, n);
             continue;
         }
-        if (n >= 16 && memcmp(pkt, "MV2P", 4) == 0) {
+        if (n == PUNCH_BYTES && memcmp(pkt, "MV2P", 4) == 0) {
             punch_heard(pkt, a.sin_addr.s_addr, a.sin_port);
             continue;
         }
@@ -977,6 +1225,9 @@ static int online_recv(NET_ADDR* from, void* buf, int max) {
             PEER* p = &peers[i];
             if (p->used && p->ip == a.sin_addr.s_addr && p->port == a.sin_port &&
                 (p->way == W_DIRECT || p->way == W_PUNCHING || p->way == W_RELAY)) {
+                if ((n = hole_take(p, pkt, n)) <= 0) {
+                    break;  /* from its address but not its: dropped */
+                }
                 if (p->way != W_DIRECT) {
                     way_set(i, W_DIRECT, "its packets came by the hole");
                 }

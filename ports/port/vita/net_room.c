@@ -28,6 +28,7 @@
 
 #include <psp2/apputil.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/rng.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/system_param.h>
 
@@ -324,7 +325,8 @@ static int sync_start_host(uint64_t t) {
     if (sync.bytes == NULL) {
         return 0;
     }
-    sync.id = (uint32_t)t ^ 0x5a17u;
+    sceKernelGetRandomNumber(&sync.id, sizeof sync.id);    /* not guessable: a packet of the session needs it */
+    (void)t;
     sync.id = sync.id != 0 ? sync.id : 1;
     sync.clock = (uint32_t)time(NULL);
     sync.unlock = host_unlock;
@@ -400,7 +402,8 @@ static void step_send(const NET_ADDR* to, int type) {
 /* the frames of delay for a slow round trip of worst_ms: a control must be there by its frame, so the way there (half
    the trip) and the 3DS's 12 ms of room (Wi-Fi's lulls, a frame's poll), rounded up to frames */
 int net_room_delay_for(int worst_ms) {
-    int d = ((worst_ms < 0 ? 20 : worst_ms) * 1000 / 2 + 12000 + 16682) / 16683;
+    int ms = worst_ms < 0 ? 20 : worst_ms > 10000 ? 10000 : worst_ms;    /* a made-up pong must not overflow it */
+    int d = (ms * 1000 / 2 + 12000 + 16682) / 16683;
     return d < NET_DELAY_MIN ? NET_DELAY_MIN : d > NET_DELAY_MAX ? NET_DELAY_MAX : d;
 }
 
@@ -673,7 +676,10 @@ static int net_main(SceSize args, void* argp) {
             break;
         case P_PONG:
             if (state == NR_PAIRED && same(&from, &peer) && valid(buf, len, sizeof(PING))) {
-                uint64_t r = now_us() - ((PING*)buf)->sent;
+                uint64_t sent = ((PING*)buf)->sent, r = now_us() - sent;
+                if (sent > now_us() || r > 5000000u) {
+                    break;  /* not a ping of this console's (the other console echoes the time: it could make one up) */
+                }
                 rtt_sum += r;
                 rtt_n++;
                 if (r > rtt_top[0]) {
@@ -739,7 +745,7 @@ static int net_main(SceSize args, void* argp) {
             }
             break;
         case P_CARD_ACK:
-            if (state == NR_SYNC && view.host && valid(buf, len, sizeof(NET_CARD_ACK))) {
+            if (state == NR_SYNC && view.host && same(&from, &peer) && valid(buf, len, sizeof(NET_CARD_ACK))) {
                 const NET_CARD_ACK* p = (const NET_CARD_ACK*)buf;
                 if (p->session == sync.id && p->piece < NET_CARD_PIECES && !sync.have[p->piece]) {
                     sync.have[p->piece] = 1;
@@ -750,7 +756,7 @@ static int net_main(SceSize args, void* argp) {
             }
             break;
         case P_READY:
-            if (state == NR_SYNC && view.host && valid(buf, len, sizeof(NET_STEP)) &&
+            if (state == NR_SYNC && view.host && same(&from, &peer) && valid(buf, len, sizeof(NET_STEP)) &&
                 ((const NET_STEP*)buf)->session == sync.id && (!sync.card || sync.count == NET_CARD_PIECES)) {
                 if (!sync.ready) {
                     host_log("net: the guest has the session's card");
@@ -759,7 +765,7 @@ static int net_main(SceSize args, void* argp) {
             }
             break;
         case P_GO:          /* the guest: both start */
-            if ((state == NR_SYNC || state == NR_GO) && !view.host && valid(buf, len, sizeof(NET_STEP)) &&
+            if ((state == NR_SYNC || state == NR_GO) && !view.host && same(&from, &peer) && valid(buf, len, sizeof(NET_STEP)) &&
                 ((const NET_STEP*)buf)->session == sync.id && sync.ready) {
                 step_send(&from, P_GO_ACK);
                 if (!sync.begun) {
@@ -776,7 +782,8 @@ static int net_main(SceSize args, void* argp) {
             }
             break;
         case P_GO_ACK:
-            if (state == NR_SYNC && view.host && sync.ready && !sync.begun && valid(buf, len, sizeof(NET_STEP)) &&
+            if (state == NR_SYNC && view.host && sync.ready && !sync.begun && same(&from, &peer) &&
+                valid(buf, len, sizeof(NET_STEP)) &&
                 ((const NET_STEP*)buf)->session == sync.id) {
                 sync.begun = 1;
                 state = NR_GO;
