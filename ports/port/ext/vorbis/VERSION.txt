@@ -1,0 +1,3 @@
+libogg 1.3.6 and libvorbis 1.3.7's sources as of commit 1b75110 (2026-08-03), which has the fixes since 1.3.7.
+From https://gitlab.xiph.org/xiph/ogg and https://gitlab.xiph.org/xiph/vorbis: the decoder's files, unchanged.
+include/ogg/config_types.h is ours, in place of the one their configure writes.

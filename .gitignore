@@ -34,6 +34,8 @@ __pycache__/
 /ports/port/tools/gpu_bench.c
 /ports/port/tools/gpu_shaders.sh
 /ports/port/tools/render_bench.c
-/ports/tools/
+/ports/tools/*
+!/ports/tools/extract/
+!/ports/tools/bgm/
 # - builds and packages
 *.vpk

@@ -1,0 +1,1 @@
+dr_mp3.h, dr_wav.h: github.com/mackron/dr_libs master dfbebc3 (2026-12-26), unchanged. Public domain or MIT-0 (each file's end).
